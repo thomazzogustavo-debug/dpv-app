@@ -17,8 +17,22 @@
   };
   const item = a => ({ nome: a[0], unidade: a[1] || '' });
   const station = (nome, itens, extra) => Object.assign({ id: slug(nome), nome, itens: (itens || []).map(item), semTubos: false, tipo: 'tubos' }, extra || {});
-  /* Opções pré-programadas quando não houve nada no turno (padrão flash report). */
+  /* Textos pré-programados personalizados por campo, quando nada a mencionar no turno. */
   const SEM_NO_TURNO = {
+    impactos: 'Sem impactos à produção, qualidade ou liberação dos tubos neste turno.',
+    ocorrencias: 'Sem ocorrências relevantes a registrar neste turno.',
+    paradas: 'Sem paradas de planta/posto neste turno.',
+    seguranca: 'Sem acidentes, quase acidentes ou riscos de segurança a registrar neste turno.'
+  };
+  /* Rótulos curtos dos botões (o texto inserido é o personalizado acima). */
+  const BOTOES_SEM_NO_TURNO = {
+    impactos: 'Sem impactos',
+    ocorrencias: 'Sem ocorrências',
+    paradas: 'Sem paradas',
+    seguranca: 'Sem ocorrências de segurança'
+  };
+  /* Frases genéricas da versão anterior: reconhecidas p/ não duplicar / atualizar. */
+  const SEM_NO_TURNO_ANTIGO = {
     impactos: 'Sem impactos no turno.',
     ocorrencias: 'Sem ocorrências no turno.',
     paradas: 'Sem paradas no turno.',
@@ -34,7 +48,11 @@
     const frase = SEM_NO_TURNO[campo]; if (!frase) return null;
     const txtAtual = String(atual || '').trim();
     if (!txtAtual) return { texto: frase, acao: 'preencher' };
-    if (txtAtual.toLowerCase().includes(frase.toLowerCase())) return { texto: txtAtual, acao: 'ja-tem' };
+    if (txtAtual.toLowerCase() === SEM_NO_TURNO_ANTIGO[campo].toLowerCase())
+      return { texto: frase, acao: 'preencher' };
+    if (txtAtual.toLowerCase().includes(frase.toLowerCase()) ||
+        txtAtual.toLowerCase().includes(SEM_NO_TURNO_ANTIGO[campo].toLowerCase()))
+      return { texto: txtAtual, acao: 'ja-tem' };
     return { texto: txtAtual + '\n' + frase, acao: 'acrescentar' };
   }
   function slug(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item'; }
@@ -444,5 +462,5 @@
     return L.join('\n');
   }
 
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REV06 };
 });

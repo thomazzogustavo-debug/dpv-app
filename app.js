@@ -240,10 +240,10 @@ function renderMontar() {
   bindMontar();
 }
 function campo(k, label) {
-  const preset = C.SEM_NO_TURNO[k], descricao = C.DESCRICOES_CAMPOS[k];
+  const preset = C.SEM_NO_TURNO[k], rotuloPreset = (C.BOTOES_SEM_NO_TURNO || {})[k] || preset, descricao = C.DESCRICOES_CAMPOS[k];
   return '<label>' + label + (descricao ? '<span class="campo-desc">' + esc(descricao) + '</span>' : '') +
     '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
-    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '">' + esc(preset) + '</button>' : '') +
+    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') +
     (k === 'descricao' ? '<span class="campo-desc">Gerada do que você lançou no report, enxuta para o UIM. Dá para editar depois.</span>' +
       '<button type="button" class="preset-sem" id="btn-gerar-descricao">Gerar/atualizar descrição (UIM)</button>' : '') + '</label>';
 }
