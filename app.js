@@ -1,4 +1,5 @@
 'use strict';
+const APP_VERSION = 'v20 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -497,6 +498,11 @@ function bindMontar() {
       : draft.consolidarIds.filter(id => id !== cb.dataset.consolidar);
     refresh();
   }));
+  const brutosTexto = $('#brutos-texto');
+  if (brutosTexto) brutosTexto.addEventListener('input', () => {
+    draft.dadosBrutos = brutosTexto.value; persistDraft();
+    if (rawReview) { rawReview = null; const rev = $('#brutos-revisao'); if (rev) rev.remove(); }
+  });
   on('#brutos-analisar', 'click', () => {
     draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
@@ -547,6 +553,7 @@ function salvarReport() {
   r.salvoEm = new Date().toISOString(); r.sync = 'pendente';
   const i = db.reports.findIndex(x => x.id === r.id);
   if (i >= 0) db.reports[i] = r; else db.reports.unshift(r);
+  rawReview = null;
   draft = novoDraft(); draft.areaId = r.areaId; draft.plantaId = r.plantaId; draft.postoId = r.postoId;
   persistDraft(); renderMontar(); renderHistorico(); renderConsulta(); renderCadastros(); renderSync();
   toast('Report salvo.');
@@ -851,6 +858,7 @@ function renderSobre() {
   $('#tab-sobre').innerHTML = '<div class="card sobre">' +
     '<h2>DPV — Digitalização do Processo de Verificação</h2>' +
     '<p class="credito">Desenvolvido por <b>Gustavo Thomazzo Garcia</b></p>' +
+    '<p class="hint">Versão do aplicativo: <b>' + APP_VERSION + '</b></p>' +
     '<p>Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>, Inspetor de Verificação e Controle, para digitalizar o processo de verificação da área de Verificação e Controle.</p>' +
     '<p>O DPV transforma o flash report de fim de turno em um registro digital padronizado, feito direto no celular ou tablet pelo verificador, no posto ou no pátio, mesmo sem internet. Nele, o verificador registra a planta e o posto, as matérias-primas em uso, inspetores, instrumentos e responsável da planta, as verificações tubo a tubo com checklist, valores e evidências fotográficas, além de ocorrências, paradas, impactos, segurança e pendências do turno.</p>' +
     '<p>Ao final, o aplicativo gera o report no padrão da área — resumo, descrição, impactos e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
@@ -884,6 +892,7 @@ function mostrarApp(logado) {
   $('#tabbtn-usuarios').hidden = !(logado && A.canApprove(sessionUser));
 }
 function entrar(user) {
+  rawReview = null; /* revisão de dados brutos nunca é reutilizada ao reabrir */
   sessionUser = user;
   try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
   db = load(); draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
@@ -894,6 +903,7 @@ function entrar(user) {
   toast('Bem-vindo, ' + user.nome + '.');
 }
 function sair() {
+  rawReview = null;
   if (db && draft) persistDraft();
   sessionUser = null; db = null; draft = null;
   try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
@@ -1010,7 +1020,40 @@ function renderUsuarios() {
 }
 function net() { const b = $('#netBadge'); b.textContent = navigator.onLine ? '● online' : '● offline'; b.title = (navigator.onLine ? 'Online' : 'Offline') + ' · salva no aparelho'; }
 addEventListener('online', net); addEventListener('offline', net); net();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Atualização forçada: busca SW novo sem cache, avisa discreto e recarrega só no toque
+   (ou automaticamente se a página acabou de abrir e ainda não houve digitação). */
+(function registrarSW() {
+  if (!('serviceWorker' in navigator)) return;
+  let recarregando = false, tinhaControlador = !!navigator.serviceWorker.controller;
+  const mostrarAviso = reg => {
+    const bar = $('#updateBar'); if (!bar) return;
+    bar.hidden = false;
+    const btn = $('#btn-atualizar');
+    if (btn) btn.onclick = () => {
+      if (db && draft) persistDraft();
+      if (reg && reg.waiting) reg.waiting.postMessage({ type: 'DPV_SKIP_WAITING' });
+      setTimeout(() => location.reload(), 350);
+    };
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!tinhaControlador || recarregando) { tinhaControlador = true; return; }
+    /* novo SW assumiu: não recarrega sozinho no meio do preenchimento; avisa */
+    mostrarAviso(null);
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    const verificar = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    verificar();
+    addEventListener('online', verificar);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) verificar(); });
+    if (reg.waiting && navigator.serviceWorker.controller) mostrarAviso(reg);
+    reg.addEventListener('updatefound', () => {
+      const novo = reg.installing; if (!novo) return;
+      novo.addEventListener('statechange', () => {
+        if (novo.state === 'installed' && navigator.serviceWorker.controller) mostrarAviso(reg);
+      });
+    });
+  }).catch(() => {});
+})();
 $('#btn-sair').onclick = sair;
 /* sessão salva: reabre logado e offline; sem sessão, login é a primeira tela */
 (function boot() {
