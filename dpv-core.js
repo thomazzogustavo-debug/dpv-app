@@ -265,8 +265,7 @@
   }
   function registroUIMInfo(r, ncs) {
     const reg = normalizarRegistroUIM(r);
-    const numerosNC = [...new Set((ncs || []).map(nc => txt(nc && nc.numeroUIM)).filter(Boolean))];
-    const numero = reg.numero || (reg.status === 'registrado' ? numerosNC.join(', ') : '');
+    const numero = reg.numero;
     const obs = reg.observacao ? ' Observação: ' + reg.observacao.replace(/[.\s]+$/, '') + '.' : '';
     let info;
     if (reg.status === 'registrado') info = {
@@ -278,12 +277,6 @@
     else if (reg.status === 'nao_aplicavel') info = {
       texto: 'Não aplicável', tom: 'cinza', categoria: 'Não aplicável',
       detalhe: 'Registro no UIM: não aplicável a este report.' + obs };
-    else if (numerosNC.length) info = {
-      texto: 'Registrado nº ' + numerosNC.join(', '), tom: 'verde', categoria: 'Registrado',
-      detalhe: 'Registro no UIM: realizado nº ' + numerosNC.join(', ') + '.' + obs };
-    else if ((ncs || []).length) info = {
-      texto: 'Rascunho p/ UIM', tom: 'marrom', categoria: 'Rascunho p/ UIM',
-      detalhe: 'Registro no UIM: rascunho de não conformidade preparado para lançamento.' + obs };
     else info = {
       texto: 'Não informado', tom: 'marrom', categoria: 'Não informado',
       detalhe: 'Registro no UIM: não informado neste report.' + obs };
@@ -488,10 +481,10 @@
           (txt(c.valor) ? ' (' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : ''));
     }));
     const listaNC = (ncs && ncs.length ? ncs : (r.ncs || []));
-    if (listaNC.length) L.push('Não conformidades: ' + listaNC.map(nc =>
-      [txt(nc.tubo), txt(nc.item) || txt(nc.descricao)].filter(Boolean).join(' — ') +
-      (txt(nc.numeroUIM) ? ' (UIM ' + txt(nc.numeroUIM) + ')' : ' (a lançar no UIM)')).join('; ') + '.');
-    else if (nok.length) L.push('Não conformidades a lançar no UIM: ' + nok.join('; ') + '.');
+    if (listaNC.length) L.push('Não conformidades: ' + listaNC.map(nc0 => { const nc = normalizeNC(nc0);
+      return [txt(nc.numero), txt(nc.titulo) || txt(nc.item) || txt(nc.descricao_evento),
+        ncClassificacaoRotulo(nc) + ', ' + ncStatusRotulo(nc).toLowerCase()].filter(Boolean).join(' — '); }).join('; ') + '.');
+    else if (nok.length) L.push('Não conformidades: ' + nok.join('; ') + '.');
     if (params.length) L.push('Parâmetros do posto: ' + params.map(c => txt(c.nome) +
       (txt(c.valor) ? ' ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
       (c.status ? ' (' + labelStatus(c.status).toLowerCase() + ')' : '')).join('; ') + '.');
@@ -714,59 +707,238 @@
       (/[.!?…]$/.test(out.resumo) ? '' : '.');
     return out;
   }
-  /* ---------- Não conformidade: documento padrão p/ adiantar o UIM ----------
-     O DPV não duplica a gestão da NC: prepara o registro pré-preenchido para
-     lançar no UIM e guarda a referência local (rascunho / nº lançado). */
-  function ncFromReport(r, tubo, item) {
-    r = r || {}; tubo = tubo || {};
-    const nok = ehParametros(r)
-      ? parametrosDe(r).filter(c => c.status === 'nao_conforme' || c.status === 'pendente')
-      : (tubo.checklist || []).filter(c => c.status === 'nao_conforme' || c.status === 'pendente');
-    const escolhido = item || nok[0] || {};
-    return {
-      id: '', numeroUIM: '', status: 'Rascunho para lançamento no UIM',
-      data: r.data || '', turno: turnoLabel(r), area: r.area || '', planta: r.planta || '', plantaLabel: rotuloPlanta(r),
-      posto: r.posto || '', tipoPosto: tipoPosto(r), supervisor: r.supervisor || '', verificador: r.verificador || '',
-      projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
-      tubo: tubo.numero || '', situacaoTubo: tubo.situacao || '',
-      item: escolhido.nome || '', valor: escolhido.valor || '', unidade: escolhido.unidade || '',
-      resultadoItem: escolhido.status ? labelStatus(escolhido.status) : '',
-      criterioDocumento: '', descricao: tubo.motivo || '',
-      evidencias: nok.length ? 'Itens não conformes/pendentes: ' + nok.map(c => c.nome +
-        (c.valor ? ' (' + c.valor + (c.unidade ? ' ' + c.unidade : '') + ')' : '') + ' — ' + labelStatus(c.status)).join('; ') : '',
-      fotos: (r.fotos || []).slice(0, 12), disposicao: tubo.motivo || '', responsavel: r.shiftLeader || ''
-    };
+  /* ---------- Não conformidade (estrutura do DPV HTML) ----------
+     Documento NC-AAAA-NNN para anexar no sistema oficial da fábrica:
+     nasce do item não conforme agrupando os tubos com o mesmo item,
+     com título/descrição sugeridos. Sem Nº UIM (decisão do Gustavo):
+     o registro no UIM do report é campo próprio, separado da NC. */
+  const NC_CLASSIFICACOES = { resolvida_minor: 'Resolvida (Minor)', nao_resolvida_nc: 'Não resolvida (NC)' };
+  const NC_DISPOSICOES = ['Retrabalhado/regularizado', 'Segregado para avaliação',
+    'Aguardando decisão do cliente/inspetor', 'Liberado sob concessão', 'Sucata', 'Retrabalhar', 'Reprovar'];
+  const NC_NIVEIS = ['Muito Baixa', 'Baixa', 'Moderada', 'Alta', 'Muito Alta'];
+  const NC_DIMENSOES = [
+    { chave: 'severidade', rotulo: 'Severidade', definicoes: {
+      'Muito Baixa': 'cliente/TPI não identificará, sem reclamação, sem descoberta em auditoria externa',
+      'Baixa': 'desconforto/insignificante, pode gerar reclamação, Observação em auditoria',
+      'Moderada': 'insatisfação, reclamação Normal com poucas/sem consequências, NC menor em auditoria',
+      'Alta': 'insatisfação, produtividade reduzida ou custos/retrabalhos de reparo, reclamação Normal, NC em auditoria',
+      'Muito Alta': 'cliente não poderá usar, alta probabilidade de danos às instalações/uso e/ou problemas legais/financeiros, reclamação Crítica, NC importante em auditoria' } },
+    { chave: 'ocorrencia', rotulo: 'Ocorrência', definicoes: {
+      'Muito Baixa': 'primeira vez', 'Baixa': 'remota, no máximo 1x/ano',
+      'Moderada': 'ocasionalmente, no máximo 1x/mês', 'Alta': 'frequente, no máximo 3x/mês',
+      'Muito Alta': 'frequência muito alta' } },
+    { chave: 'deteccao', rotulo: 'Detecção', definicoes: {
+      'Muito Alta': 'certamente detectado no mesmo processo', 'Alta': 'provável no processo seguinte',
+      'Moderada': 'muito provável internamente antes da entrega ao cliente',
+      'Baixa': 'grande probabilidade de chegar ao cliente',
+      'Muito Baixa': 'absolutamente certo de chegar ao cliente' } }
+  ];
+  const ncNivelValido = v => NC_NIVEIS.includes(v) ? v : '';
+  const ncClassificacaoRotulo = nc => NC_CLASSIFICACOES[nc && nc.classificacao] || 'Não resolvida (NC)';
+  const ncStatusRotulo = nc => nc && nc.status === 'fechada' ? 'Fechada' : 'Aberta';
+  const ncTubosIncluidos = nc => ((nc && nc.tubos) || []).filter(t => t && t.incluir !== false);
+  const ncQuantidade = nc => ncTubosIncluidos(nc).length;
+  /* Migração sem apagar: NC antiga do PWA (tubo único, critério obrigatório,
+     Nº UIM) vira a estrutura nova; o Nº UIM sai, o resto é preservado. */
+  function normalizeNC(raw) {
+    raw = raw || {};
+    const nc = Object.assign({}, raw);
+    delete nc.numeroUIM; delete nc.criterioDocumento;
+    const tubos = Array.isArray(raw.tubos) ? raw.tubos.map(t => ({
+      numero: txt(t && t.numero),
+      localizacao_pql: txt(t && (t.localizacao_pql || t.localizacao || t.pql)),
+      incluir: !t || t.incluir !== false }))
+      : (txt(raw.tubo) ? [{ numero: txt(raw.tubo), localizacao_pql: '', incluir: true }] : []);
+    const fotos = (Array.isArray(raw.fotos) ? raw.fotos : []).slice(0, 12).map(f =>
+      typeof f === 'string' ? { src: f, legenda: '', associacao: '' }
+        : { src: (f && (f.src || f.dataUrl)) || '', legenda: txt(f && f.legenda),
+            associacao: txt(f && f.associacao) }).filter(f => f.src);
+    Object.assign(nc, {
+      id: raw.id || '', numero: /^NC-\d{4}-\d+$/.test(txt(raw.numero)) ? txt(raw.numero) : '',
+      classificacao: NC_CLASSIFICACOES[raw.classificacao] ? raw.classificacao : 'nao_resolvida_nc',
+      severidade: ncNivelValido(raw.severidade), ocorrencia: ncNivelValido(raw.ocorrencia),
+      deteccao: ncNivelValido(raw.deteccao),
+      titulo: txt(raw.titulo), data: txt(raw.data), turno: txt(raw.turno),
+      inicio: txt(raw.inicio || raw.turnoInicio), fim: txt(raw.fim || raw.turnoFim),
+      area: txt(raw.area), areaId: raw.areaId || '', planta: txt(raw.planta), plantaId: raw.plantaId || '',
+      plantaLabel: raw.plantaLabel || rotuloPlanta(raw), posto: txt(raw.posto), postoId: raw.postoId || '',
+      tipoPosto: raw.tipoPosto || tipoPosto(raw), supervisor: txt(raw.supervisor),
+      verificador: txt(raw.verificador), projeto: txt(raw.projeto), cliente: txt(raw.cliente),
+      dimensoes: txt(raw.dimensoes), item: txt(raw.item),
+      valor_medido: txt(raw.valor_medido || raw.valor), unidade: txt(raw.unidade),
+      descricao_evento: txt(raw.descricao_evento || raw.descricao),
+      requisito_referencia: txt(raw.requisito_referencia || raw.criterioDocumento),
+      evidencias: txt(raw.evidencias), tubos, fotos,
+      disposicao: txt(raw.disposicao), acao_imediata: txt(raw.acao_imediata || raw.acaoImediata),
+      responsavel: txt(raw.responsavel), shiftLeader: txt(raw.shiftLeader),
+      status: raw.status === 'fechada' ? 'fechada' : 'aberta',
+      origemReportId: raw.origemReportId || raw.origem_client_id || '',
+      situacaoTubo: txt(raw.situacaoTubo), resultadoItem: txt(raw.resultadoItem)
+    });
+    if (nc.classificacao !== 'nao_resolvida_nc') nc.responsavel = '';
+    nc.quantidade = ncQuantidade(nc);
+    return nc;
   }
-  function validateNC(nc) {
-    const erros = [];
-    if ((!nc || !txt(nc.tubo)) && !(nc && nc.tipoPosto === 'parametros')) erros.push('Informe o número do tubo.');
-    if (!txt(nc && nc.item) && !txt(nc && nc.descricao)) erros.push('Informe o item não conforme ou descreva a não conformidade.');
-    if (!txt(nc && nc.criterioDocumento)) erros.push('Informe o critério/documento (PIE, QCP, IR, EPS ou procedimento).');
-    if (!txt(nc && nc.disposicao)) erros.push('Informe a disposição (retrabalho, reparo, sucata, uso como está mediante aprovação etc.).');
+  function proximoNumeroNC(ncs, ano) {
+    let maior = 0;
+    (ncs || []).forEach(nc => { const m = /^NC-(\d{4})-(\d+)$/.exec(txt(nc && nc.numero));
+      if (m && +m[1] === ano) maior = Math.max(maior, +m[2]); });
+    return 'NC-' + ano + '-' + String(maior + 1).padStart(3, '0');
+  }
+  function ensureNumeroNC(nc, ncs) {
+    nc = normalizeNC(nc);
+    if (!nc.numero) nc.numero = proximoNumeroNC(ncs,
+      +(txt(nc.data).slice(0, 4)) || new Date().getFullYear());
+    return nc;
+  }
+  /* Nasce do item Não conforme: agrupa todos os tubos com o mesmo item,
+     sugere título/descrição e reabre a NC já vinculada (sem duplicar). */
+  function ncFromReport(r, tubo, item, existentes) {
+    r = r || {}; tubo = tubo || {};
+    const parametros = ehParametros(r);
+    const doTubo = (tubo.checklist || []).filter(c => c.status === 'nao_conforme');
+    const escolhido = item && txt(item.nome) ? item
+      : (doTubo[0] || (parametros ? parametrosDe(r).find(c => c.status === 'nao_conforme') : null) || {});
+    const nomeItem = txt(escolhido.nome);
+    if (nomeItem && r.id) {
+      const vinculada = (existentes || []).map(normalizeNC).find(nc =>
+        nc.origemReportId === r.id && nc.item === nomeItem &&
+        (parametros || !txt(tubo.numero) ||
+          ncTubosIncluidos(nc).some(t => txt(t.numero) === txt(tubo.numero))));
+      if (vinculada) return vinculada;
+    }
+    let tubos = [];
+    if (!parametros && nomeItem)
+      tubos = (r.tubos || []).filter(t => (t.checklist || []).some(c =>
+        txt(c.nome) === nomeItem && c.status === 'nao_conforme'))
+        .map(t => ({ numero: txt(t.numero), localizacao_pql: '', incluir: true }));
+    if (!tubos.length && !parametros && txt(tubo.numero))
+      tubos = [{ numero: txt(tubo.numero), localizacao_pql: '', incluir: true }];
+    const numeros = tubos.map(t => t.numero).filter(Boolean);
+    const valorTxt = txt(escolhido.valor)
+      ? txt(escolhido.valor) + (txt(escolhido.unidade) ? ' ' + txt(escolhido.unidade) : '') : '';
+    const descricao = nomeItem
+      ? 'Durante a verificação em ' + [txt(r.planta), txt(r.area)].filter(Boolean).join(' — ') +
+        ', no posto ' + txt(r.posto) + ', foi identificado o item ' + nomeItem + ' não conforme' +
+        (valorTxt ? ' (valor medido: ' + valorTxt + ')' : '') +
+        (numeros.length ? (numeros.length === 1 ? ' no tubo ' : ' nos tubos ') + numeros.join(', ') : '') + '.'
+      : txt(tubo.motivo);
+    const fotos = (r.fotos || []).filter(f => {
+      const assoc = txt(f && f.associacao) + ' ' + txt(f && f.legenda);
+      return assoc.trim() && ((nomeItem && assoc.includes(nomeItem)) ||
+        numeros.some(n => assoc.includes(n)));
+    }).slice(0, 12);
+    return normalizeNC({
+      id: '', numero: '', classificacao: 'nao_resolvida_nc', status: 'aberta',
+      data: r.data || '', turno: txt(r.turno), inicio: r.turnoInicio || '', fim: r.turnoFim || '',
+      area: r.area || '', areaId: r.areaId || '', planta: r.planta || '', plantaId: r.plantaId || '',
+      plantaLabel: rotuloPlanta(r), posto: r.posto || '', postoId: r.postoId || '',
+      tipoPosto: tipoPosto(r), supervisor: r.supervisor || '', verificador: r.verificador || '',
+      projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
+      titulo: nomeItem ? nomeItem + ' não conforme — ' + txt(r.posto) +
+        (txt(r.area) ? ' (' + txt(r.area) + ')' : '') : '',
+      item: nomeItem, valor_medido: txt(escolhido.valor), unidade: txt(escolhido.unidade),
+      resultadoItem: escolhido.status ? labelStatus(escolhido.status) : '',
+      descricao_evento: descricao, requisito_referencia: '', tubos, fotos,
+      disposicao: txt(tubo.motivo), acao_imediata: '', responsavel: '',
+      shiftLeader: r.shiftLeader || '', origemReportId: r.id || '',
+      situacaoTubo: txt(tubo.situacao)
+    });
+  }
+  function validateNC(nc0) {
+    const nc = normalizeNC(nc0), erros = [];
+    if (!txt(nc.titulo)) erros.push('Informe o título da não conformidade (obrigatório).');
     return erros;
   }
-  function ncText(nc, whatsapp) {
-    const b = whatsapp ? '*' : '', L = [];
-    L.push(b + 'NÃO CONFORMIDADE — registro para lançamento no UIM' + b);
-    L.push(b + 'Nº no UIM:' + b + ' ' + (nc.numeroUIM || '(preencher após o lançamento)'));
-    L.push(b + 'Data/Turno:' + b + ' ' + (nc.data || '') + ' — ' + (nc.turno || ''));
-    L.push(b + 'Área/' + rotuloPlanta(nc) + '/Posto:' + b + ' ' + [nc.area, nc.planta, nc.posto].filter(Boolean).join(' / '));
+  /* Resumo p/ copiar (sistema oficial) e WhatsApp — sem Nº UIM. */
+  function ncText(nc0, whatsapp) {
+    const nc = normalizeNC(nc0), b = whatsapp ? '*' : '', L = [];
+    L.push(b + (nc.numero || 'Não conformidade') + ' — ' + ncClassificacaoRotulo(nc) +
+      ' — ' + ncStatusRotulo(nc) + b);
+    L.push(b + 'Título:' + b + ' ' + nc.titulo);
+    L.push(b + 'Área / ' + rotuloPlanta(nc) + ' / Posto:' + b + ' ' +
+      [nc.area, nc.planta, nc.posto].filter(Boolean).join(' / '));
     if (nc.projeto || nc.cliente || nc.dimensoes)
-      L.push(b + 'Projeto:' + b + ' ' + (nc.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (nc.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (nc.dimensoes || ''));
-    if (nc.tipoPosto === 'parametros') L.push(b + 'Posto de parâmetros:' + b + ' ' + (nc.posto || '') + ' (sem tubo)');
-    else L.push(b + 'Tubo:' + b + ' ' + (nc.tubo || '') + (nc.situacaoTubo ? ' — ' + nc.situacaoTubo : ''));
-    if (nc.item) L.push(b + 'Item não conforme:' + b + ' ' + nc.item +
-      (nc.valor ? ' — valor encontrado: ' + nc.valor + (nc.unidade ? ' ' + nc.unidade : '') : '') +
-      (nc.resultadoItem ? ' (' + nc.resultadoItem + ')' : ''));
-    L.push(b + 'Critério / documento:' + b + ' ' + (nc.criterioDocumento || ''));
-    if (txt(nc.descricao)) L.push('', b + 'Descrição da não conformidade' + b, txt(nc.descricao));
-    if (txt(nc.evidencias)) L.push('', b + 'Evidências' + b, txt(nc.evidencias));
-    L.push(b + 'Fotos anexadas:' + b + ' ' + ((nc.fotos || []).length || 0));
-    L.push(b + 'Disposição proposta:' + b + ' ' + (nc.disposicao || ''));
-    if (nc.responsavel) L.push(b + 'Responsável da planta:' + b + ' ' + nc.responsavel);
-    L.push(b + 'Verificador:' + b + ' ' + (nc.verificador || '') + (nc.supervisor ? ' | ' + b + 'Supervisor:' + b + ' ' + nc.supervisor : ''));
-    L.push('', 'Documento gerado pelo DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia. A gestão oficial da NC é feita no UIM.');
+      L.push(b + 'Projeto:' + b + ' ' + nc.projeto + ' | ' + b + 'Cliente:' + b + ' ' +
+        nc.cliente + ' | ' + b + 'Dimensões:' + b + ' ' + nc.dimensoes);
+    L.push(b + 'Data:' + b + ' ' + dataBR(nc.data) +
+      (nc.turno ? ' · Turno ' + nc.turno : '') +
+      (nc.inicio || nc.fim ? ' · ' + nc.inicio + '–' + nc.fim : '') +
+      (nc.verificador ? ' · ' + b + 'Verificador:' + b + ' ' + nc.verificador : ''));
+    if (nc.item) L.push(b + 'Item:' + b + ' ' + nc.item +
+      (nc.valor_medido ? ' · Valor medido: ' + nc.valor_medido +
+        (nc.unidade ? ' ' + nc.unidade : '') : ''));
+    const niveis = NC_DIMENSOES.filter(d => nc[d.chave])
+      .map(d => d.rotulo + ': ' + nc[d.chave]);
+    if (niveis.length) L.push(niveis.join(' · '));
+    if (nc.descricao_evento) L.push(b + 'Descrição do evento:' + b + ' ' + nc.descricao_evento);
+    if (nc.requisito_referencia)
+      L.push(b + 'Requisito violado / referência:' + b + ' ' + nc.requisito_referencia);
+    const incluidos = ncTubosIncluidos(nc);
+    L.push(b + 'Tubo(s) afetado(s) (' + incluidos.length + '):' + b + ' ' +
+      (incluidos.length ? incluidos.map(t => (t.numero || '[sem número]') +
+        (t.localizacao_pql ? ' (' + t.localizacao_pql + ')' : '')).join(', ')
+        : 'nenhum (quantidade 0).'));
+    if (nc.disposicao) L.push(b + 'Disposição:' + b + ' ' + nc.disposicao);
+    if (nc.acao_imediata) L.push(b + 'Ação imediata:' + b + ' ' + nc.acao_imediata);
+    if (nc.classificacao === 'nao_resolvida_nc' && nc.responsavel)
+      L.push(b + 'Responsável:' + b + ' ' + nc.responsavel);
+    if (nc.fotos.length) L.push(b + 'Fotos de evidência:' + b + ' ' + nc.fotos.length);
+    L.push(b + 'Status:' + b + ' ' + ncStatusRotulo(nc));
+    L.push('', 'Documento gerado pelo DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia.');
     return L.join('\n');
+  }
+  /* Modelo do PDF da NC no padrão flash report (cabeçalho, quadro, cartões,
+     seções numeradas, tabela de tubos com PQL, assinatura, fotos). */
+  function ncModel(nc0) {
+    const nc = normalizeNC(nc0), minor = nc.classificacao === 'resolvida_minor';
+    const turno = [nc.turno ? 'Turno ' + nc.turno : '',
+      (nc.inicio || nc.fim) ? nc.inicio + '–' + nc.fim : ''].filter(Boolean).join(' · ');
+    const campos = [['Número:', nc.numero || '—'],
+      ['Classificação:', ncClassificacaoRotulo(nc)], ['Título:', nc.titulo || '[sem título]'],
+      ['Área:', nc.area], [rotuloPlanta(nc) + ':', nc.planta], ['Posto:', nc.posto]];
+    [['Projeto:', nc.projeto], ['Cliente:', nc.cliente],
+     ['Dimensões Nominais:', nc.dimensoes]].forEach(([k, v]) => { if (txt(v)) campos.push([k, v]); });
+    campos.push(['Data / turno:', [dataBR(nc.data), turno].filter(Boolean).join(' · ')]);
+    if (nc.verificador) campos.push(['Verificador:', nc.verificador]);
+    if (nc.item) campos.push(['Item:', nc.item + (nc.valor_medido
+      ? ' · Valor medido: ' + nc.valor_medido + (nc.unidade ? ' ' + nc.unidade : '') : '')]);
+    const niveis = NC_DIMENSOES.filter(d => nc[d.chave])
+      .map(d => d.rotulo + ': ' + nc[d.chave]);
+    if (niveis.length) campos.push(['Avaliação:', niveis.join(' · ')]);
+    return { tipo: 'nc', titulo: 'NÃO CONFORMIDADE', numero: nc.numero,
+      subtitulo: 'DPV — Digitalização do Processo de Verificação',
+      data: dataBR(nc.data), turno, campos,
+      status: [
+        { rotulo: 'CLASSIFICAÇÃO', valor: ncClassificacaoRotulo(nc), tom: minor ? 'verde' : 'vermelho' },
+        { rotulo: 'STATUS', valor: ncStatusRotulo(nc), tom: nc.status === 'fechada' ? 'verde' : 'vermelho' },
+        { rotulo: 'TUBOS AFETADOS', valor: String(nc.quantidade), tom: nc.quantidade ? 'vermelho' : 'verde' }],
+      descricao: nc.descricao_evento, requisito: nc.requisito_referencia,
+      tubos: ncTubosIncluidos(nc).map(t => ({ numero: t.numero || '[sem número]',
+        localizacao: t.localizacao_pql || '—' })),
+      quantidade: nc.quantidade, disposicao: nc.disposicao, acaoImediata: nc.acao_imediata,
+      responsavel: minor ? '' : nc.responsavel, statusRotulo: ncStatusRotulo(nc),
+      assinatura: nc.verificador,
+      fotos: nc.fotos.map((f, i) => ({ src: f.src,
+        legenda: 'Foto ' + (i + 1) + (f.legenda ? ' — ' + f.legenda : '') })) };
+  }
+  /* Bloco de NC da Consulta e Análise. */
+  function summarizeNCs(ncs) {
+    const lista = (ncs || []).map(normalizeNC);
+    const s = { total: lista.length, abertas: 0, fechadas: 0, resolvidasMinor: 0,
+      naoResolvidas: 0, porItem: {}, porSeveridade: {}, porOcorrencia: {}, porDeteccao: {} };
+    lista.forEach(nc => {
+      if (nc.status === 'fechada') s.fechadas++; else s.abertas++;
+      if (nc.classificacao === 'resolvida_minor') s.resolvidasMinor++; else s.naoResolvidas++;
+      if (nc.item) { const k = (nc.posto ? nc.posto + ' · ' : '') + nc.item;
+        s.porItem[k] = s.porItem[k] || { total: 0, abertas: 0 };
+        s.porItem[k].total++; if (nc.status !== 'fechada') s.porItem[k].abertas++; }
+      NC_DIMENSOES.forEach(d => { if (nc[d.chave]) {
+        const alvo = d.chave === 'severidade' ? s.porSeveridade
+          : d.chave === 'ocorrencia' ? s.porOcorrencia : s.porDeteccao;
+        alvo[nc[d.chave]] = (alvo[nc[d.chave]] || 0) + 1; } });
+    });
+    return s;
   }
 
   /* ---------- Relatório / e-mail padrão flash report ---------- */
@@ -1025,14 +1197,16 @@
         : (partes[0] || '');
     };
     const ocorrencias = vis('resumo') ? bullets(r.ocorrencias) : [];
-    ncs.forEach(nc => {
-      const jaMencionada = ocorrencias.some(o => txt(nc.tubo) && o.includes(txt(nc.tubo)));
-      if (jaMencionada && !txt(nc.numeroUIM)) return;
-      ocorrencias.push('Não conformidade' +
-      (txt(nc.tubo) ? ' — tubo ' + txt(nc.tubo) : nc.tipoPosto === 'parametros' ? ' — parâmetro do posto' : '') +
-      (txt(nc.item) ? ' — ' + txt(nc.item) : '') +
-      (txt(nc.disposicao) ? ': ' + txt(nc.disposicao) : '') +
-      (txt(nc.numeroUIM) ? ' (UIM nº ' + txt(nc.numeroUIM) + ')' : ' (a lançar no UIM)') + '.');
+    ncs.forEach(nc0 => { const nc = normalizeNC(nc0);
+      const numeros = ncTubosIncluidos(nc).map(t => txt(t.numero)).filter(Boolean);
+      const jaMencionada = ocorrencias.some(o => (txt(nc.numero) && o.includes(txt(nc.numero))) ||
+        (numeros.length && numeros.every(n => o.includes(n)) && txt(nc.item) && o.includes(txt(nc.item))));
+      if (jaMencionada) return;
+      ocorrencias.push('Não conformidade' + (txt(nc.numero) ? ' ' + txt(nc.numero) : '') +
+      ' (' + ncClassificacaoRotulo(nc) + ', ' + ncStatusRotulo(nc).toLowerCase() + ')' +
+      (txt(nc.titulo) ? ' — ' + txt(nc.titulo) : txt(nc.item) ? ' — ' + txt(nc.item) : '') +
+      (numeros.length ? ' — tubo(s) ' + numeros.join(', ') : nc.tipoPosto === 'parametros' ? ' — parâmetro do posto' : '') +
+      (txt(nc.disposicao) ? ': ' + txt(nc.disposicao) : '') + '.');
     });
     const paradasImpactos = [];
     if (vis('resumo')) {
@@ -1202,5 +1376,5 @@
     });
     return linhas;
   }
-  return { seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha };
+  return { seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha };
 });

@@ -233,3 +233,21 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .foto-remover{align-self:center;padding:7px 16px}
 .chip.posto-tipo{display:inline-flex;align-items:center;gap:6px;margin:0 6px 8px 0}
 .chip.posto-tipo select{width:auto;padding:4px 6px;font-size:13px;border-radius:8px}
+
+/* Não conformidade (estrutura do DPV HTML) */
+.nc-label{display:block;font-weight:700;margin:12px 0 6px}
+.nc-opcoes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.nc-opcao{border:1px solid var(--line);background:#fff;border-radius:10px;padding:11px 8px;font:inherit;font-weight:700;cursor:pointer}
+.nc-on-vermelho{background:#c1270b;color:#fff;border-color:#c1270b}
+.nc-on-verde{background:var(--verde);color:#fff;border-color:var(--verde)}
+.nc-chips{display:flex;flex-wrap:wrap;gap:4px}
+button.nc-chip{cursor:pointer;font:inherit}
+.nc-chip-on{background:var(--teal);color:#fff;border-color:var(--teal)}
+.nc-chip-on-vermelho{background:#c1270b;color:#fff;border-color:#c1270b}
+.nc-ajuda{margin-top:6px}.nc-ajuda summary{cursor:pointer;font-weight:600;color:var(--teal);font-size:.9rem}
+.nc-ajuda ul{margin:6px 0 0;padding-left:18px;font-size:.88rem;color:var(--cinza)}
+.nc-tubo-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
+.nc-tubo-row label{flex:1 1 150px}
+.nc-tubo-row .nc-check{flex:0 0 auto;display:flex;align-items:center;gap:6px;font-weight:700;min-height:44px;cursor:pointer}
+.nc-check input{width:20px;height:20px;accent-color:var(--teal)}
+.nc-tubo-novo{border-top:1px solid var(--line);padding-top:10px}

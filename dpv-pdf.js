@@ -80,19 +80,31 @@
       pages.push(page);
       if (primeira) {
         stripe(40);
-        op({ t:'text', x:MX, y:52, str:'FLASH REPORT', font:'bold', size:29, color:CORES.navy });
-        op({ t:'text', x:MX, y:86, str:'Verificação e Controle', font:'bold', size:15, color:CORES.teal });
+        const ehNc = modelo.tipo === 'nc';
+        op({ t:'text', x:MX, y:52, str:ehNc ? 'NÃO CONFORMIDADE' : 'FLASH REPORT',
+          font:'bold', size:ehNc ? 25 : 29, color:CORES.navy });
+        op({ t:'text', x:MX, y:86,
+          str:ehNc ? (modelo.subtitulo || 'DPV — Digitalização do Processo de Verificação')
+            : 'Verificação e Controle',
+          font:'bold', size:ehNc ? 11.5 : 15, color:CORES.teal });
         const turno = modelo.turno || '';
-        op({ t:'text', x:MX + CW - measure(turno, 'bold', 12.5), y:60, str:turno,
+        if (ehNc && modelo.numero)
+          op({ t:'text', x:MX + CW - measure(modelo.numero, 'bold', 13), y:52,
+            str:modelo.numero, font:'bold', size:13, color:CORES.vermelho });
+        else op({ t:'text', x:MX + CW - measure(turno, 'bold', 12.5), y:60, str:turno,
           font:'bold', size:12.5, color:CORES.verdeEscuro });
-        const data = modelo.data || '';
-        op({ t:'text', x:MX + CW - measure(data, 'regular', 12), y:80, str:data,
-          font:'regular', size:12, color:CORES.cinza });
+        const data = ehNc ? [modelo.data, turno].filter(Boolean).join(' · ')
+          : (modelo.data || '');
+        op({ t:'text', x:MX + CW - measure(data, 'regular', ehNc ? 11 : 12), y:80, str:data,
+          font:'regular', size:ehNc ? 11 : 12, color:CORES.cinza });
         op({ t:'line', x:MX, y:108, x2:MX + CW, color:CORES.linha, w:.7 });
         y = 120;
       } else {
         stripe(40);
-        op({ t:'text', x:MX, y:50, str:'FLASH REPORT — Verificação e Controle',
+        op({ t:'text', x:MX, y:50,
+          str:modelo.tipo === 'nc'
+            ? 'NÃO CONFORMIDADE' + (modelo.numero ? ' ' + modelo.numero : '') + ' — Verificação e Controle'
+            : 'FLASH REPORT — Verificação e Controle',
           font:'bold', size:10.5, color:CORES.navy });
         const dir = [modelo.data, modelo.turno].filter(Boolean).join(' · ');
         op({ t:'text', x:MX + CW - measure(dir, 'regular', 10), y:50, str:dir,
@@ -266,6 +278,56 @@
         });
         y += 64;
       }
+      if (m.tipo === 'nc') {
+        let nSec = 1;
+        secao(String(nSec++), 'DESCRIÇÃO DO EVENTO', CORES.vermelho);
+        if (m.descricao) paragrafo(m.descricao, { justify:true, after:6 });
+        else bullets(['[descrever o evento]'], CORES.vermelho);
+        if (m.requisito) {
+          secao(String(nSec++), 'REQUISITO VIOLADO E REFERÊNCIA', CORES.azul2);
+          paragrafo(m.requisito, { justify:true, after:6 });
+        }
+        secao(String(nSec++), 'TUBO(S) AFETADO(S) — QUANTIDADE ' + m.quantidade, CORES.teal);
+        if (!m.tubos.length) bullets(['Nenhum tubo afetado registrado.'], CORES.teal);
+        else tabela([
+          { rotulo:'Número do tubo', w:240 },
+          { rotulo:'Localização / PQL', w:CW - 240 }
+        ], m.tubos.map(t => ({ celulas: [t.numero, t.localizacao] })),
+          { headerCor: CORES.teal });
+        secao(String(nSec++), 'DISPOSIÇÃO E AÇÃO IMEDIATA', CORES.navy);
+        const disp = [];
+        if (m.disposicao) disp.push('Disposição: ' + m.disposicao);
+        if (m.acaoImediata) disp.push('Ação imediata: ' + m.acaoImediata);
+        if (m.responsavel) disp.push('Responsável: ' + m.responsavel);
+        disp.push('Status: ' + m.statusRotulo + '.');
+        ensure(18 + disp.length * 18);
+        bullets(disp, CORES.verdeEscuro);
+        if (m.assinatura) {
+          ensure(80); y += 16;
+          op({ t:'line', x:MX, y, x2:MX + 220, color:CORES.navy, w:.9 });
+          texto(m.assinatura, MX, y + 8, 'bold', 11, CORES.preto);
+          texto('Verificação e Controle', MX, y + 24, 'regular', 10.5, CORES.cinza);
+          y += 48;
+        }
+        if (m.fotos.length) {
+          secao(String(nSec++), 'FOTOS DE EVIDÊNCIA', CORES.magenta, 215);
+          const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
+          for (let i = 0; i < m.fotos.length; i += 2) {
+            ensure(hFoto + 30);
+            [0, 1].forEach(k => {
+              const foto = m.fotos[i + k]; if (!foto) return;
+              const x = MX + k * (wFoto + gap);
+              op({ t:'image', x, y, w:wFoto, h:hFoto, src:foto.src });
+              op({ t:'rect', x, y, w:wFoto, h:hFoto, stroke:CORES.borda, sw:.7 });
+              texto(foto.legenda,
+                x + Math.max(0, (wFoto - measure(foto.legenda, 'bold', 9.5)) / 2),
+                y + hFoto + 7, 'bold', 9.5, CORES.preto);
+            });
+            y += hFoto + 30;
+          }
+        }
+        return;
+      }
       if (m.resumo) {
         secao('1', 'RESUMO', CORES.navy);
         paragrafo(m.resumo, { justify:true, after:6 });
@@ -438,7 +500,10 @@
     pages.forEach((pg, i) => {
       const salvo = page; page = pg;
       stripe(790);
-      texto('Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia',
+      texto(pg.modelo && pg.modelo.tipo === 'nc'
+        ? 'Não conformidade ' + (pg.modelo.numero || '') +
+          ' — Verificação e Controle · DPV de Gustavo Thomazzo Garcia'
+        : 'Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia',
         MX, 798, 'regular', 8.5, CORES.cinza);
       const pag = 'Página ' + (i + 1) + ' de ' + pages.length;
       texto(pag, MX + CW - measure(pag, 'regular', 8.5), 798, 'regular', 8.5, CORES.cinza);
@@ -558,8 +623,11 @@
         ' /Contents ' + contentId + ' 0 R >>');
     });
     const m0 = models[0] || {};
-    const infoId = addObj('<< /Title (' + escPdf('Flash Report — Verificação e Controle — ' +
-      (m0.data || '') + ' — ' + (m0.turno || '')) + ')' +
+    const infoId = addObj('<< /Title (' + escPdf(m0.tipo === 'nc'
+      ? 'Não conformidade ' + (m0.numero || '') + ' — Verificação e Controle — ' +
+        (m0.data || '') + ' — ' + (m0.turno || '')
+      : 'Flash Report — Verificação e Controle — ' +
+        (m0.data || '') + ' — ' + (m0.turno || '')) + ')' +
       ' /Creator (DPV — Digitalização do Processo de Verificação)' +
       ' /Author (Gustavo Thomazzo Garcia) >>');
     objetos[0] = '<< /Type /Catalog /Pages 2 0 R >>';

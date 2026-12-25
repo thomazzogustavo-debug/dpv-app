@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v30 · 25/12/2026';
+const APP_VERSION = 'v31 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -25,7 +25,12 @@ function normalizarDb(d) {
   if (!d) return d;
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
-  d.ncs = d.ncs || [];
+  d.ncs = (d.ncs || []).map(nc => C.normalizeNC(nc));
+  /* NC antiga sem número ganha NC-AAAA-NNN na ordem da data, sem apagar nada */
+  d.ncs.slice().sort((a, b) => String(a.data).localeCompare(String(b.data)))
+    .forEach(nc => { if (!nc.numero) nc.numero =
+      C.proximoNumeroNC(d.ncs, +(String(nc.data).slice(0, 4)) || new Date().getFullYear()); });
+  d.ncRascunho = d.ncRascunho ? C.normalizeNC(d.ncRascunho) : null;
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {}; d.prefixoTubo = d.prefixoTubo || '';
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* Recebimento/COFI: sem presets; local/pátio cadastrados pela equipe */
@@ -648,13 +653,16 @@ function tubosCard(s) {
   '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"></label></div>' +
   '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i)).join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos">Marcar todos conforme</button>' +
-  '<button class="ghost" id="nc-nova">+ Nova não conformidade (NC p/ UIM)</button>' +
+  '<button class="ghost" id="nc-nova">+ Nova não conformidade</button>' +
   '<button class="act" id="t-add">Adicionar tubo</button></div>' +
   '<div id="t-list">' + draft.tubos.map((t, i) =>
     '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
     (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
     '<p class="hint">' + (t.checklist || []).filter(c => c.status).map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + ')' : '')).join(' · ') + '</p>' +
-    '<span class="row" style="margin:0">' + ((t.checklist || []).some(c => c.status === 'nao_conforme' || c.status === 'pendente') || ['Reprovado','Sucateado','Pendente'].includes(t.situacao) ? '<button class="alt" data-nc-tubo="' + i + '">Gerar NC p/ UIM</button>' : '') + '<button class="danger" data-deltubo="' + i + '">remover tubo</button></span></details>').join('') + '</div>';
+    '<span class="row" style="margin:0">' + (t.checklist || []).filter(c => c.status === 'nao_conforme')
+      .map(c => '<button class="alt" data-nc-tubo="' + i + '" data-nc-item="' + esc(c.nome) +
+        '">Registrar não conformidade — ' + esc(c.nome) + '</button>').join('') +
+    '<button class="danger" data-deltubo="' + i + '">remover tubo</button></span></details>').join('') + '</div>';
 }
 function parametrosCard(s) {
   if (!s) return '<p class="hint">Cadastre um posto acima para lançar os parâmetros.</p>';
@@ -666,11 +674,11 @@ function parametrosCard(s) {
     '<div id="p-check">' + itens.map((it, i) => itemChecklistHtml(it, i, {
       valAttr: 'data-param-val', unidadeAttr: 'data-param-unidade', segAttr: 'data-param-seg',
       valor: it.valor, status: it.status,
-      extra: (it.status === 'nao_conforme' || it.status === 'pendente')
-        ? '<div class="row" style="margin:6px 0 0"><button type="button" class="alt" data-nc-param="' + i + '">Gerar NC p/ UIM</button></div>' : ''
+      extra: it.status === 'nao_conforme'
+        ? '<div class="row" style="margin:6px 0 0"><button type="button" class="alt" data-nc-param="' + i + '">Registrar não conformidade</button></div>' : ''
     })).join('') + '</div>' +
     '<div class="row"><button class="ghost" id="p-todos">Marcar todos conforme</button>' +
-    '<button class="ghost" id="nc-nova">+ Nova não conformidade (NC p/ UIM)</button></div>';
+    '<button class="ghost" id="nc-nova">+ Nova não conformidade</button></div>';
 }
 function recebimentoCard() {
   return '' +
@@ -972,7 +980,10 @@ function bindMontar() {
   document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
   on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
   on('#nc-nova', 'click', () => abrirNC(null));
-  document.querySelectorAll('[data-nc-tubo]').forEach(b => b.addEventListener('click', () => abrirNC(draft.tubos[+b.dataset.ncTubo])));
+  document.querySelectorAll('[data-nc-tubo]').forEach(b => b.addEventListener('click', () => {
+    const tubo = draft.tubos[+b.dataset.ncTubo];
+    abrirNC(tubo, (tubo.checklist || []).find(c => c.nome === b.dataset.ncItem) || null);
+  }));
   atualizarEstadosSecoes();
   on('#btn-novo', 'click', () => { if (confirm('Começar um report novo? O rascunho atual é descartado (reports salvos ficam no Histórico).')) { draft = novoDraft(); refresh(); } });
 }
@@ -1176,91 +1187,360 @@ function aplicarBrutosTubos() {
   aposAplicarBruto(add + ' tubo(s) aplicado(s)' +
     (pulados.length ? '; já estavam no report: ' + pulados.join(', ') : '') + '.');
 }
-/* ---------- Não conformidades: documento padrão p/ adiantar o UIM ---------- */
-function abrirNC(tubo, item) {
-  ncDraft = C.ncFromReport(reportDoDraft(), tubo || {}, item || null);
-  ncDraft.id = uid();
-  document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === 'nc'));
-  ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre'].forEach(t => $('#tab-' + t).hidden = t !== 'nc');
-  renderNC(); window.scrollTo(0, 0);
-  toast(item ? 'NC pré-preenchida a partir do parâmetro ' + item.nome + '. Complete critério/documento e disposição.'
-             : tubo ? 'NC pré-preenchida a partir do tubo ' + tubo.numero + '. Complete critério/documento e disposição.'
-             : 'Nova NC: preencha os dados para gerar o documento do UIM.');
+/* ---------- Não conformidades (estrutura do DPV HTML, sem Nº UIM) ---------- */
+let ncNovoTubo = { numero: '', localizacao_pql: '' };
+function persistNcDraft() {
+  if (!db) return;
+  db.ncRascunho = ncDraft ? C.normalizeNC(ncDraft) : null;
+  save();
 }
-function campoNC(k, label, tipo) {
+function mostrarAbaNC() {
+  document.querySelectorAll('#tabs button[data-tab]').forEach(x =>
+    x.classList.toggle('on', x.dataset.tab === 'nc'));
+  ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre']
+    .forEach(t => $('#tab-' + t).hidden = t !== 'nc');
+}
+function abrirNC(tubo, item) {
+  const r = reportDoDraft();
+  /* rascunho ainda não salvo do mesmo item: reabre como estava */
+  if (item && ncDraft && ncDraft.origemReportId === r.id && ncDraft.item === item.nome &&
+      !(db.ncs || []).some(nc => nc.id === ncDraft.id)) {
+    mostrarAbaNC(); renderNC(); window.scrollTo(0, 0); return;
+  }
+  ncDraft = C.ncFromReport(r, tubo || {}, item || null, db.ncs || []);
+  if (!ncDraft.id) ncDraft.id = uid();
+  ncNovoTubo = { numero: '', localizacao_pql: '' };
+  persistNcDraft();
+  mostrarAbaNC(); renderNC(); window.scrollTo(0, 0);
+  toast(item ? 'Não conformidade pré-preenchida a partir do item ' + item.nome + '.'
+    : tubo ? 'Não conformidade pré-preenchida a partir do tubo ' + tubo.numero + '.'
+    : 'Nova não conformidade: preencha o título e os dados.');
+}
+function campoNC(k, label, tipo, extra) {
   const v = ncDraft ? ncDraft[k] || '' : '';
-  if (tipo === 'textarea') return '<label>' + label + '<textarea id="nc-' + k + '">' + esc(v) + '</textarea></label>';
-  return '<label>' + label + '<input id="nc-' + k + '" value="' + esc(v) + '"></label>';
+  if (tipo === 'textarea')
+    return '<label>' + label + '<textarea data-nc-field="' + k + '"' + (extra || '') +
+      '>' + esc(v) + '</textarea></label>';
+  return '<label>' + label + '<input data-nc-field="' + k + '" value="' + esc(v) + '"' +
+    (extra || '') + '></label>';
+}
+function dimensaoNCHtml(dim) {
+  return '<div class="nc-dim"><span class="nc-label">' + esc(dim.rotulo) + '</span>' +
+    '<div class="nc-chips" role="group" aria-label="' + esc(dim.rotulo) + '">' +
+    C.NC_NIVEIS.map(nivel => '<button type="button" class="chip nc-chip' +
+      (ncDraft[dim.chave] === nivel ? ' nc-chip-on' : '') + '" aria-pressed="' +
+      (ncDraft[dim.chave] === nivel) + '" title="' +
+      esc(dim.rotulo + ' ' + nivel + ': ' + dim.definicoes[nivel]) +
+      '" data-nc-nivel="' + dim.chave + '" data-valor="' + esc(nivel) + '">' +
+      esc(nivel) + '</button>').join('') + '</div>' +
+    '<details class="nc-ajuda"><summary>O que significa cada nível de ' +
+    esc(dim.rotulo.toLowerCase()) + '?</summary><ul>' +
+    C.NC_NIVEIS.map(nivel => '<li><b>' + esc(nivel) + ':</b> ' +
+      esc(dim.definicoes[nivel]) + '.</li>').join('') + '</ul></details></div>';
 }
 function renderNC() {
   const el = $('#tab-nc'); if (!el || !db) return;
-  const form = ncDraft ? '<div class="card"><h2>Não conformidade — documento para o UIM</h2>' +
-    '<p class="hint">Pré-preenchida a partir do report. Complete <b>critério/documento</b> e <b>disposição</b>, salve e copie/imprima para adiantar o lançamento no UIM. ' +
-    'A gestão oficial da NC continua no UIM — aqui fica só o rascunho e a referência do número lançado, sem duplicar a gestão.</p><div class="grid">' +
-    (ncDraft.tipoPosto === 'parametros' ? '' : campoNC('tubo','Número do tubo') + campoNC('situacaoTubo','Situação do tubo')) +
-    campoNC('item','Item não conforme') + campoNC('valor','Valor encontrado') + campoNC('unidade','Unidade') +
-    campoNC('criterioDocumento','Critério / documento (PIE, QCP, IR, EPS, procedimento)') +
-    campoNC('projeto','Projeto') + campoNC('cliente','Cliente') + campoNC('dimensoes','Dimensões nominais') +
-    campoNC('area','Área') + campoNC('planta', C.rotuloPlanta(ncDraft)) + campoNC('posto','Posto') +
-    campoNC('responsavel','Responsável da planta / Shift Leader') + campoNC('numeroUIM','Nº no UIM (após lançar)') +
-    campoNC('descricao','Descrição da não conformidade','textarea') +
-    campoNC('evidencias','Evidências','textarea') +
-    campoNC('disposicao','Disposição proposta','textarea') + '</div>' +
-    '<p class="hint">' + ((ncDraft.fotos || []).length) + ' foto(s) de evidência do report acompanham o PDF.</p>' +
-    '<div id="nc-erros"></div><div class="row">' +
-    '<button class="act" id="nc-salvar">Salvar NC</button>' +
-    '<button class="alt" id="nc-copiar">Copiar p/ UIM</button>' +
-    '<button class="ghost" id="nc-whats">Copiar p/ WhatsApp</button>' +
-    '<button class="ghost" id="nc-pdf">PDF / imprimir</button></div>' +
-    '<h3>Prévia do documento</h3><pre class="email" id="nc-previa">' + esc(C.ncText(ncDraft, false)) + '</pre></div>'
-    : '<div class="card"><h2>Não conformidades</h2><p class="hint">A partir de um tubo reprovado/sucateado/pendente, item ou parâmetro não conforme, toque em “Gerar NC p/ UIM” — ou comece uma nova aqui. O documento sai pré-preenchido para adiantar o lançamento no UIM.</p>' +
-    '<div class="row"><button class="act" id="nc-nova2">+ Nova não conformidade</button></div></div>';
+  let form = '';
+  if (ncDraft) {
+    const minor = ncDraft.classificacao === 'resolvida_minor';
+    form = '<div class="card"><h2>Não conformidade' +
+      (ncDraft.numero ? ' ' + esc(ncDraft.numero) : '') + '</h2>' +
+      '<p class="hint">Documento para anexar no sistema oficial da fábrica: confira, salve, ' +
+      'baixe o PDF ou copie o resumo. O report em montagem continua intacto e o rascunho fica preservado neste aparelho.</p>' +
+      '<span class="nc-label">Classificação</span><div class="nc-opcoes" role="group" aria-label="Classificação">' +
+      Object.entries(C.NC_CLASSIFICACOES).map(([valor, rotulo]) =>
+        '<button type="button" class="nc-opcao' + (ncDraft.classificacao === valor
+          ? (valor === 'nao_resolvida_nc' ? ' nc-on-vermelho' : ' nc-on-verde') : '') +
+        '" aria-pressed="' + (ncDraft.classificacao === valor) +
+        '" data-nc-classificacao="' + valor + '">' + esc(rotulo) + '</button>').join('') + '</div>' +
+      '<div class="grid" style="margin-top:10px">' +
+      campoNC('titulo', 'Título (obrigatório)', '', ' placeholder="Ex.: Etiquetas não conforme — Saída de Fábrica"') +
+      campoNC('area', 'Área') + campoNC('planta', C.rotuloPlanta(ncDraft)) +
+      campoNC('posto', 'Posto') + campoNC('projeto', 'Projeto') +
+      campoNC('cliente', 'Cliente') + campoNC('dimensoes', 'Dimensões nominais') +
+      campoNC('data', 'Data', '', ' type="date"') +
+      campoNC('turno', 'Turno (letra, se houver)', '', ' placeholder="Ex.: A"') +
+      campoNC('verificador', 'Verificador') +
+      campoNC('inicio', 'Início do turno', '', ' type="time"') +
+      campoNC('fim', 'Fim do turno', '', ' type="time"') +
+      campoNC('item', 'Item não conforme') +
+      campoNC('valor_medido', 'Valor medido (opcional)') +
+      campoNC('unidade', 'Unidade') + '</div>' +
+      C.NC_DIMENSOES.map(dimensaoNCHtml).join('') +
+      '<div class="grid" style="margin-top:10px">' +
+      campoNC('descricao_evento', 'Descrição do evento', 'textarea',
+        ' rows="3" placeholder="O que foi identificado, onde e em quais tubos…"') +
+      campoNC('requisito_referencia',
+        'Requisito violado e referência PIE/QCP/Norma/PRD (opcional)', 'textarea',
+        ' rows="2" placeholder="Ex.: requisito e documento de referência, se souber"') +
+      '</div></div>' +
+      /* tubos afetados */
+      '<div class="card"><h2>Tubo(s) afetado(s)</h2>' +
+      '<p class="hint">Quantidade: <b id="nc-quantidade">' + C.ncQuantidade(ncDraft) +
+      '</b> tubo(s) incluído(s). Desmarque quem não entra nesta não conformidade.</p>' +
+      ((ncDraft.tubos || []).length ? '' :
+        '<p class="hint">Nenhum tubo agrupado (parâmetro de posto sem tubos ou lista vazia). Adicione abaixo se houver tubo afetado.</p>') +
+      (ncDraft.tubos || []).map((t, i) =>
+        '<div class="nc-tubo-row"><label class="nc-check"><input type="checkbox" data-nc-tubo-incluir="' + i + '"' +
+        (t.incluir !== false ? ' checked' : '') + '> Incluir</label>' +
+        '<label>Número do tubo<input data-nc-tubo-numero="' + i + '" value="' + esc(t.numero) + '"></label>' +
+        '<label>Localização / PQL<input data-nc-tubo-localizacao="' + i +
+        '" placeholder="Ex.: PQL, posição do defeito" value="' + esc(t.localizacao_pql) + '"></label>' +
+        '<button type="button" class="danger" data-nc-tubo-remover="' + i + '">remover</button></div>').join('') +
+      '<div class="nc-tubo-row nc-tubo-novo">' +
+      '<label>Adicionar tubo (número)<input id="nc-novo-numero" placeholder="Ex.: 26 4 1005" value="' +
+      esc(ncNovoTubo.numero) + '"></label>' +
+      '<label>Localização / PQL<input id="nc-novo-localizacao" value="' +
+      esc(ncNovoTubo.localizacao_pql) + '"></label>' +
+      '<button type="button" class="ghost" id="nc-tubo-adicionar">+ Adicionar tubo</button></div></div>' +
+      /* fotos próprias */
+      '<div class="card"><h2>Fotos de evidência</h2>' +
+      '<p class="hint">' + (ncDraft.fotos || []).length + ' de 12 foto(s) próprias desta NC, com legenda.</p>' +
+      '<div class="foto-acoes"><label class="foto-btn foto-coletar' +
+      ((ncDraft.fotos || []).length >= 12 ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
+      '<span>Coletar Evidências</span><input type="file" id="nc-foto-evidencias" accept="image/*" multiple' +
+      ((ncDraft.fotos || []).length >= 12 ? ' disabled' : '') + ' hidden></label></div>' +
+      '<div class="photos">' + (ncDraft.fotos || []).map((f, i) =>
+        '<figure class="foto-item"><img src="' + fotoSrc(f) + '" alt="Foto ' + (i + 1) + '">' +
+        '<figcaption>Foto ' + (i + 1) + '</figcaption>' +
+        '<input class="foto-legenda" data-nc-foto-legenda="' + i +
+        '" placeholder="Legenda (opcional)" value="' + esc(fotoLegenda(f)) + '">' +
+        '<button type="button" class="danger foto-remover" data-nc-foto-remover="' + i +
+        '">remover</button></figure>').join('') + '</div></div>' +
+      /* disposição e fechamento */
+      '<div class="card"><h2>Disposição e fechamento</h2>' +
+      '<span class="nc-label">Disposição</span><div class="nc-chips">' +
+      C.NC_DISPOSICOES.map(valor => '<button type="button" class="chip nc-chip' +
+        (ncDraft.disposicao === valor ? ' nc-chip-on-vermelho' : '') +
+        '" data-nc-disposicao="' + esc(valor) + '">' + esc(valor) + '</button>').join('') +
+      '</div><div class="grid" style="margin-top:10px">' +
+      campoNC('disposicao', 'Disposição aplicada ou definida', '',
+        ' placeholder="Escolha acima ou escreva"') +
+      campoNC('acao_imediata', 'Ação imediata', 'textarea',
+        ' rows="2" placeholder="O que foi feito na hora para conter o problema"') +
+      (minor ? '' : campoNC('responsavel', 'Responsável', '',
+        ' placeholder="Quem responde pela tratativa"')) + '</div>' +
+      '<span class="nc-label" style="margin-top:10px">Status</span>' +
+      '<div class="nc-opcoes" role="group" aria-label="Status">' +
+      [['aberta', 'Aberta'], ['fechada', 'Fechada']].map(([valor, rotulo]) =>
+        '<button type="button" class="nc-opcao' + (ncDraft.status === valor
+          ? (valor === 'aberta' ? ' nc-on-vermelho' : ' nc-on-verde') : '') +
+        '" aria-pressed="' + (ncDraft.status === valor) +
+        '" data-nc-status="' + valor + '">' + rotulo + '</button>').join('') + '</div>' +
+      '<div id="nc-erros"></div><div class="row">' +
+      '<button class="act" id="nc-salvar">Salvar NC</button>' +
+      '<button class="alt" id="nc-pdf">Baixar PDF</button>' +
+      '<button class="ghost" id="nc-copiar">Copiar resumo</button>' +
+      '<button class="ghost" id="nc-whats">Copiar p/ WhatsApp</button></div>' +
+      '<h3>Prévia do resumo</h3><pre class="email" id="nc-previa">' +
+      esc(C.ncText(ncDraft, false)) + '</pre></div>';
+  } else {
+    form = '<div class="card"><h2>Não conformidades</h2>' +
+      '<p class="hint">Num item não conforme do report, toque em “Registrar não conformidade” — ' +
+      'os tubos com o mesmo item já vêm agrupados. Ou comece uma nova aqui.</p>' +
+      '<div class="row"><button class="act" id="nc-nova2">+ Nova não conformidade</button></div></div>';
+  }
+  const rascunhoNaoSalvo = ncDraft && !(db.ncs || []).some(nc => nc.id === ncDraft.id);
   const lista = '<div class="card"><h2>NCs salvas neste aparelho (' + (db.ncs || []).length + ')</h2>' +
-    ((db.ncs || []).map(nc => '<details class="tube"><summary>' + esc(nc.data || '') + ' — ' + (nc.tipoPosto === 'parametros' ? 'Parâmetro' : 'Tubo ' + esc(nc.tubo)) +
-      (nc.item ? ' · ' + esc(nc.item) : '') + ' <span class="hint">(' + esc(nc.numeroUIM ? 'UIM nº ' + nc.numeroUIM : 'rascunho p/ UIM') + ')</span></summary>' +
-      '<pre class="email">' + esc(C.ncText(nc, false)) + '</pre><div class="row">' +
-      '<button class="ghost" data-nc-editar="' + nc.id + '">editar</button>' +
-      '<button class="ghost" data-nc-copiar="' + nc.id + '">Copiar p/ UIM</button>' +
-      '<button class="ghost" data-nc-pdf="' + nc.id + '">PDF</button>' +
-      '<button class="danger" data-nc-del="' + nc.id + '">excluir</button></div></details>').join('')
-      || '<p class="hint">Nenhuma NC salva ainda.</p>') + '</div>';
+    '<p class="hint">' + (db.ncs || []).filter(nc => nc.status !== 'fechada').length +
+    ' aberta(s) · ' + (db.ncs || []).filter(nc => nc.classificacao === 'resolvida_minor').length +
+    ' resolvida(s) (Minor). Documento para anexar no sistema oficial da fábrica.</p>' +
+    (rascunhoNaoSalvo
+      ? '<p><b>Rascunho de NC preservado</b> · ' + esc(ncDraft.numero || 'sem número') +
+        ' · ' + esc(ncDraft.titulo || 'Sem título') + '</p>' : '') +
+    ((db.ncs || []).map(nc0 => { const nc = C.normalizeNC(nc0);
+      return '<details class="tube"><summary>' + esc(nc.numero || 'Sem número') + ' · ' +
+        esc(nc.titulo || 'Sem título') + ' <span class="hint">(' +
+        esc(C.ncClassificacaoRotulo(nc)) + ' · ' + esc(C.ncStatusRotulo(nc)) + ' · ' +
+        esc([nc.planta, nc.posto, nc.item].filter(Boolean).join(' / ')) + ')</span></summary>' +
+        '<pre class="email">' + esc(C.ncText(nc, false)) + '</pre><div class="row">' +
+        '<button class="ghost" data-nc-editar="' + nc.id + '">abrir</button>' +
+        '<button class="ghost" data-nc-copiar="' + nc.id + '">Copiar resumo</button>' +
+        '<button class="ghost" data-nc-whats="' + nc.id + '">Copiar p/ WhatsApp</button>' +
+        '<button class="ghost" data-nc-pdf="' + nc.id + '">Baixar PDF</button>' +
+        '<button class="danger" data-nc-del="' + nc.id + '">excluir</button></div></details>';
+    }).join('') || '<p class="hint">Nenhuma NC salva ainda.</p>') + '</div>';
   el.innerHTML = form + lista;
   const nova = $('#nc-nova2'); if (nova) nova.onclick = () => abrirNC(null);
-  if (ncDraft) {
-    ['tubo','situacaoTubo','item','valor','unidade','criterioDocumento','projeto','cliente','dimensoes',
-     'area','planta','posto','responsavel','numeroUIM','descricao','evidencias','disposicao']
-     .forEach(k => { const i = $('#nc-' + k); if (i) i.addEventListener('input', e => {
-       ncDraft[k] = e.target.value;
-       ncDraft.status = ncDraft.numeroUIM ? 'Lançada no UIM nº ' + ncDraft.numeroUIM : 'Rascunho para lançamento no UIM';
-       const pv = $('#nc-previa'); if (pv) pv.textContent = C.ncText(ncDraft, false); }); });
-    $('#nc-salvar').onclick = () => {
-      const erros = C.validateNC(ncDraft), box = $('#nc-erros');
-      if (erros.length) { box.innerHTML = '<div class="err"><b>Confira:</b><br>' + erros.map(esc).join('<br>') + '</div>'; return; }
-      db.ncs = db.ncs || [];
-      const i = db.ncs.findIndex(x => x.id === ncDraft.id);
-      if (i >= 0) db.ncs[i] = ncDraft; else db.ncs.unshift(ncDraft);
-      save(); renderNC(); toast('NC salva.');
-    };
-    $('#nc-copiar').onclick = () => copiar(C.ncText(ncDraft, false), 'Documento da NC copiado para o UIM.');
-    $('#nc-whats').onclick = () => copiar(C.ncText(ncDraft, true), 'NC copiada para o WhatsApp.');
-    $('#nc-pdf').onclick = () => imprimirNC(ncDraft);
-  }
+  if (ncDraft) bindNC();
+  const achar = id => (db.ncs || []).find(x => x.id === id);
   el.querySelectorAll('[data-nc-editar]').forEach(b => b.onclick = () => {
-    ncDraft = JSON.parse(JSON.stringify(db.ncs.find(x => x.id === b.dataset.ncEditar))); renderNC(); window.scrollTo(0, 0); });
+    ncDraft = C.normalizeNC(JSON.parse(JSON.stringify(achar(b.dataset.ncEditar))));
+    persistNcDraft(); renderNC(); window.scrollTo(0, 0); });
   el.querySelectorAll('[data-nc-copiar]').forEach(b => b.onclick = () =>
-    copiar(C.ncText(db.ncs.find(x => x.id === b.dataset.ncCopiar), false), 'Documento da NC copiado para o UIM.'));
-  el.querySelectorAll('[data-nc-pdf]').forEach(b => b.onclick = () => imprimirNC(db.ncs.find(x => x.id === b.dataset.ncPdf)));
+    copiar(C.ncText(achar(b.dataset.ncCopiar), false), 'Resumo da NC copiado.'));
+  el.querySelectorAll('[data-nc-whats]').forEach(b => b.onclick = () =>
+    copiar(C.ncText(achar(b.dataset.ncWhats), true), 'NC copiada para o WhatsApp.'));
+  el.querySelectorAll('[data-nc-pdf]').forEach(b => b.onclick = () =>
+    imprimirNC(achar(b.dataset.ncPdf)));
   el.querySelectorAll('[data-nc-del]').forEach(b => b.onclick = () => {
-    if (confirm('Excluir esta NC salva neste aparelho? (Não afeta o UIM.)')) {
-      db.ncs = db.ncs.filter(x => x.id !== b.dataset.ncDel); save(); renderNC(); } });
+    if (confirm('Excluir esta NC salva neste aparelho?')) {
+      db.ncs = db.ncs.filter(x => x.id !== b.dataset.ncDel);
+      if (ncDraft && ncDraft.id === b.dataset.ncDel) ncDraft = null;
+      persistNcDraft(); renderNC(); renderConsulta(); } });
 }
-function imprimirNC(nc) {
-  $('#printArea').innerHTML = '<h1>DPV — Não Conformidade (documento para lançamento no UIM)</h1><pre>' +
-    esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map((f, i) =>
-      '<figure><img src="' + fotoSrc(f) + '"><figcaption>Foto ' + (i + 1) +
-      (fotoLegenda(f) ? ' — ' + esc(fotoLegenda(f)) : '') + '</figcaption></figure>').join('') +
-    '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados.</p>';
-  window.print();
+function atualizarPreviaNC() {
+  const pv = $('#nc-previa'); if (pv) pv.textContent = C.ncText(ncDraft, false);
+  const q = $('#nc-quantidade'); if (q) q.textContent = C.ncQuantidade(ncDraft);
+}
+function garantirNumeroNC() {
+  ncDraft = C.ensureNumeroNC(ncDraft, db.ncs || []);
+  if (!ncDraft.id) ncDraft.id = uid();
+  persistNcDraft();
+  return ncDraft;
+}
+function bindNC() {
+  document.querySelectorAll('[data-nc-field]').forEach(i =>
+    i.addEventListener('input', e => {
+      ncDraft[e.target.dataset.ncField] = e.target.value;
+      persistNcDraft(); atualizarPreviaNC();
+    }));
+  document.querySelectorAll('[data-nc-classificacao]').forEach(b => b.onclick = () => {
+    ncDraft.classificacao = b.dataset.ncClassificacao;
+    ncDraft.status = ncDraft.classificacao === 'resolvida_minor' ? 'fechada' : 'aberta';
+    if (ncDraft.classificacao === 'resolvida_minor') ncDraft.responsavel = '';
+    persistNcDraft(); renderNC();
+  });
+  document.querySelectorAll('[data-nc-nivel]').forEach(b => b.onclick = () => {
+    const dim = b.dataset.ncNivel;
+    ncDraft[dim] = ncDraft[dim] === b.dataset.valor ? '' : b.dataset.valor;
+    persistNcDraft(); renderNC();
+  });
+  document.querySelectorAll('[data-nc-status]').forEach(b => b.onclick = () => {
+    ncDraft.status = b.dataset.ncStatus; persistNcDraft(); renderNC();
+  });
+  document.querySelectorAll('[data-nc-disposicao]').forEach(b => b.onclick = () => {
+    ncDraft.disposicao = b.dataset.ncDisposicao; persistNcDraft(); renderNC();
+  });
+  document.querySelectorAll('[data-nc-tubo-incluir]').forEach(ch =>
+    ch.addEventListener('change', () => {
+      ncDraft.tubos[+ch.dataset.ncTuboIncluir].incluir = ch.checked;
+      persistNcDraft(); atualizarPreviaNC();
+    }));
+  document.querySelectorAll('[data-nc-tubo-numero]').forEach(i =>
+    i.addEventListener('input', () => {
+      ncDraft.tubos[+i.dataset.ncTuboNumero].numero = i.value;
+      persistNcDraft(); atualizarPreviaNC();
+    }));
+  document.querySelectorAll('[data-nc-tubo-localizacao]').forEach(i =>
+    i.addEventListener('input', () => {
+      ncDraft.tubos[+i.dataset.ncTuboLocalizacao].localizacao_pql = i.value;
+      persistNcDraft(); atualizarPreviaNC();
+    }));
+  document.querySelectorAll('[data-nc-tubo-remover]').forEach(b => b.onclick = () => {
+    ncDraft.tubos.splice(+b.dataset.ncTuboRemover, 1);
+    persistNcDraft(); renderNC();
+  });
+  const novoNum = $('#nc-novo-numero'), novoLoc = $('#nc-novo-localizacao');
+  if (novoNum) novoNum.addEventListener('input', () => ncNovoTubo.numero = novoNum.value);
+  if (novoLoc) novoLoc.addEventListener('input', () => ncNovoTubo.localizacao_pql = novoLoc.value);
+  const addTubo = $('#nc-tubo-adicionar');
+  if (addTubo) addTubo.onclick = () => {
+    if (!ncNovoTubo.numero.trim()) return toast('Informe o número do tubo para adicionar.');
+    ncDraft.tubos.push({ numero: ncNovoTubo.numero.trim(),
+      localizacao_pql: ncNovoTubo.localizacao_pql.trim(), incluir: true });
+    ncNovoTubo = { numero: '', localizacao_pql: '' };
+    persistNcDraft(); renderNC();
+  };
+  const fotoInput = $('#nc-foto-evidencias');
+  if (fotoInput) fotoInput.addEventListener('change', () => {
+    adicionarFotosNC(fotoInput.files); fotoInput.value = '';
+  });
+  document.querySelectorAll('[data-nc-foto-legenda]').forEach(i =>
+    i.addEventListener('input', () => {
+      const f = ncDraft.fotos[+i.dataset.ncFotoLegenda];
+      ncDraft.fotos[+i.dataset.ncFotoLegenda] =
+        { src: fotoSrc(f), legenda: i.value, associacao: (f && f.associacao) || ncDraft.item || '' };
+      persistNcDraft();
+    }));
+  document.querySelectorAll('[data-nc-foto-remover]').forEach(b => b.onclick = () => {
+    ncDraft.fotos.splice(+b.dataset.ncFotoRemover, 1);
+    persistNcDraft(); renderNC();
+  });
+  $('#nc-salvar').onclick = () => {
+    const erros = C.validateNC(ncDraft), box = $('#nc-erros');
+    if (erros.length) {
+      box.innerHTML = '<div class="err"><b>Confira:</b><br>' + erros.map(esc).join('<br>') + '</div>';
+      return;
+    }
+    garantirNumeroNC();
+    ncDraft = C.normalizeNC(ncDraft);
+    db.ncs = db.ncs || [];
+    const i = db.ncs.findIndex(x => x.id === ncDraft.id);
+    if (i >= 0) db.ncs[i] = ncDraft; else db.ncs.unshift(ncDraft);
+    persistNcDraft(); renderNC(); renderConsulta();
+    toast('NC ' + ncDraft.numero + ' salva.');
+  };
+  $('#nc-copiar').onclick = () => {
+    garantirNumeroNC(); renderNC();
+    copiar(C.ncText(ncDraft, false), 'Resumo da ' + ncDraft.numero + ' copiado.');
+  };
+  $('#nc-whats').onclick = () => {
+    garantirNumeroNC(); renderNC();
+    copiar(C.ncText(ncDraft, true), 'NC copiada para o WhatsApp.');
+  };
+  $('#nc-pdf').onclick = () => { garantirNumeroNC(); imprimirNC(ncDraft); renderNC(); };
+}
+function adicionarFotosNC(arquivos) {
+  const lista = [...arquivos];
+  if (!lista.length || !ncDraft) return;
+  const vagas = 12 - (ncDraft.fotos || []).length;
+  if (vagas <= 0) return toast('Limite de 12 fotos de evidência nesta NC.');
+  const usar = lista.slice(0, vagas);
+  if (lista.length > vagas) toast('Limite de 12 fotos: entraram as ' + vagas + ' primeiras.');
+  let restantes = usar.length, adicionadas = 0;
+  const fim = () => {
+    if (--restantes > 0) return;
+    persistNcDraft(); renderNC();
+    toast(adicionadas + ' foto(s) de evidência anexada(s).');
+  };
+  usar.forEach(f => {
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+      ncDraft.fotos.push({ src: comprimirFoto(img), legenda: '',
+        associacao: ncDraft.item || '' });
+      adicionadas++; URL.revokeObjectURL(url); fim();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fim(); };
+    img.src = url;
+  });
+}
+/* PDF da NC no padrão flash report, gerado no aparelho (sem URL/data do navegador). */
+async function imprimirNC(nc0) {
+  let nc = C.ensureNumeroNC(nc0, db.ncs || []);
+  if (!nc.id) nc.id = uid();
+  if (ncDraft && ncDraft.id === nc.id) { ncDraft = nc; persistNcDraft(); }
+  try {
+    if (!window.DPVPdf) throw new Error('gerador de PDF indisponível');
+    const copia = Object.assign({}, nc);
+    copia.fotos = await Promise.all((nc.fotos || []).map(async f => ({
+      src: await fotoParaJpeg(fotoSrc(f)), legenda: fotoLegenda(f),
+      associacao: (f && f.associacao) || '' })));
+    const bytes = window.DPVPdf.buildPdf([C.ncModel(copia)]);
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const nome = 'nao-conformidade-' + nc.numero + '.pdf';
+    const arquivo = new File([blob], nome, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      try {
+        await navigator.share({ files: [arquivo], title: 'Não conformidade ' + nc.numero });
+        toast('PDF da NC pronto para compartilhar.');
+        return;
+      } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('PDF gerado: ' + nome);
+  } catch (e) {
+    $('#printArea').innerHTML = '<h1>Não conformidade ' + esc(nc.numero) + '</h1><pre>' +
+      esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map((f, i) =>
+        '<figure><img src="' + fotoSrc(f) + '"><figcaption>Foto ' + (i + 1) +
+        (fotoLegenda(f) ? ' — ' + esc(fotoLegenda(f)) : '') + '</figcaption></figure>').join('') +
+      '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados.</p>';
+    window.print();
+  }
 }
 
 /* ---------- Histórico / Consulta ---------- */
@@ -1302,6 +1582,27 @@ function renderConsulta() {
   const rs = db.reports.filter(r => (!areaF || r.area === areaF) &&
     (!busca || JSON.stringify(r).toLowerCase().includes(busca)));
   const s = C.summarize(rs);
+  const ncsFiltradas = (db.ncs || []).filter(nc => (!areaF || nc.area === areaF) &&
+    (!busca || JSON.stringify(nc).toLowerCase().includes(busca)));
+  const snc = C.summarizeNCs(ncsFiltradas);
+  const barrasNC = Object.entries(snc.porItem).sort((a, b) => b[1].total - a[1].total);
+  const maxNC = Math.max(1, ...barrasNC.map(([, v]) => v.total));
+  const niveisNC = C.NC_DIMENSOES.map(d => {
+    const obj = d.chave === 'severidade' ? snc.porSeveridade
+      : d.chave === 'ocorrencia' ? snc.porOcorrencia : snc.porDeteccao;
+    const partes = C.NC_NIVEIS.filter(n => obj[n]).map(n => n + ' ' + obj[n]);
+    return partes.length ? '<p class="hint">' + esc(d.rotulo) + ': ' + esc(partes.join(' · ')) + '</p>' : '';
+  }).join('');
+  const blocoNC = '<div class="card"><h2>Não conformidades</h2>' +
+    '<div class="kpis">' +
+    [['Não conformidades', snc.total], ['Abertas', snc.abertas], ['Fechadas', snc.fechadas],
+     ['Resolvidas (Minor)', snc.resolvidasMinor], ['Não resolvidas (NC)', snc.naoResolvidas]]
+     .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
+    (barrasNC.length ? '<h3>Itens que mais geram não conformidade</h3>' +
+      barrasNC.map(([k, v]) => '<div class="bar"><span>' + esc(k) +
+        (v.abertas ? ' (' + v.abertas + ' aberta(s))' : '') + '</span><i style="width:' +
+        Math.round(v.total / maxNC * 100) + '%"></i><b>' + v.total + '</b></div>').join('') : '') +
+    niveisNC + '</div>';
   el.innerHTML = '<div class="card"><h2>Consulta e Análise</h2>' +
     '<div class="grid"><label>Área<select id="c-area"><option value="">Todas</option>' +
     db.estrutura.map(a => '<option' + (a.nome === areaF ? ' selected' : '') + '>' + esc(a.nome) + '</option>').join('') + '</select></label>' +
@@ -1318,7 +1619,7 @@ function renderConsulta() {
     '<h3>Reports por área</h3>' + barras(s.porArea) +
     '<h3>Reports por planta / local</h3>' + barras(s.porPlanta) +
     '<h3>Reports por Registro no UIM</h3>' + barras(s.porUIM) +
-    '<div class="row"><button class="ghost" id="c-csv">Baixar CSV (tubos e parâmetros)</button></div></div>' +
+    '<div class="row"><button class="ghost" id="c-csv">Baixar CSV (tubos e parâmetros)</button></div></div>' + blocoNC +
     '<div class="card"><h2>Reports</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
   $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
   $('#c-busca').oninput = e => { el.dataset.busca = e.target.value; const v = e.target.value; renderConsulta();
@@ -1467,6 +1768,7 @@ function entrar(user) {
   sessionUser = user;
   try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
   db = load(); draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
+  ncDraft = db.ncRascunho || null; /* rascunho de NC preservado, sem abrir sozinho */
   draft.turno = ''; /* rascunho novo/antigo em andamento passa a usar só horário */
   draft.secoesConcluidas = draft.secoesConcluidas || {};
   draft.registroUIM = C.normalizarRegistroUIM(draft);
@@ -1477,7 +1779,8 @@ function entrar(user) {
 function sair() {
   rawReview = null;
   if (db && draft) persistDraft();
-  sessionUser = null; db = null; draft = null;
+  if (db) persistNcDraft();
+  sessionUser = null; db = null; draft = null; ncDraft = null;
   try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
   mostrarApp(false); renderAuth('login');
 }
