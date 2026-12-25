@@ -292,7 +292,7 @@
           op({ t:'rect', x:MX, y, w:CW, h:hLeg, fill:CORES.fundo, stroke:CORES.borda, sw:.7 });
           let lx = MX + 14;
           [['conforme','Conforme',CORES.verdeEscuro],['nao_conforme','Não conforme',CORES.vermelho],
-           ['pendente','Pendente',CORES.laranja],['nao_aplicavel','Não Aplicável',CORES.cinzaAzul]]
+           ['pendente','Pendente',CORES.laranja]]
           .forEach(([icone, rotulo, cor]) => {
             const cx = lx + 7, cy = y + 17;
             if (icone === 'conforme') { op({ t:'circle', x:cx, y:cy, r:7, fill:cor });
@@ -322,7 +322,7 @@
               corMesclado: tomCor(g.cor),
               celulas: [{ texto:t.numero, bold:true }].concat(t.mesclado
                 ? [{ mesclado:t.mesclado }].concat(v.itens.slice(1).map(() => ''))
-                : t.celulas.map(c => ({ icone: c.status || 'nao_aplicavel' })))
+                : t.celulas.map(c => c.status && c.status !== 'nao_aplicavel' ? { icone: c.status } : ''))
             }));
           });
           tabela([{ rotulo:'TUBO', w:wTubo }].concat(

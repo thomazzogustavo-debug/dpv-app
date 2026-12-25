@@ -11,7 +11,7 @@
     'Pós Jato II': [['Luminosidade','lux'],['Condutividade da Granalha Jato I','µS/cm'],['Condutividade da Granalha Jato II','µS/cm'],['Contaminação da Granalha','%'],['Visual do Jateamento',''],['Grau de Limpeza do Jateamento',''],['Contaminação da Superfície','ISO 8502-3 — Classe/Rating'],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Ensaio de Cloreto','µg/cm²'],['Altura da Solda Externa','mm'],['Rugosidade','µm']],
     'Dimensional': [['Luminosidade','lux'],['Visual do Revestimento',''],['Espessura do Adesivo Híbrido','µm'],['Sobreposição do Adesivo','mm'],['Espessura do Primer','µm'],['Espessura Total do Revestimento','mm'],['Visual do Rough Coat',''],['Rugosidade do Rough Coat','µm'],['Temperatura Após Resfriamento','°C']],
     'Holiday': [['Visual do Revestimento',''],['Ensaio de Holiday','kV'],['Magnetismo Residual','G']],
-    'Saída de Fábrica': [['Luminosidade','lux'],['Visual do Cutback',''],['FBE Tail','mm'],['FBE Tail + Aço Escovado','mm'],['Ângulo do Chanfro','°'],['Ângulo do Bisel','°'],['Limpeza Interna',''],['Chapelona Interna',''],['End Seal Tape','mm'],['Marcação Externa',''],['Tipagem',''],['Etiquetas','']],
+    'Saída de Fábrica': [['Luminosidade','lux'],['Visual do Cutback',''],['FBE Tail','mm'],['FBE Tail + Aço Escovado','mm'],['Ângulo do Chanfro','°'],['Ângulo do Bisel','°'],['Limpeza Interna',''],['Chapelona Interna',''],['End Seal Tape','mm'],['Verniz',''],['Marcação Externa',''],['Tipagem',''],['Etiquetas','']],
     /* Ensaios do Rev. 06: postos próprios, checklist vazio p/ cadastrar depois */
     'Aderência': [],
     'Aderência Metro a Metro': [],
@@ -104,6 +104,9 @@
   const ehParametros = x => tipoPosto(x) === 'parametros';
   const parametrosDe = r => (r && r.parametros) || [];
   const paramPreenchido = c => !!(txt(c && c.status) || txt(c && c.valor));
+  /* Item Não aplicável não entra em relatório/PDF/e-mail/WhatsApp. */
+  const ehNaoAplicavel = c => !!c && c.status === 'nao_aplicavel';
+  const parametrosVisiveis = r => parametrosDe(r).filter(c => paramPreenchido(c) && !ehNaoAplicavel(c));
   function migrarEstrutura(estrutura) {
     (estrutura || []).forEach(ar => {
       if (!ar) return;
@@ -114,6 +117,24 @@
         else st.tipo = tipoPosto(st);
         st.semTubos = st.tipo === 'parametros';
       }));
+      /* v30: Verniz logo abaixo de End Seal Tape na Saída do Rev. 06 e na
+         Inspeção do Sakarya (mesmo checklist). Uma vez só por planta
+         (vernizV30): não duplica cadastro manual e excluir depois não volta. */
+      if (ar.id === 'revestimento') ar.plantas.forEach(pl => {
+        if (!pl || pl.vernizV30) return;
+        const alvo = (pl.id === 'rev-06' || /rev\.?\s*06/i.test(pl.nome || ''))
+          ? ['Saída de Fábrica']
+          : (pl.id === 'sakarya' || /sakarya/i.test(pl.nome || '')) ? ['Inspeção'] : null;
+        if (!alvo) return;
+        (pl.postos || []).filter(st => st && alvo.includes(st.nome)).forEach(st => {
+          st.itens = st.itens || [];
+          const idxVerniz = st.itens.findIndex(it => chaveTexto(it && it.nome) === 'verniz');
+          const verniz = idxVerniz >= 0 ? st.itens.splice(idxVerniz, 1)[0] : { nome: 'Verniz', unidade: '' };
+          const idxEst = st.itens.findIndex(it => chaveTexto(it && it.nome) === 'end seal tape');
+          st.itens.splice(idxEst >= 0 ? idxEst + 1 : st.itens.length, 0, verniz);
+        });
+        pl.vernizV30 = true;
+      });
       /* v29: Rev. 06 sem 'Ensaios de Linha' preset — entram os ensaios como
          postos próprios de checklist vazio. Uma vez só (ensaiosV29): posto
          editado/manual fica, e excluir um ensaio depois não o traz de volta. */
@@ -165,11 +186,11 @@
         { id: 'scon-2', nome: 'SCON 2', postos: [] },
         { id: 'solda-conectores', nome: 'Solda de Conectores', postos: [] } ] },
       { id: 'revestimento', nome: 'Revestimento', supervisor: 'Carlos H. Monteiro', plantas: [
-        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', ensaiosV29: true, postos: Object.keys(REV06).map(p => station(p, REV06[p], p === 'Extrusora' ? { semTubos: true, tipo: 'parametros' } : {})) },
+        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', ensaiosV29: true, vernizV30: true, postos: Object.keys(REV06).map(p => station(p, REV06[p], p === 'Extrusora' ? { semTubos: true, tipo: 'parametros' } : {})) },
         { id: 'pps', nome: 'Revestimento Térmico (PPS)', postos: [] },
         { id: 'rev-10', nome: 'Revestimento Interno (Rev. 10)', postos: [] },
         { id: 'cwc', nome: 'Revestimento Concreto (CWC)', postos: [] },
-        { id: 'sakarya', nome: 'Retrabalho Sakarya', postos: [station('Inspeção', REV06['Saída de Fábrica'])] } ] },
+        { id: 'sakarya', nome: 'Retrabalho Sakarya', vernizV30: true, postos: [station('Inspeção', REV06['Saída de Fábrica'])] } ] },
       { id: 'cofi', nome: 'COFI', supervisor: 'Raul Wolf',
         rotuloPlanta: ROTULOS_PLANTA.cofi, plantaManual: true, plantas: [] }
     ];
@@ -448,7 +469,7 @@
   /* Descrição do posto enxuta p/ UIM, a partir do que foi imputado no report.
      Sem repetir planta/posto/matérias-primas/projeto. Editável depois de gerar. */
   function gerarDescricaoPosto(r, ncs) {
-    r = r || {}; const L = [], tubos = ehParametros(r) ? [] : (r.tubos || []), recs = r.recebimentos || [], params = ehParametros(r) ? parametrosDe(r).filter(paramPreenchido) : [];
+    r = r || {}; const L = [], tubos = ehParametros(r) ? [] : (r.tubos || []), recs = r.recebimentos || [], params = ehParametros(r) ? parametrosVisiveis(r) : [];
     const ordem = ['Liberado','Pendente','Não acompanhado','Reprovado','Sucateado','Corte de Compressão','Tubo retrabalhado'];
     const porSit = {};
     tubos.forEach(t => { const k = txt(t.situacao) || 'Sem situação'; (porSit[k] = porSit[k] || []).push(t); });
@@ -499,9 +520,9 @@
     if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length) L.push(b + 'Instrumentos:' + b + ' ' + r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') + (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
     const sec = (titulo, texto) => { if (String(texto || '').trim()) L.push('', b + titulo + b, String(texto).trim()); };
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
-    if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosDe(r).filter(paramPreenchido).length) {
+    if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length) {
       L.push('', b + 'Parâmetros do posto' + b);
-      parametrosDe(r).filter(paramPreenchido).forEach(c => L.push('- ' + txt(c.nome) +
+      parametrosVisiveis(r).forEach(c => L.push('- ' + txt(c.nome) +
         (txt(c.valor) ? ': ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
         (c.status ? ' — ' + labelStatus(c.status) : ''))); }
     if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
@@ -756,7 +777,7 @@
     const escrito = txt(r.resumo).replace(/\s+/g, ' ');
     if (escrito) { const protegido = escrito.replace(/\b(Rev|Fáb|Fab|Sr|Dr|nº|etc)\./gi, '$1\u0001'); const m = protegido.match(/^.*?[.!?](?=\s|$)/); return m ? m[0].split('\u0001').join('.') : escrito; }
     const tubos = ehParametros(r) ? [] : (r.tubos || []), recs = r.recebimentos || [], partes = [];
-    const params = ehParametros(r) ? parametrosDe(r).filter(paramPreenchido) : [];
+    const params = ehParametros(r) ? parametrosVisiveis(r) : [];
     if (params.length) { const porP = {}; params.forEach(c => { const k = c.status ? labelStatus(c.status).toLowerCase() : 'com valor'; porP[k] = (porP[k] || 0) + 1; });
       partes.push(plural(params.length, 'parâmetro verificado', 'parâmetros verificados') + ': ' + Object.entries(porP).map(([k, v]) => v + ' ' + k).join(', ')); }
     if (tubos.length) { const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
@@ -821,8 +842,8 @@
       if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length)
         linha('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
           (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
-      if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosDe(r).filter(paramPreenchido).length)
-        linha('Parâmetros do posto', parametrosDe(r).filter(paramPreenchido).map(c => txt(c.nome) +
+      if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length)
+        linha('Parâmetros do posto', parametrosVisiveis(r).map(c => txt(c.nome) +
           (txt(c.valor) ? ': ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
           (c.status ? ' — ' + labelStatus(c.status) : '')).join('\n'));
       if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) {
@@ -875,7 +896,7 @@
     'luminosidade': 'LUM', 'visual do cutback': 'CUT', 'fbe tail': 'FBE',
     'fbe tail + aco escovado': 'FBE+AE', 'angulo do chanfro': 'CHANF',
     'angulo do bisel': 'BISEL', 'limpeza interna': 'LIMP',
-    'chapelona interna': 'CHAP', 'end seal tape': 'EST',
+    'chapelona interna': 'CHAP', 'end seal tape': 'EST', 'verniz': 'VERN',
     'marcacao externa': 'MARC', 'tipagem': 'TIP', 'etiquetas': 'ETIQ',
     'visual da superficie': 'VSUP', 'visual do revestimento': 'VREV',
     'visual do jateamento': 'VJAT', 'visual da aplicacao': 'VAPL',
@@ -951,8 +972,13 @@
     tubos.forEach(t => (t.checklist || []).forEach(c => {
       if (txt(c.nome) && !itensNomes.includes(txt(c.nome))) itensNomes.push(txt(c.nome));
     }));
+    /* Coluna some quando o item é Não aplicável em todos os tubos. */
+    const itensVisiveis = itensNomes.filter(nome => !tubos.length || !tubos.every(t => {
+      const c = (t.checklist || []).find(x => txt(x.nome) === nome);
+      return ehNaoAplicavel(c);
+    }));
     const usadas = new Set();
-    const itens = itensNomes.map(nome => ({ nome, abrev: abrevItem(nome, usadas) }));
+    const itens = itensVisiveis.map(nome => ({ nome, abrev: abrevItem(nome, usadas) }));
     const grupos = ORDEM_GRUPOS.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))]
       .filter(x => !ORDEM_GRUPOS.includes(x)))
       .map(sit => {
@@ -964,7 +990,8 @@
           mesclado: (sit === 'Pendente' || sit === 'Não acompanhado') ? sit.toUpperCase() : '',
           celulas: itens.map(it => {
             const c = (t.checklist || []).find(x => txt(x.nome) === it.nome) || {};
-            return { status: c.status || '', valor: txt(c.valor), unidade: txt(c.unidade) };
+            return ehNaoAplicavel(c) ? { status: '', valor: '', unidade: '' }
+              : { status: c.status || '', valor: txt(c.valor), unidade: txt(c.unidade) };
           })
         })) };
       }).filter(Boolean);
@@ -1046,14 +1073,14 @@
       })) : [],
       verificacoes: vis('tubos') ? {
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
-        parametros: parametros.map(c => ({ nome: txt(c.nome), valor: txt(c.valor),
+        parametros: parametros.filter(c => !ehNaoAplicavel(c)).map(c => ({ nome: txt(c.nome), valor: txt(c.valor),
           unidade: txt(c.unidade), status: c.status || '',
           statusLabel: c.status ? labelStatus(c.status) : '' })),
         linha: ehParametros(r)
-          ? (parametros.filter(paramPreenchido).length
-            ? plural(parametros.filter(paramPreenchido).length, 'parâmetro verificado', 'parâmetros verificados') +
-              ' de ' + parametros.length + ': ' +
-              contagem(parametros.filter(paramPreenchido).map(c => c.status ? labelStatus(c.status) : 'Com valor')) + '.'
+          ? (parametrosVisiveis(r).length
+            ? plural(parametrosVisiveis(r).length, 'parâmetro verificado', 'parâmetros verificados') +
+              ' de ' + parametros.filter(c => !ehNaoAplicavel(c)).length + ': ' +
+              contagem(parametrosVisiveis(r).map(c => c.status ? labelStatus(c.status) : 'Com valor')) + '.'
             : 'Nenhum parâmetro lançado neste report.')
           : tubos.length
           ? plural(tubos.length, 'tubo registrado', 'tubos registrados') + ': ' +

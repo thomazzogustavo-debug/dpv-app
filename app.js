@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v29 · 25/12/2026';
+const APP_VERSION = 'v30 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -203,9 +203,10 @@ function ncsDoReport(r) {
 const TOM_CSS = { verde:'#006633', vermelho:'#c1270b', marrom:'#8a5a00',
   cinza:'#52677a', preto:'#333', roxo:'#660066', teal:'#006b6b' };
 function iconeHtml(status) {
-  const simbolo = { conforme:'✓', nao_conforme:'✕', pendente:'!', nao_aplicavel:'—' }[status] || '—';
-  return '<span class="flash-icone i-' + (status || 'nao_aplicavel') + '" title="' +
-    esc(C.labelStatus(status || 'nao_aplicavel')) + '">' + simbolo + '</span>';
+  if (!status || status === 'nao_aplicavel') return '';
+  const simbolo = { conforme:'✓', nao_conforme:'✕', pendente:'!' }[status] || '';
+  return '<span class="flash-icone i-' + status + '" title="' +
+    esc(C.labelStatus(status)) + '">' + simbolo + '</span>';
 }
 function secaoFlash(numero, titulo, cor, corpo) {
   return '<div class="flash-secao"><span class="flash-num" style="background:' + cor + '">' +
@@ -244,7 +245,7 @@ function relatorioHtml(r, completo) {
     if (v.itens.length) {
       corpo += '<div class="flash-legenda"><div class="flash-legenda-icones">' +
         iconeHtml('conforme') + '<b>Conforme</b>' + iconeHtml('nao_conforme') + '<b>Não conforme</b>' +
-        iconeHtml('pendente') + '<b>Pendente</b>' + iconeHtml('nao_aplicavel') + '<b>Não Aplicável</b></div>' +
+        iconeHtml('pendente') + '<b>Pendente</b></div>' +
         '<p>' + v.itens.map(i => esc(i.abrev) + ' = ' + esc(i.nome)).join(' · ') + '</p>' +
         '<p class="flash-nota-marrom">PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.</p>' +
         '<p class="flash-nota-cinza">NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.</p></div>' +
