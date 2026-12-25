@@ -1,5 +1,5 @@
 /* DPV service worker — cache do aplicativo para uso offline. */
-const CACHE = 'dpv-app-v18';
+const CACHE = 'dpv-app-v19';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'dpv-core.js', 'dpv-auth.js',
   'sync-adapter.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {

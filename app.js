@@ -26,7 +26,6 @@ function normalizarDb(d) {
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
   d.ncs = d.ncs || [];
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {}; d.prefixoTubo = d.prefixoTubo || '';
-  d.emailsCopia = d.emailsCopia || { corporativo: '', pessoal: '', enviarCorporativo: true, enviarPessoal: true };
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
@@ -40,7 +39,7 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', emailsCopia: { corporativo: '', pessoal: '', enviarCorporativo: true, enviarPessoal: true }, rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
 let db = null, draft = null, rawReview = null, ncDraft = null;
 function save() {
@@ -216,7 +215,7 @@ function relatorioHtml(r, completo) {
   return h;
 }
 function secaoFinalHtml() {
-  const lista = reportsConsolidados(), cfg = db.emailsCopia || {};
+  const lista = reportsConsolidados();
   const candidatos = db.reports.filter(r => r.id !== draft.id);
   const selecao = candidatos.length
     ? '<p class="hint" style="margin-top:10px"><b>Postos neste e-mail</b> — reports salvos do mesmo dia/turno já vêm marcados; ' +
@@ -225,10 +224,6 @@ function secaoFinalHtml() {
         (draft.consolidarIds.includes(r.id) ? ' checked' : '') + '> ' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
         ' — ' + esc(r.planta) + ' / ' + esc(r.posto) + '</label>').join('') + '</div>'
     : '<p class="hint" style="margin-top:10px">Salve reports de outros postos do mesmo dia/turno para consolidar tudo num e-mail só.</p>';
-  const campoEmail = (k, rotulo, chk) => '<label>' + rotulo + '<input type="email" id="email-' + k + '" value="' +
-    esc(cfg[k] || '') + '" placeholder="seu@email.com" autocomplete="email"></label>' +
-    '<label class="cfg-item"><input type="checkbox" id="enviar-' + k + '"' + (cfg[chk] !== false ? ' checked' : '') +
-    '> Enviar cópia para este e-mail</label>';
   return '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
   '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
   '<button class="ghost" id="btn-novo">Novo report</button></div>' + selecao +
@@ -238,13 +233,7 @@ function secaoFinalHtml() {
   '<div class="row"><button class="alt" id="btn-email">Copiar e-mail</button>' +
   '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
   '<button class="ghost" id="btn-pdf-leve">PDF leve</button>' +
-  '<button class="ghost" id="btn-pdf">PDF completo</button></div>' +
-  '<h3>Enviar cópia para mim</h3>' +
-  '<p class="hint">A cópia vai só para os seus e-mails abaixo — <b>nunca direto para os gestores</b>. ' +
-  'Você revisa e encaminha. Para anexar, gere o PDF leve/completo e anexe no e-mail aberto.</p>' +
-  '<div class="grid">' + campoEmail('corporativo', 'E-mail corporativo', 'enviarCorporativo') +
-  campoEmail('pessoal', 'E-mail pessoal', 'enviarPessoal') + '</div>' +
-  '<div class="row"><button class="alt" id="btn-enviar-copia">Enviar cópia para meus e-mails</button></div>';
+  '<button class="ghost" id="btn-pdf">PDF completo</button></div>';
 }
 function renderMontar() {
   const a = area(), p = planta(), s = posto(), vis = visAtual();
@@ -497,7 +486,6 @@ function bindMontar() {
   on('#btn-whats', 'click', () => copiar(C.consolidatedText(reportsConsolidados(), true), 'Texto do WhatsApp copiado.'));
   on('#btn-pdf-leve', 'click', () => imprimir(reportsConsolidados(), false));
   on('#btn-pdf', 'click', () => imprimir(reportsConsolidados(), true));
-  on('#btn-enviar-copia', 'click', enviarCopia);
   document.querySelectorAll('[data-consolidar]').forEach(cb => cb.addEventListener('change', () => {
     const r = db.reports.find(x => x.id === cb.dataset.consolidar);
     if (cb.checked && r && (r.data !== draft.data || (r.turnoInicio || '') !== (draft.turnoInicio || '') || (r.turnoFim || '') !== (draft.turnoFim || '')) &&
@@ -509,10 +497,6 @@ function bindMontar() {
       : draft.consolidarIds.filter(id => id !== cb.dataset.consolidar);
     refresh();
   }));
-  [['corporativo','enviarCorporativo'],['pessoal','enviarPessoal']].forEach(([k, chk]) => {
-    on('#email-' + k, 'input', e => { db.emailsCopia = db.emailsCopia || {}; db.emailsCopia[k] = e.target.value.trim(); save(); });
-    on('#enviar-' + k, 'change', e => { db.emailsCopia = db.emailsCopia || {}; db.emailsCopia[chk] = e.target.checked; save(); });
-  });
   on('#brutos-analisar', 'click', () => {
     draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
@@ -582,13 +566,6 @@ function copiarEmail(lista) {
       .then(() => toast('E-mail copiado com tabelas. Cole no Outlook/Gmail.'),
             () => copiar(texto, 'E-mail copiado. Cole no Outlook/Gmail.'));
   } else copiar(texto, 'E-mail copiado. Cole no Outlook/Gmail.');
-}
-function enviarCopia() {
-  const lista = reportsConsolidados(), dest = C.destinatariosCopia(db.emailsCopia || {});
-  if (!dest.length) return toast('Cadastre e marque ao menos um e-mail seu (corporativo ou pessoal).');
-  if (!confirm('Enviar cópia do flash report somente para:\n' + dest.join('\n') +
-      '\n\nNão vai direto para os gestores: você revisa e encaminha. Continuar?')) return;
-  window.location.href = C.mailtoLink(dest, C.emailSubject(lista), C.consolidatedText(lista, false));
 }
 function imprimir(rs, completo) {
   const lista = Array.isArray(rs) ? rs : [rs];

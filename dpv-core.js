@@ -644,20 +644,5 @@
       escHtml(lista.map(r => r.posto).filter(Boolean).join(', ')) + '</p></div>' +
       lista.map(bloco).join('<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">');
   }
-  /* Cópia só para os e-mails do próprio verificador (nunca direto aos gestores). */
-  const emailValido = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(txt(v));
-  function destinatariosCopia(cfg) {
-    cfg = cfg || {}; const out = [];
-    [['corporativo', cfg.enviarCorporativo], ['pessoal', cfg.enviarPessoal]].forEach(([k, enviar]) => {
-      const v = txt(cfg[k]); if (enviar && emailValido(v) && !out.includes(v)) out.push(v); });
-    return out;
-  }
-  function mailtoLink(destinatarios, assunto, corpo) {
-    let texto = String(corpo || '');
-    if (texto.length > 1800) texto = texto.slice(0, 1800) + '\n\n[Texto completo: use “Copiar e-mail” no DPV e cole aqui.]';
-    return 'mailto:' + (destinatarios || []).join(',') + '?subject=' + encodeURIComponent(assunto || '') +
-      '&body=' + encodeURIComponent(texto);
-  }
-
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, emailValido, destinatariosCopia, mailtoLink, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, REV06 };
 });
