@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v34 · 25/12/2026';
+const APP_VERSION = 'v35 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -30,6 +30,11 @@ function normalizarDb(d) {
     delete r.numeroUIM; delete r.uimNumero; delete r.uimCodigo; });
   if (d.rascunho) { d.rascunho.registroUIM = C.normalizarRegistroUIM(d.rascunho);
     delete d.rascunho.numeroUIM; delete d.rascunho.uimNumero; delete d.rascunho.uimCodigo; }
+  d.lixeira = Array.isArray(d.lixeira) ? d.lixeira.filter(x => x && x.item && (x.tipo === 'report' || x.tipo === 'nc')) : [];
+  d.lixeira.forEach(x => { if (x.tipo === 'nc') x.item = C.normalizeNC(x.item);
+    else { x.item.registroUIM = C.normalizarRegistroUIM(x.item); } });
+  d.ultimoContexto = d.ultimoContexto || null;
+  d.ultimoBackupEm = d.ultimoBackupEm || null;
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
   d.ncs = (d.ncs || []).map(nc => C.normalizeNC(nc));
   /* NC antiga sem número ganha NC-AAAA-NNN na ordem da data, sem apagar nada */
@@ -53,7 +58,7 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
 let db = null, draft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null;
@@ -230,8 +235,13 @@ const planta = () => area().plantas.find(p => p.id === draft.plantaId) || area()
 const posto = () => { const p = planta(); return p ? (p.postos.find(x => x.id === draft.postoId) || p.postos[0] || null) : null; };
 const rotuloPlantaAtual = () => C.rotuloPlanta(area());
 function novoDraft() {
-  const hoje = new Date(), iso = hoje.toISOString().slice(0, 10);
-  return { id: uid(), areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica',
+  /* v35: data local America/Sao_Paulo (UTC virava o dia às 21h) e último
+     área/planta-local/posto deste usuário, validado contra a estrutura. */
+  const iso = C.dataLocalISO();
+  const ctx = db && db.estrutura
+    ? C.resolverUltimoContexto(db.estrutura, db.ultimoContexto)
+    : { areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica' };
+  return { id: uid(), areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId,
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
@@ -239,7 +249,10 @@ function novoDraft() {
     dadosBrutos: '', tubos: [], recebimentos: [], parametros: [],
     materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, consolidarIds: null, salvoEm: null, sync: 'pendente' };
 }
-function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
+function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador;
+  if (draft.areaId) db.ultimoContexto = { areaId: draft.areaId,
+    plantaId: draft.plantaId || '', postoId: draft.postoId || '' };
+  save(); }
 /* Posto de parâmetros (ex.: Extrusora): medições do turno direto no checklist,
    sem prefixo/número/situação de tubo. Sincroniza com o checklist do posto
    preservando valores já digitados; tubos antigos do rascunho ficam guardados. */
@@ -674,7 +687,7 @@ function renderMontar() {
   (vis.instrumentos ? secaoCard('instrumentos', num(), 'Instrumentos do posto',
   '<div id="inst-list">' + chipsInst() + '</div><div class="grid">' +
   '<label>Nome<input id="inst-nome"></label><label>Código<input id="inst-cod"></label>' +
-  '<label>Data de calibração<input type="date" id="inst-cal"></label>' +
+  '<label>Validade da calibração<input type="date" id="inst-cal"></label>' +
   '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
   '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div>') : '') +
 
@@ -792,8 +805,20 @@ function chipsMP() { return draft.materiasPrimas.map((m, i) => '<span class="chi
   (m.lote ? ' · lote ' + esc(m.lote) : '') + ' (' + (m.escopo === 'posto' ? 'posto' : 'geral') + ')<button data-delmp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhuma ainda.</span>'; }
 function chipsInsp() { return draft.inspetores.map((m, i) => '<span class="chip">' + esc(m.nome) +
   (m.matricula ? ' (' + esc(m.matricula) + ')' : '') + '<button data-delinsp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
-function chipsInst() { return draft.instrumentos.map((m, i) => '<span class="chip">' + esc(m.nome) +
-  (m.codigo ? ' ' + esc(m.codigo) : '') + ' — ' + esc(m.situacao) + '<button data-delinst="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
+function avisoCalibracaoHtml(instrumentos) {
+  const avisos = C.avisosCalibracao(instrumentos || [], C.dataLocalISO());
+  return avisos.length ? '<div class="err" role="alert"><b>Calibração:</b><br>' +
+    avisos.map(a => esc(a.texto)).join('<br>') + '</div>' : '';
+}
+function chipsInst() { return (draft.instrumentos.map((m, i) => {
+    const st = C.statusCalibracao(m, C.dataLocalISO());
+    const selo = st.nivel === 'vencida' ? ' · ⚠ calibração vencida'
+      : st.nivel === 'a_vencer' ? ' · ⚠ calibração vencendo' : '';
+    return '<span class="chip">' + esc(m.nome) +
+      (m.codigo ? ' ' + esc(m.codigo) : '') + ' — ' + esc(m.situacao) + selo +
+      '<button data-delinst="' + i + '">×</button></span>';
+  }).join('') || '<span class="hint">Nenhum ainda.</span>') +
+  avisoCalibracaoHtml(draft.instrumentos); }
 /* Renderizador único de item de checklist (tubos e parâmetros, atuais e futuros):
    título + valor + unidade na mesma linha, opções embaixo em uma linha só. */
 function itemChecklistHtml(it, i, o) {
@@ -1028,7 +1053,9 @@ function bindMontar() {
     if (!db.inspetores.some(i => i.nome === nome)) db.inspetores.push(insp); refresh(); });
   on('#inst-add', 'click', () => { const nome = $('#inst-nome').value.trim(); if (!nome) return toast('Informe o instrumento.');
     tocarSecao('instrumentos'); const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
-    draft.instrumentos.push(inst); if (!db.instrumentos.some(i => i.nome === nome && i.codigo === inst.codigo)) db.instrumentos.push(inst); refresh(); });
+    draft.instrumentos.push(inst); if (!db.instrumentos.some(i => i.nome === nome && i.codigo === inst.codigo)) db.instrumentos.push(inst);
+    const avisoInst = C.statusCalibracao(inst, C.dataLocalISO());
+    refresh(); if (avisoInst.texto) toast(avisoInst.texto); });
   document.querySelectorAll('[data-param-val]').forEach(inp => inp.addEventListener('input', () => {
     const c = (draft.parametros || [])[+inp.dataset.paramVal]; if (!c) return;
     c.valor = inp.value; tocarSecao('tubos'); persistDraft(); atualizarEstadosSecoes();
@@ -1549,10 +1576,11 @@ function renderNC() {
   el.querySelectorAll('[data-nc-pdf]').forEach(b => b.onclick = () =>
     imprimirNC(achar(b.dataset.ncPdf)));
   el.querySelectorAll('[data-nc-del]').forEach(b => b.onclick = () => {
-    if (confirm('Excluir esta NC salva neste aparelho?')) {
-      db.ncs = db.ncs.filter(x => x.id !== b.dataset.ncDel);
+    if (confirm('Mover esta NC para a lixeira? Dá para restaurar depois no Histórico.')) {
+      C.moverParaLixeira(db, 'nc', b.dataset.ncDel);
       if (ncDraft && ncDraft.id === b.dataset.ncDel) ncDraft = null;
-      persistNcDraft(); renderNC(); renderConsulta(); } });
+      persistNcDraft(); renderNC(); renderConsulta(); renderHistorico();
+      toast('NC movida para a lixeira.'); } });
 }
 function atualizarPreviaNC() {
   const pv = $('#nc-previa'); if (pv) pv.textContent = C.ncText(ncDraft, false);
@@ -1737,15 +1765,49 @@ function bindReportCards(el) {
   el.querySelectorAll('[data-pdf-leve]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdfLeve), false));
   el.querySelectorAll('[data-whats]').forEach(b => b.onclick = () => copiar(C.reportText(db.reports.find(r => r.id === b.dataset.whats), true), 'Texto do WhatsApp copiado.'));
   el.querySelectorAll('[data-email]').forEach(b => b.onclick = () => copiarEmail([db.reports.find(r => r.id === b.dataset.email)]));
-  el.querySelectorAll('[data-delreport]').forEach(b => b.onclick = () => { if (confirm('Excluir este report deste aparelho?')) {
-    db.reports = db.reports.filter(r => r.id !== b.dataset.delreport); save(); renderHistorico(); renderConsulta(); renderSync(); } });
+  el.querySelectorAll('[data-delreport]').forEach(b => b.onclick = () => {
+    if (confirm('Mover este report para a lixeira? Dá para restaurar depois no Histórico.')) {
+      C.moverParaLixeira(db, 'report', b.dataset.delreport);
+      save(); renderHistorico(); renderConsulta(); renderSync();
+      toast('Report movido para a lixeira.'); } });
+}
+function lixeiraHtml() {
+  const itens = db.lixeira || [];
+  if (!itens.length) return '';
+  return '<div class="card"><h2>Lixeira (' + itens.length + ')</h2>' +
+    '<p class="hint">Reports e NCs excluídos ficam aqui até você restaurar ou ' +
+    'excluir definitivamente. Nada some de vez sem esse segundo passo.</p>' +
+    itens.map(x => { const it = x.item || {};
+      const titulo = x.tipo === 'nc'
+        ? 'NC ' + esc(it.numero || '') + ' · ' + esc(it.titulo || 'Sem título')
+        : 'Report ' + esc(it.data || '') + ' · ' + esc(it.planta || '') + ' / ' + esc(it.posto || '');
+      return '<div class="tube"><b>' + titulo + '</b> <span class="hint">excluído em ' +
+        esc(String(x.excluidoEm || '').slice(0, 10).split('-').reverse().join('/')) + '</span>' +
+        '<div class="row"><button class="ghost" data-lixeira-restaurar="' + esc(x.id) + '">Restaurar</button>' +
+        '<button class="danger" data-lixeira-excluir="' + esc(x.id) + '">Excluir definitivamente</button></div></div>';
+    }).join('') + '</div>';
+}
+function bindLixeira(el) {
+  el.querySelectorAll('[data-lixeira-restaurar]').forEach(b => b.onclick = () => {
+    const r = C.restaurarDaLixeira(db, b.dataset.lixeiraRestaurar);
+    if (!r) return;
+    save(); renderHistorico(); renderConsulta(); renderNC(); renderSync();
+    toast(r.tipo === 'nc' ? 'NC restaurada.' : 'Report restaurado.');
+  });
+  el.querySelectorAll('[data-lixeira-excluir]').forEach(b => b.onclick = () => {
+    if (!confirm('Excluir definitivamente? Isso não tem volta.')) return;
+    C.excluirDefinitivoDaLixeira(db, b.dataset.lixeiraExcluir);
+    save(); renderHistorico(); renderConsulta(); renderNC(); renderSync();
+    toast('Excluído definitivamente.');
+  });
 }
 function renderHistorico() {
   const el = $('#tab-historico');
   el.innerHTML = '<div class="card"><h2>Histórico neste aparelho</h2><p class="hint">' + db.reports.length +
     ' report(s) salvo(s). Com a sincronização central ligada (após alinhamento com TI), eles sobem para a base da área.</p>' +
-    (db.reports.map(reportCard).join('') || '<p class="hint">Nenhum report ainda. Monte o primeiro na aba Montar report.</p>') + '</div>';
-  bindReportCards(el);
+    (db.reports.map(reportCard).join('') || '<p class="hint">Nenhum report ainda. Monte o primeiro na aba Montar report.</p>') + '</div>' +
+    lixeiraHtml();
+  bindReportCards(el); bindLixeira(el);
 }
 function barras(obj) {
   const max = Math.max(1, ...Object.values(obj));
@@ -1755,11 +1817,15 @@ function barras(obj) {
 function renderConsulta() {
   const el = $('#tab-consulta');
   const areaF = el.dataset.area || '', busca = (el.dataset.busca || '').toLowerCase();
-  const rs = db.reports.filter(r => (!areaF || r.area === areaF) &&
-    (!busca || JSON.stringify(r).toLowerCase().includes(busca)));
+  const filtros = { area: areaF, de: el.dataset.de || '', ate: el.dataset.ate || '',
+    posto: el.dataset.posto || '', verificador: el.dataset.verificador || '' };
+  const rs = C.filtrarReports(db.reports, filtros)
+    .filter(r => !busca || JSON.stringify(r).toLowerCase().includes(busca));
   const s = C.summarize(rs);
-  const ncsFiltradas = (db.ncs || []).filter(nc => (!areaF || nc.area === areaF) &&
-    (!busca || JSON.stringify(nc).toLowerCase().includes(busca)));
+  const ncsFiltradas = C.filtrarNCs(db.ncs || [], filtros)
+    .filter(nc => !busca || JSON.stringify(nc).toLowerCase().includes(busca));
+  const postosFiltro = [...new Set(db.reports.map(r => r.posto).filter(Boolean))].sort();
+  const verificadoresFiltro = [...new Set(db.reports.map(r => r.verificador).filter(Boolean))].sort();
   const snc = C.summarizeNCs(ncsFiltradas);
   const barrasNC = Object.entries(snc.porItem).sort((a, b) => b[1].total - a[1].total);
   const maxNC = Math.max(1, ...barrasNC.map(([, v]) => v.total));
@@ -1782,7 +1848,15 @@ function renderConsulta() {
   el.innerHTML = '<div class="card"><h2>Consulta e Análise</h2>' +
     '<div class="grid"><label>Área<select id="c-area"><option value="">Todas</option>' +
     db.estrutura.map(a => '<option' + (a.nome === areaF ? ' selected' : '') + '>' + esc(a.nome) + '</option>').join('') + '</select></label>' +
+    '<label>De<input type="date" id="c-de" value="' + esc(filtros.de) + '"></label>' +
+    '<label>Até<input type="date" id="c-ate" value="' + esc(filtros.ate) + '"></label>' +
+    '<label>Posto / atividade<select id="c-posto"><option value="">Todos</option>' +
+    postosFiltro.map(nm => '<option' + (nm === filtros.posto ? ' selected' : '') + '>' + esc(nm) + '</option>').join('') + '</select></label>' +
+    '<label>Verificador<select id="c-verificador"><option value="">Todos</option>' +
+    verificadoresFiltro.map(nm => '<option' + (nm === filtros.verificador ? ' selected' : '') + '>' + esc(nm) + '</option>').join('') + '</select></label>' +
     '<label>Buscar (tubo, parâmetro, projeto, verificador, UIM…)<input id="c-busca" value="' + esc(el.dataset.busca || '') + '"></label></div>' +
+    '<div class="row"><button class="ghost" id="c-limpar">Limpar filtros</button>' +
+    '<span class="hint" style="margin:0">' + rs.length + ' report(s) e ' + ncsFiltradas.length + ' NC(s) com os filtros atuais.</span></div>' +
     '<div class="kpis" style="margin-top:14px">' +
     [['Reports', s.reports], ['Tubos', s.tubos], ['Liberados', s.porSituacao['Liberado'] || 0],
      ['Pendentes', s.porSituacao['Pendente'] || 0], ['Reprovados', s.porSituacao['Reprovado'] || 0],
@@ -1798,9 +1872,15 @@ function renderConsulta() {
     '<div class="row"><button class="ghost" id="c-csv">Baixar CSV (tubos e parâmetros)</button></div></div>' + blocoNC +
     '<div class="card"><h2>Reports</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
   $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
+  $('#c-de').onchange = e => { el.dataset.de = e.target.value; renderConsulta(); };
+  $('#c-ate').onchange = e => { el.dataset.ate = e.target.value; renderConsulta(); };
+  $('#c-posto').onchange = e => { el.dataset.posto = e.target.value; renderConsulta(); };
+  $('#c-verificador').onchange = e => { el.dataset.verificador = e.target.value; renderConsulta(); };
+  $('#c-limpar').onclick = () => { ['area','busca','de','ate','posto','verificador']
+    .forEach(k => { el.dataset[k] = ''; }); renderConsulta(); };
   $('#c-busca').oninput = e => { el.dataset.busca = e.target.value; const v = e.target.value; renderConsulta();
     const inp = $('#c-busca'); inp.focus(); inp.setSelectionRange(v.length, v.length); };
-  $('#c-csv').onclick = () => baixar('dpv-consulta.csv', C.csv(rs), 'text/csv');
+  $('#c-csv').onclick = () => baixar('dpv-consulta-' + C.dataLocalISO() + '.csv', C.csv(rs), 'text/csv');
   bindReportCards(el);
 }
 function baixar(nome, conteudo, tipo) {
@@ -1856,7 +1936,11 @@ function renderCadastros() {
     '<div id="est-preview">' + estruturaPreviewHtml() + '</div></div>' +
     '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
     (db.inspetores.map(i => esc(i.nome) + (i.matricula ? ' (' + esc(i.matricula) + ')' : '')).join(', ') || '—') + '</p>' +
-    '<p><b>Instrumentos:</b> ' + (db.instrumentos.map(i => esc(i.nome) + (i.codigo ? ' ' + esc(i.codigo) : '')).join(', ') || '—') + '</p>' +
+    '<p><b>Instrumentos:</b> ' + (db.instrumentos.map(i => { const st = C.statusCalibracao(i, C.dataLocalISO());
+      return esc(i.nome) + (i.codigo ? ' ' + esc(i.codigo) : '') +
+        (i.calibracao ? ' (validade ' + esc(C.dataBR(i.calibracao)) + ')' : '') +
+        (st.nivel === 'vencida' ? ' ⚠ vencida' : st.nivel === 'a_vencer' ? ' ⚠ vencendo' : ''); }).join(', ') || '—') + '</p>' +
+    avisoCalibracaoHtml(db.instrumentos) +
     '<p><b>Shift Leaders:</b> ' + (db.shiftLeaders.map(esc).join(', ') || '—') + '</p>' +
     '<p><b>Projetos (cadastro automático ao salvar report):</b><br>' +
     (C.projectSuggestions(db.projetos || [], db.reports || []).projetos
@@ -1890,7 +1974,7 @@ function renderCadastros() {
   if (estExport) estExport.onclick = () => {
     const pacote = C.pacoteEstrutura(db, { exportadoPor: sessionUser ? sessionUser.nome : '',
       appVersao: APP_VERSION });
-    baixar('dpv-estrutura-oficial.json', JSON.stringify(pacote, null, 2), 'application/json');
+    baixar(C.nomeArquivoBackup(new Date(), 'dpv-estrutura-oficial'), JSON.stringify(pacote, null, 2), 'application/json');
     toast('Estrutura oficial exportada.');
   };
   const estImport = $('#est-import');
@@ -1954,12 +2038,21 @@ function estruturaPreviewHtml() {
 function renderSync() {
   const st = window.DPVSync.adapter.status();
   const pend = db.reports.filter(r => r.sync !== 'sincronizado').length;
+  const lembrete = C.lembreteBackup({ ultimoBackupEm: db.ultimoBackupEm,
+    reports: db.reports.length, ncs: (db.ncs || []).length });
+  const ultimoBackupTxt = db.ultimoBackupEm
+    ? 'Último backup exportado em ' +
+      String(db.ultimoBackupEm).slice(0, 10).split('-').reverse().join('/') + '.'
+    : 'Nenhum backup exportado ainda deste aparelho.';
   $('#tab-sync').innerHTML = '<div class="card"><h2>Sincronização central</h2>' +
     '<p>' + esc(st.descricao) + '</p><p><b>' + pend + '</b> report(s) na fila deste aparelho.</p>' +
     '<p class="hint">O aplicativo já nasceu pronto para sincronizar: cada report salvo entra na fila com identificação única. ' +
     'A base central (servidor da qualidade ou nuvem aprovada) só é ligada depois do alinhamento com gestão/TI — nenhum dado da empresa sai daqui antes disso.</p>' +
     '<div class="row"><button class="alt" id="s-sync">Sincronizar agora</button></div><div id="s-msg"></div></div>' +
-    '<div class="card"><h2>Backup deste aparelho</h2><p class="hint">Exporte para guardar ou levar para outro aparelho; importe para restaurar (substitui os dados locais).</p>' +
+    '<div class="card"><h2>Backup deste aparelho</h2><p class="hint">Exporte para guardar ou levar para outro aparelho; importe para restaurar (substitui os dados locais). ' +
+    'O arquivo sai com data e hora no nome; antes de importar, um backup automático dos dados atuais é baixado.</p>' +
+    '<p class="hint">' + esc(ultimoBackupTxt) + '</p>' +
+    (lembrete.mostrar ? '<div class="err" role="alert">' + esc(lembrete.texto) + '</div>' : '') +
     '<div class="row"><button class="ghost" id="s-export">Exportar backup (JSON)</button>' +
     '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar backup<input type="file" id="s-import" accept=".json" hidden></label></div></div>' +
     '<div class="card"><h2>Espaço neste aparelho</h2><div id="medidor-espaco">' +
@@ -1980,10 +2073,21 @@ function renderSync() {
   $('#s-sync').onclick = () => window.DPVSync.adapter.push(db.reports.filter(r => r.sync !== 'sincronizado'))
     .then(r => { $('#s-msg').innerHTML = '<div class="' + (r.ok ? 'ok' : 'err') + '">' +
       esc(r.ok ? r.enviados + ' report(s) enviados.' : r.erro) + '</div>'; });
-  $('#s-export').onclick = () => baixar('dpv-backup.json', JSON.stringify(db, null, 2), 'application/json');
-  $('#s-import').onchange = e => { const f = e.target.files[0]; if (!f) return;
+  $('#s-export').onclick = () => {
+    baixar(C.nomeArquivoBackup(), JSON.stringify(db, null, 2), 'application/json');
+    db.ultimoBackupEm = new Date().toISOString(); save(); renderSync();
+    toast('Backup exportado.');
+  };
+  $('#s-import').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     f.text().then(t => { try { const d = JSON.parse(t); if (!d.estrutura) throw 0;
-      if (confirm('Importar substitui os dados locais. Continuar?')) { db = normalizarDb(d); draft = db.rascunho || novoDraft(); draft.turno = ''; fotosConfirmadas = new Set(); save(); renderAll(); toast('Backup importado.'); } }
+      if (confirm('Importar substitui os dados locais. Um backup automático dos dados atuais será baixado antes. Continuar?')) {
+        baixar(C.nomeArquivoBackup(new Date(), 'dpv-backup-antes-importar'),
+          JSON.stringify(db, null, 2), 'application/json');
+        db = normalizarDb(d); draft = db.rascunho || novoDraft(); draft.turno = '';
+        ncDraft = db.ncRascunho || null; fotosConfirmadas = new Set();
+        db.ultimoBackupEm = new Date().toISOString();
+        save(); prepararFotosDoDb().then(() => renderAll()); renderAll();
+        toast('Backup importado (backup anterior baixado).'); } }
       catch (err) { toast('Arquivo de backup inválido.'); } }); };
   atualizarEspaco();
   const msVal = id => { const e = $(id); return e ? e.value : ''; };
@@ -2037,6 +2141,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v32</b> — Fotos em armazenamento maior com medidor de espaço, pacote de estrutura oficial compartilhável e senhas com reset/recuperação.</li>' +
     '<li><b>25/12/2026 · v33</b> — Botões e alvos de toque maiores para uso com luva e sol forte, navegação mais visível no celular e este registro de marcos.</li>' +
     '<li><b>25/12/2026 · v34</b> — Registro no UIM sem número/código: situação, observação e descrição p/ UIM.</li>' +
+    '<li><b>25/12/2026 · v35</b> — Rápidos da auditoria: data local do turno, último posto lembrado, aviso de calibração, filtros na Consulta, lixeira recuperável e backup datado com lembrete.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +

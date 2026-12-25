@@ -1383,7 +1383,8 @@
   const cloneJson = x => JSON.parse(JSON.stringify(x == null ? null : x));
   function recipientesFotos(db) {
     if (!db || typeof db !== 'object') return [];
-    return [db.rascunho].concat(db.reports || [], db.ncs || [], [db.ncRascunho])
+    return [db.rascunho].concat(db.reports || [], db.ncs || [], [db.ncRascunho],
+        (db.lixeira || []).map(x => x && x.item))
       .filter(r => r && Array.isArray(r.fotos));
   }
   function fotoComoObjeto(f) {
@@ -1595,5 +1596,149 @@
     });
     return { ok: true, estrutura, secoesConfig, analise };
   }
-  return { seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura };
+
+  /* ---------- v35: rápidos da auditoria ---------- */
+  /* Data local America/Sao_Paulo: turno da noite não nasce com data de amanhã
+     (toISOString é UTC e vira o dia às 21h no Brasil). */
+  function partesDataHoraLocal(quando, fuso) {
+    const d = quando instanceof Date ? quando : new Date(quando == null ? Date.now() : quando);
+    const dt = isNaN(d) ? new Date() : d;
+    try {
+      const partes = new Intl.DateTimeFormat('en-CA', {
+        timeZone: fuso || 'America/Sao_Paulo', year: 'numeric', month: '2-digit',
+        day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hourCycle: 'h23' }).formatToParts(dt);
+      const m = {};
+      partes.forEach(x => { m[x.type] = x.value; });
+      if (m.year && m.month && m.day)
+        return { ano: m.year, mes: m.month, dia: m.day,
+          hora: String(m.hour || '00').padStart(2, '0'),
+          minuto: String(m.minute || '00').padStart(2, '0'),
+          segundo: String(m.second || '00').padStart(2, '0') };
+    } catch (e) {}
+    const z = n => String(n).padStart(2, '0');
+    return { ano: String(dt.getFullYear()), mes: z(dt.getMonth() + 1),
+      dia: z(dt.getDate()), hora: z(dt.getHours()), minuto: z(dt.getMinutes()),
+      segundo: z(dt.getSeconds()) };
+  }
+  function dataLocalISO(quando, fuso) {
+    const p = partesDataHoraLocal(quando, fuso);
+    return p.ano + '-' + p.mes + '-' + p.dia;
+  }
+  function nomeArquivoBackup(quando, prefixo) {
+    const p = partesDataHoraLocal(quando);
+    return (prefixo || 'dpv-backup') + '-' + p.ano + '-' + p.mes + '-' + p.dia +
+      '-' + p.hora + p.minuto + '.json';
+  }
+  /* Lembrete discreto de exportar backup: só com dados e a cada 7 dias. */
+  function lembreteBackup(info) {
+    const o = info || {};
+    const total = (+o.reports || 0) + (+o.ncs || 0);
+    if (!total) return { mostrar: false, dias: null, texto: '' };
+    const agora = o.agora instanceof Date ? o.agora.getTime()
+      : (o.agora ? new Date(o.agora).getTime() : Date.now());
+    const ultimo = o.ultimoBackupEm ? new Date(o.ultimoBackupEm).getTime() : NaN;
+    if (isNaN(ultimo))
+      return { mostrar: true, dias: null,
+        texto: 'Ainda não há backup exportado deste aparelho. Exporte um para não perder reports e NCs se trocar de celular.' };
+    const dias = Math.floor((agora - ultimo) / 86400000);
+    if (dias >= 7)
+      return { mostrar: true, dias,
+        texto: 'Último backup há ' + dias + ' dia(s). Vale exportar um novo em Sincronização.' };
+    return { mostrar: false, dias, texto: '' };
+  }
+  /* Validade da calibração: vencida ou vencendo em até 30 dias avisa. */
+  function statusCalibracao(inst, hojeISO) {
+    const validade = txt(inst && (inst.calibracao || inst.validadeCalibracao));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(validade))
+      return { nivel: 'sem_data', dias: null, validade: '', texto: '' };
+    const hoje = /^\d{4}-\d{2}-\d{2}$/.test(txt(hojeISO)) ? txt(hojeISO) : dataLocalISO();
+    const dias = Math.round((Date.parse(validade + 'T12:00:00Z') -
+      Date.parse(hoje + 'T12:00:00Z')) / 86400000);
+    const nome = txt(inst && inst.nome) || 'Instrumento';
+    const cod = txt(inst && inst.codigo);
+    const quem = nome + (cod ? ' ' + cod : '');
+    if (dias < 0) return { nivel: 'vencida', dias, validade,
+      texto: quem + ': calibração vencida há ' + Math.abs(dias) + ' dia(s) (' + dataBR(validade) + ').' };
+    if (dias === 0) return { nivel: 'a_vencer', dias, validade,
+      texto: quem + ': calibração vence hoje (' + dataBR(validade) + ').' };
+    if (dias <= 30) return { nivel: 'a_vencer', dias, validade,
+      texto: quem + ': calibração vence em ' + dias + ' dia(s) (' + dataBR(validade) + ').' };
+    return { nivel: 'ok', dias, validade, texto: '' };
+  }
+  const avisosCalibracao = (instrumentos, hojeISO) =>
+    (instrumentos || []).map(i => statusCalibracao(i, hojeISO))
+      .filter(x => x.nivel === 'vencida' || x.nivel === 'a_vencer');
+  /* Último contexto por usuário: valida contra a estrutura atual; se o
+     posto/local sumiu, cai para o primeiro válido daquela área. */
+  function resolverUltimoContexto(estrutura, ultimo) {
+    const areas = estrutura || [];
+    if (!areas.length) return { areaId: '', plantaId: '', postoId: '' };
+    const ar = areas.find(a => ultimo && a.id === ultimo.areaId) || areas[0];
+    const plantas = ar.plantas || [];
+    const pl = plantas.find(p => ultimo && p.id === ultimo.plantaId) || plantas[0] || null;
+    const postos = pl ? (pl.postos || []) : [];
+    const st = postos.find(p => ultimo && p.id === ultimo.postoId) || postos[0] || null;
+    return { areaId: ar.id, plantaId: pl ? pl.id : '', postoId: st ? st.id : '' };
+  }
+  /* Consulta: período/posto/verificador (além de área/busca na tela). */
+  function filtrarReports(reports, filtros) {
+    const f = filtros || {};
+    const de = txt(f.de), ate = txt(f.ate), postoF = txt(f.posto),
+      verificadorF = txt(f.verificador), areaF = txt(f.area);
+    return (reports || []).filter(r => {
+      const data = txt(r && r.data);
+      if (areaF && txt(r.area) !== areaF) return false;
+      if (de && data < de) return false;
+      if (ate && data > ate) return false;
+      if (postoF && txt(r.posto) !== postoF) return false;
+      if (verificadorF && txt(r.verificador) !== verificadorF) return false;
+      return true;
+    });
+  }
+  function filtrarNCs(ncs, filtros) {
+    const f = filtros || {};
+    const de = txt(f.de), ate = txt(f.ate), postoF = txt(f.posto), areaF = txt(f.area);
+    return (ncs || []).filter(nc => {
+      const data = txt(nc && nc.data);
+      if (areaF && txt(nc.area) !== areaF) return false;
+      if (de && data < de) return false;
+      if (ate && data > ate) return false;
+      if (postoF && txt(nc.posto) !== postoF) return false;
+      return true;
+    });
+  }
+  /* Lixeira recuperável: excluir move p/ db.lixeira; restaurar devolve;
+     excluir definitivo só de dentro da lixeira. */
+  function moverParaLixeira(db, tipo, id, quando) {
+    if (!db || (tipo !== 'report' && tipo !== 'nc')) return null;
+    const lista = tipo === 'report' ? (db.reports || []) : (db.ncs || []);
+    const idx = lista.findIndex(x => x && x.id === id);
+    if (idx < 0) return null;
+    const item = lista.splice(idx, 1)[0];
+    db.lixeira = db.lixeira || [];
+    const registro = { id: tipo + ':' + item.id, tipo,
+      excluidoEm: (quando instanceof Date ? quando : new Date(quando || Date.now())).toISOString(),
+      item };
+    db.lixeira = db.lixeira.filter(x => x.id !== registro.id);
+    db.lixeira.unshift(registro);
+    return registro;
+  }
+  function restaurarDaLixeira(db, registroId) {
+    if (!db || !Array.isArray(db.lixeira)) return null;
+    const idx = db.lixeira.findIndex(x => x && x.id === registroId);
+    if (idx < 0) return null;
+    const registro = db.lixeira.splice(idx, 1)[0];
+    const lista = registro.tipo === 'nc' ? (db.ncs = db.ncs || [])
+      : (db.reports = db.reports || []);
+    if (!lista.some(x => x && x.id === registro.item.id)) lista.unshift(registro.item);
+    return registro;
+  }
+  function excluirDefinitivoDaLixeira(db, registroId) {
+    if (!db || !Array.isArray(db.lixeira)) return null;
+    const idx = db.lixeira.findIndex(x => x && x.id === registroId);
+    if (idx < 0) return null;
+    return db.lixeira.splice(idx, 1)[0];
+  }
+  return { dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura };
 });
