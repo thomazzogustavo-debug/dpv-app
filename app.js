@@ -257,8 +257,9 @@ function tubosCard(s) {
   '<label>Situação<select id="t-situacao">' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
   '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"></label></div>' +
   '<div id="t-check">' + itens.map((it, i) =>
-    '<div class="check"><div class="check-titulo">' + esc(it.nome) + (it.unidade ? ' <small>(' + esc(it.unidade) + ')</small>' : '') + '</div>' +
-    '<span class="val"><input data-val="' + i + '" placeholder="valor' + (it.unidade ? ' (' + esc(it.unidade) + ')' : '') + '" inputmode="decimal" aria-label="Valor de ' + esc(it.nome) + '"></span>' +
+    '<div class="check"><div class="check-linha"><div class="check-titulo">' + esc(it.nome) + '</div>' +
+    '<span class="val"><input data-val="' + i + '" placeholder="valor" inputmode="decimal" aria-label="Valor de ' + esc(it.nome) + '"></span>' +
+    '<span class="uni"><input data-unidade="' + i + '" placeholder="unid." value="' + esc(it.unidade || '') + '" aria-label="Unidade de ' + esc(it.nome) + '"></span></div>' +
     '<span class="seg" data-seg="' + i + '">' + ['conforme','nao_conforme','pendente','nao_aplicavel'].map(st =>
       '<button type="button" data-st="' + st + '">' + C.labelStatus(st) + '</button>').join('') + '</span></div>').join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos">Marcar todos conforme</button>' +
@@ -374,7 +375,7 @@ function bindMontar() {
     if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
     const s = posto();
     tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
-      checklist: s.itens.map((it, i) => ({ nome: it.nome, unidade: it.unidade, status: estado[i] || '',
+      checklist: s.itens.map((it, i) => ({ nome: it.nome, unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(), status: estado[i] || '',
         valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '' })) });
     refresh(); toast('Tubo ' + numero + ' adicionado (' + draft.tubos.length + ' no report).');
   });
