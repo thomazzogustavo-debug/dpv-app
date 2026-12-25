@@ -718,7 +718,7 @@ function renderMontar() {
   el.innerHTML =
   dadosBrutosCard() +
   secaoCard('onde', num(), 'Onde você está?',
-  '<p class="hint">Área → ' + esc(rotuloPlantaAtual().toLowerCase()) + ' → posto. Não achou? Cadastre na hora — fica salvo para os próximos turnos. Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado em Cadastros.</p>' +
+  '<p class="hint">Área → ' + esc(rotuloPlantaAtual().toLowerCase()) + ' → posto. Não achou a planta/local ou o posto? Use os botões abaixo para cadastrar na hora — fica salvo para os próximos turnos. Para corrigir o nome, toque em Renomear; para tirar da lista, toque em Remover (pede confirmação e não apaga reports antigos). Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado em Cadastros.</p>' +
   '<div class="grid">' +
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
   '<label>' + esc(rotuloPlantaAtual()) + '<select id="f-planta">' +
@@ -728,8 +728,8 @@ function renderMontar() {
   '</div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
   '<div class="row">' +
   '<button class="ghost" id="add-planta">+ Cadastrar Planta/Local</button>' +
-  (p ? '<button class="ghost" id="rename-planta">Renomear ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' +
-       '<button class="danger" id="remove-planta">Remover ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' : '') +
+  (p ? '<button class="ghost" id="rename-planta">Renomear planta/local</button>' +
+       '<button class="danger" id="remove-planta">Remover planta/local</button>' : '') +
   '<button class="ghost" id="add-posto">+ Cadastrar Posto / Atividade</button>' +
   '<button class="ghost" id="add-item">+ Adicionar Inspeções / Check List</button></div>' +
   checklistCard()) +
@@ -1976,7 +1976,7 @@ function renderCadastros() {
       '<label class="cfg-item"><input type="checkbox" data-cfg-secao="' + x.id + '"' + (vis[x.id] ? ' checked' : '') + '> ' + esc(x.nome) + '</label>').join('') + '</div>' +
     '<div class="row"><button class="ghost" id="cfg-reset">Limpar ajuste deste nível (voltar ao padrão/nível acima)</button></div></div>' +
     '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
-    '<p class="hint">Plantas/locais são editáveis em <b>todas as áreas</b> (inclusive OCTG — SCON 1, SCON 2 e Solda de Conectores): adicione, renomeie ou remova. Remover pede confirmação, avisa os postos/checklists afetados e <b>não apaga reports/NCs antigos</b>.</p>' +
+    '<p class="hint">Plantas/locais são editáveis em <b>todas as áreas</b> (inclusive OCTG — SCON 1, SCON 2 e Solda de Conectores). É simples: <b>+ Cadastrar Planta/Local</b> adiciona uma nova; <b>Renomear planta/local</b> corrige o nome; <b>Remover planta/local</b> tira da lista. Remover pede confirmação, avisa os postos/checklists afetados e <b>não apaga reports/NCs antigos</b>.</p>' +
     '<p class="hint">Tipo de cada posto é editável aqui: <b>Tubos</b> inspeciona tubos; ' +
     '<b>Parâmetros</b> lança só as medições do turno, sem tubo (ex.: Extrusora); ' +
     '<b>Recebimento</b> usa o modelo de matéria-prima/insumos. Trocar o tipo não apaga dados já lançados.</p>' +
