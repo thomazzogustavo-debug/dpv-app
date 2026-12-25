@@ -1,0 +1,116 @@
+/* DPV — autenticação local (login, cadastro pendente e aprovação).
+   Sem senha padrão: o administrador inicial define a senha no primeiro acesso.
+   Senhas nunca são guardadas em texto puro: guarda-se salt + hash SHA-256.
+   Limitação honesta: isto é uma trava de acesso no aparelho; a proteção real
+   é acesso controlado + autoria registrada (ver README). */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.DPVAuth = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+  const ROLES = ['Verificador', 'Gestor', 'Administrador'];
+  const ADMIN_INICIAL = 'Gustavo Thomazzo Garcia';
+  const norm = s => String(s == null ? '' : s).trim().toLowerCase();
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+  const salt = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+  function emptyStore() { return { users: [] }; }
+  function hasAdmin(store) { return store.users.some(u => u.role === 'Administrador' && u.status === 'aprovado'); }
+  function findByLogin(store, login) {
+    return store.users.find(u => norm(u.login) === norm(login)) || null;
+  }
+  function publicUser(u) {
+    if (!u) return null;
+    const { senhaHash, salt: _s, ...pub } = u;
+    return pub;
+  }
+  function validateSenha(senha, confirmacao) {
+    if (!senha || senha.length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
+    if (confirmacao !== undefined && senha !== confirmacao) return 'A confirmação não confere com a senha.';
+    return null;
+  }
+  /* hashFn(senha, salt) -> string (SHA-256 hex no app e nos testes) */
+  function createAdmin(store, dados, hashFn) {
+    if (hasAdmin(store)) return { ok: false, erro: 'O administrador inicial já foi criado neste aparelho.' };
+    const erro = validateSenha(dados.senha, dados.confirmacao);
+    if (erro) return { ok: false, erro };
+    const login = String(dados.login || '').trim();
+    if (!login) return { ok: false, erro: 'Informe um usuário (login).' };
+    if (findByLogin(store, login)) return { ok: false, erro: 'Este usuário já existe.' };
+    const s = salt();
+    const user = { id: uid(), nome: ADMIN_INICIAL, login, matricula: String(dados.matricula || '').trim(),
+      area: '', role: 'Administrador', status: 'aprovado', inicial: true,
+      salt: s, senhaHash: hashFn(dados.senha, s),
+      criadoEm: new Date().toISOString(), aprovadoPor: 'primeiro acesso', aprovadoEm: new Date().toISOString() };
+    store.users.push(user);
+    return { ok: true, user: publicUser(user) };
+  }
+  function register(store, dados, hashFn) {
+    const nome = String(dados.nome || '').trim(), login = String(dados.login || '').trim();
+    if (!nome) return { ok: false, erro: 'Informe seu nome completo.' };
+    if (!login) return { ok: false, erro: 'Informe um usuário (login).' };
+    if (findByLogin(store, login)) return { ok: false, erro: 'Este usuário já está cadastrado. Faça login ou aguarde aprovação.' };
+    if (!ROLES.includes(dados.role)) return { ok: false, erro: 'Escolha a classificação: Verificador, Gestor ou Administrador.' };
+    const erro = validateSenha(dados.senha, dados.confirmacao);
+    if (erro) return { ok: false, erro };
+    const s = salt();
+    const user = { id: uid(), nome, login, matricula: String(dados.matricula || '').trim(),
+      area: String(dados.area || '').trim(), role: dados.role, status: 'pendente', inicial: false,
+      salt: s, senhaHash: hashFn(dados.senha, s), criadoEm: new Date().toISOString(),
+      aprovadoPor: null, aprovadoEm: null };
+    store.users.push(user);
+    return { ok: true, user: publicUser(user) };
+  }
+  function login(store, loginNome, senha, hashFn) {
+    const u = findByLogin(store, loginNome);
+    if (!u || hashFn(String(senha || ''), u.salt) !== u.senhaHash)
+      return { ok: false, erro: 'Usuário ou senha incorretos.' };
+    if (u.status === 'pendente')
+      return { ok: false, erro: 'Cadastro aguardando aprovação de Gustavo ou do supervisor da área. Você ainda não tem acesso às telas de trabalho.' };
+    if (u.status === 'rejeitado')
+      return { ok: false, erro: 'Cadastro não aprovado. Procure Gustavo ou o supervisor da sua área.' };
+    if (u.status === 'desativado')
+      return { ok: false, erro: 'Acesso desativado. Procure o administrador.' };
+    return { ok: true, user: publicUser(u) };
+  }
+  function canApprove(actor) {
+    return !!actor && actor.status === 'aprovado' && ['Administrador', 'Gestor'].includes(actor.role);
+  }
+  function approve(store, actor, userId, role) {
+    if (!canApprove(actor)) return { ok: false, erro: 'Só Gustavo (administrador) ou supervisores (gestores) aprovam cadastros.' };
+    const u = store.users.find(x => x.id === userId);
+    if (!u) return { ok: false, erro: 'Usuário não encontrado.' };
+    if (role !== undefined && !ROLES.includes(role)) return { ok: false, erro: 'Classificação inválida.' };
+    if (role) u.role = role;
+    u.status = 'aprovado'; u.aprovadoPor = actor.nome; u.aprovadoEm = new Date().toISOString();
+    return { ok: true, user: publicUser(u) };
+  }
+  function reject(store, actor, userId) {
+    if (!canApprove(actor)) return { ok: false, erro: 'Só Gustavo (administrador) ou supervisores (gestores) aprovam cadastros.' };
+    const u = store.users.find(x => x.id === userId);
+    if (!u || u.inicial) return { ok: false, erro: 'Usuário não encontrado ou protegido.' };
+    u.status = 'rejeitado'; u.aprovadoPor = actor.nome; u.aprovadoEm = new Date().toISOString();
+    return { ok: true, user: publicUser(u) };
+  }
+  function setRole(store, actor, userId, role) {
+    if (!actor || actor.role !== 'Administrador' || actor.status !== 'aprovado')
+      return { ok: false, erro: 'Só o administrador muda classificações.' };
+    if (!ROLES.includes(role)) return { ok: false, erro: 'Classificação inválida.' };
+    const u = store.users.find(x => x.id === userId);
+    if (!u || u.inicial) return { ok: false, erro: 'Usuário não encontrado ou protegido.' };
+    u.role = role;
+    return { ok: true, user: publicUser(u) };
+  }
+  function setStatus(store, actor, userId, status) {
+    if (!actor || actor.role !== 'Administrador' || actor.status !== 'aprovado')
+      return { ok: false, erro: 'Só o administrador ativa/desativa acessos.' };
+    if (!['aprovado', 'desativado'].includes(status)) return { ok: false, erro: 'Situação inválida.' };
+    const u = store.users.find(x => x.id === userId);
+    if (!u || u.inicial || u.id === actor.id) return { ok: false, erro: 'Usuário não encontrado ou protegido.' };
+    u.status = status;
+    return { ok: true, user: publicUser(u) };
+  }
+  return { ROLES, ADMIN_INICIAL, emptyStore, hasAdmin, findByLogin, publicUser,
+           createAdmin, register, login, canApprove, approve, reject, setRole, setStatus };
+});

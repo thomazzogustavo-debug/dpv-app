@@ -1,0 +1,537 @@
+'use strict';
+const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
+      AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
+const $ = (s, el) => (el || document).querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+/* ---------- autenticação / sessão ---------- */
+function loadAuth() {
+  try { const d = JSON.parse(localStorage.getItem(AUTH_KEY)); if (d && Array.isArray(d.users)) return d; } catch (e) {}
+  return A.emptyStore();
+}
+let authStore = loadAuth(), sessionUser = null;
+function saveAuth() { try { localStorage.setItem(AUTH_KEY, JSON.stringify(authStore)); } catch (e) {} }
+async function sha256(texto) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+/* hashFn síncrono para o núcleo: pré-calcula o hash com o salt do usuário */
+const hashCache = {};
+function hashFn(senha, salt) { return hashCache[salt + '|' + senha] || ''; }
+async function prepararHash(senha, salt) { hashCache[salt + '|' + senha] = await sha256(salt + '|' + senha); }
+const dbKey = () => KEY + ':' + (sessionUser ? sessionUser.id : 'sem-login');
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(dbKey())); if (d && d.estrutura) return d; } catch (e) {}
+  /* migração: dados locais anteriores ao login passam para o administrador inicial */
+  if (sessionUser && sessionUser.inicial) {
+    try { const d = JSON.parse(localStorage.getItem(KEY));
+      if (d && d.estrutura) { localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
+  }
+  return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], rascunho: null };
+}
+let db = null, draft = null;
+function save() {
+  try { localStorage.setItem(dbKey(), JSON.stringify(db)); }
+  catch (e) { toast('Espaço do aparelho cheio: exporte o backup e apague fotos antigas.'); }
+}
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3200); }
+const area = () => db.estrutura.find(a => a.id === draft.areaId) || db.estrutura[0];
+const planta = () => area().plantas.find(p => p.id === draft.plantaId) || area().plantas[0];
+const posto = () => planta().postos.find(p => p.id === draft.postoId) || planta().postos[0] || null;
+function novoDraft() {
+  const hoje = new Date(), iso = hoje.toISOString().slice(0, 10);
+  return { id: uid(), areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica',
+    data: iso, turno: 'A', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
+    projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
+    ocorrencias: '', paradas: '', seguranca: '', pendencias: '', tubos: [], recebimentos: [],
+    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], salvoEm: null, sync: 'pendente' };
+}
+function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
+function reportDoDraft() {
+  const a = area(), p = planta(), s = posto();
+  return Object.assign({}, draft, { area: a.nome, supervisor: a.supervisor, planta: p.nome,
+    posto: s ? s.nome : '', tipo: s ? s.tipo : 'tubos' });
+}
+/* ---------- Montar ---------- */
+function opts(list, sel, label) { return list.map(x => '<option value="' + esc(x.id || x) + '"' +
+  ((x.id || x) === sel ? ' selected' : '') + '>' + esc(label ? label(x) : (x.nome || x)) + '</option>').join(''); }
+function renderMontar() {
+  const a = area(), p = planta(), s = posto();
+  const el = $('#tab-montar');
+  el.innerHTML =
+  '<div class="card"><h2>1 · Onde você está?</h2><p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos.</p>' +
+  '<div class="grid">' +
+  '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
+  '<label>Planta<select id="f-planta">' + opts(a.plantas, p.id) + '</select></label>' +
+  '<label>Posto / atividade<select id="f-posto">' + (p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
+  '</div>' + (p.descricao ? '<p class="hint">' + esc(p.descricao) + ' · Supervisor: <b>' + esc(a.supervisor) + '</b></p>' : '') +
+  '<div class="row"><button class="ghost" id="add-posto">+ Cadastrar posto nesta planta</button>' +
+  (s ? '<button class="ghost" id="add-item">+ Adicionar inspeção ao checklist do posto</button>' : '') + '</div></div>' +
+
+  '<div class="card"><h2>2 · Turno e projeto</h2><div class="grid">' +
+  '<label>Verificador<input id="f-verificador" value="' + esc(draft.verificador) + '" placeholder="Seu nome"></label>' +
+  '<label>Data<input type="date" id="f-data" value="' + esc(draft.data) + '"></label>' +
+  '<label>Letra do turno<select id="f-turno">' + opts(['A','B','C','D'], draft.turno) + '</select></label>' +
+  '<label>Início do turno<input type="time" id="f-ti" value="' + esc(draft.turnoInicio) + '"></label>' +
+  '<label>Fim do turno<input type="time" id="f-tf" value="' + esc(draft.turnoFim) + '"></label>' +
+  '<label>Shift Leader / responsável da planta<input id="f-sl" list="sl-list" value="' + esc(draft.shiftLeader) + '" placeholder="Nome"><datalist id="sl-list">' +
+    db.shiftLeaders.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist></label>' +
+  '<label>Projeto<input id="f-projeto" value="' + esc(draft.projeto) + '"></label>' +
+  '<label>Cliente<input id="f-cliente" value="' + esc(draft.cliente) + '"></label>' +
+  '<label>Dimensões nominais<input id="f-dimensoes" value="' + esc(draft.dimensoes) + '" placeholder="Ex.: 24&quot; x 12,7 mm"></label>' +
+  '</div></div>' +
+
+  '<div class="card"><h2>3 · Matéria-prima</h2><p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto.</p>' +
+  '<div id="mp-list">' + chipsMP() + '</div><div class="grid">' +
+  '<label>Tipo / produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
+    C.MP_REV06.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist></label>' +
+  '<label>Lote<input id="mp-lote"></label><label>Fabricante<input id="mp-fab"></label>' +
+  '<label>Escopo<select id="mp-escopo"><option value="geral">Geral da planta</option><option value="posto">Específica do posto</option></select></label>' +
+  '<label>Observação<input id="mp-obs"></label></div>' +
+  '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div></div>' +
+
+  '<div class="card"><h2>4 · Inspetores e instrumentos do posto</h2>' +
+  '<h3>Inspetores</h3><div id="insp-list">' + chipsInsp() + '</div><div class="grid">' +
+  '<label>Nome<input id="insp-nome"></label><label>Matrícula<input id="insp-mat"></label></div>' +
+  '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>' +
+  '<h3>Instrumentos</h3><div id="inst-list">' + chipsInst() + '</div><div class="grid">' +
+  '<label>Nome<input id="inst-nome"></label><label>Código<input id="inst-cod"></label>' +
+  '<label>Data de calibração<input type="date" id="inst-cal"></label>' +
+  '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
+  '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div></div>' +
+
+  (s && s.tipo === 'recebimento' ? recebimentoCard() : tubosCard(s)) +
+
+  '<div class="card"><h2>6 · Resumo e descrição</h2><div class="grid">' +
+  campo('resumo', 'Resumo do turno') + campo('descricao', 'Descrição do posto') + campo('impactos', 'Impactos') +
+  campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
+  campo('pendencias', 'Pendências (passagem de turno)') + '</div>' +
+  '<h3>Fotos (até 12)</h3><input type="file" id="f-fotos" accept="image/*" capture="environment" multiple>' +
+  '<div class="photos" style="margin-top:8px">' + draft.fotos.map((f, i) =>
+    '<span><img src="' + f + '" alt="foto ' + (i + 1) + '"><br><button class="danger" data-delfoto="' + i + '">remover</button></span>').join('') + '</div></div>' +
+
+  '<div class="card"><h2>7 · Salvar e enviar</h2><div id="erros"></div>' +
+  '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
+  '<button class="alt" id="btn-email">Copiar e-mail</button>' +
+  '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
+  '<button class="ghost" id="btn-pdf">PDF / imprimir</button>' +
+  '<button class="ghost" id="btn-novo">Novo report</button></div>' +
+  '<h3>Prévia</h3><pre class="email">' + esc(C.reportText(reportDoDraft(), false)) + '</pre></div>';
+  bindMontar();
+}
+function campo(k, label) { return '<label>' + label + '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea></label>'; }
+function chipsMP() { return draft.materiasPrimas.map((m, i) => '<span class="chip">' + esc(m.tipo) +
+  (m.lote ? ' · lote ' + esc(m.lote) : '') + ' (' + (m.escopo === 'posto' ? 'posto' : 'geral') + ')<button data-delmp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhuma ainda.</span>'; }
+function chipsInsp() { return draft.inspetores.map((m, i) => '<span class="chip">' + esc(m.nome) +
+  (m.matricula ? ' (' + esc(m.matricula) + ')' : '') + '<button data-delinsp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
+function chipsInst() { return draft.instrumentos.map((m, i) => '<span class="chip">' + esc(m.nome) +
+  (m.codigo ? ' ' + esc(m.codigo) : '') + ' — ' + esc(m.situacao) + '<button data-delinst="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
+function tubosCard(s) {
+  if (!s) return '<div class="card"><h2>5 · Tubos</h2><p class="hint">Cadastre um posto acima para começar a lançar tubos.</p></div>';
+  const itens = s.itens;
+  return '<div class="card"><h2>5 · Tubos — um de cada vez</h2>' +
+  '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
+  '<div class="grid"><label>Número do tubo<input id="t-numero" placeholder="Ex.: 26 4 18276"></label>' +
+  '<label>Situação<select id="t-situacao">' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
+  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"></label></div>' +
+  '<div id="t-check">' + itens.map((it, i) =>
+    '<div class="check"><span>' + esc(it.nome) + (it.unidade ? ' <small>(' + esc(it.unidade) + ')</small>' : '') + '</span>' +
+    '<span class="val"><input data-val="' + i + '" placeholder="valor" inputmode="decimal">' +
+    '<span class="seg" data-seg="' + i + '">' + ['conforme','nao_conforme','pendente','nao_aplicavel'].map(st =>
+      '<button type="button" data-st="' + st + '">' + C.labelStatus(st) + '</button>').join('') + '</span></span></div>').join('') + '</div>' +
+  '<div class="row"><button class="ghost" id="t-todos">Marcar todos conforme</button>' +
+  '<button class="act" id="t-add">Adicionar tubo</button></div>' +
+  '<div id="t-list">' + draft.tubos.map((t, i) =>
+    '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
+    (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
+    '<p class="hint">' + (t.checklist || []).filter(c => c.status).map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + ')' : '')).join(' · ') + '</p>' +
+    '<button class="danger" data-deltubo="' + i + '">remover tubo</button></details>').join('') + '</div></div>';
+}
+function recebimentoCard() {
+  return '<div class="card"><h2>5 · Recebimentos de matéria-prima / insumos</h2>' +
+  '<div class="grid"><label>Produto / insumo<input id="r-produto"></label><label>Fornecedor<input id="r-forn"></label>' +
+  '<label>Lote<input id="r-lote"></label><label>Quantidade<input id="r-qtd"></label>' +
+  '<label>Certificado / documentos<input id="r-cert" placeholder="Nº do certificado"></label>' +
+  '<label>Resultado<select id="r-resultado"><option>Liberado</option><option>Pendente</option><option>Bloqueado</option></select></label>' +
+  '<label id="r-motivo-wrap" hidden>Motivo do bloqueio (obrigatório)<input id="r-motivo"></label></div>' +
+  '<div class="row"><button class="act" id="r-add">Adicionar recebimento</button></div>' +
+  draft.recebimentos.map((x, i) => '<details class="tube"><summary>' + esc(x.produto) + ' — ' + esc(x.resultado) + '</summary>' +
+    '<p class="hint">' + [x.fornecedor, x.lote && 'Lote ' + x.lote, x.quantidade && 'Qtd. ' + x.quantidade, x.certificado].filter(Boolean).map(esc).join(' · ') +
+    (x.motivo ? '<br><b>Motivo:</b> ' + esc(x.motivo) : '') + '</p>' +
+    '<button class="danger" data-delrec="' + i + '">remover</button></details>').join('') + '</div>';
+}
+function bindMontar() {
+  const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, fn); };
+  on('#f-area', 'change', e => { draft.areaId = e.target.value; draft.plantaId = area().plantas[0].id; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
+  on('#f-planta', 'change', e => { draft.plantaId = e.target.value; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
+  on('#f-posto', 'change', e => { draft.postoId = e.target.value; refresh(); });
+  on('#add-posto', 'click', () => {
+    const nome = prompt('Nome do posto/atividade nesta planta (ex.: Pós Jato I):'); if (!nome) return;
+    const tipo = confirm('Este posto é de recebimento de matéria-prima/insumos? OK = recebimento, Cancelar = tubos.') ? 'recebimento' : 'tubos';
+    const novo = { id: C.slug(nome) + '-' + uid().slice(0, 4), nome: nome.trim(), itens: [], semTubos: false, tipo };
+    planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo. Agora adicione as inspeções do checklist.');
+  });
+  on('#add-item', 'click', () => {
+    const nome = prompt('Nome da inspeção/item do checklist:'); if (!nome) return;
+    const unidade = prompt('Unidade (deixe vazio se for visual/qualitativo):', '') || '';
+    posto().itens.push({ nome: nome.trim(), unidade: unidade.trim() }); refresh(); toast('Inspeção salva no posto.');
+  });
+  [['#f-verificador','verificador'],['#f-data','data'],['#f-turno','turno'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
+   ['#f-sl','shiftLeader'],['#f-projeto','projeto'],['#f-cliente','cliente'],['#f-dimensoes','dimensoes'],
+   ['#f-resumo','resumo'],['#f-descricao','descricao'],['#f-impactos','impactos'],['#f-ocorrencias','ocorrencias'],
+   ['#f-paradas','paradas'],['#f-seguranca','seguranca'],['#f-pendencias','pendencias']]
+   .forEach(([id, k]) => on(id, 'input', e => { draft[k] = e.target.value; persistDraft(); }));
+  on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
+    draft.materiasPrimas.push({ tipo, lote: $('#mp-lote').value.trim(), fabricante: $('#mp-fab').value.trim(),
+      escopo: $('#mp-escopo').value, obs: $('#mp-obs').value.trim() }); refresh(); });
+  on('#insp-add', 'click', () => { const nome = $('#insp-nome').value.trim(); if (!nome) return toast('Informe o nome do inspetor.');
+    const insp = { nome, matricula: $('#insp-mat').value.trim() }; draft.inspetores.push(insp);
+    if (!db.inspetores.some(i => i.nome === nome)) db.inspetores.push(insp); refresh(); });
+  on('#inst-add', 'click', () => { const nome = $('#inst-nome').value.trim(); if (!nome) return toast('Informe o instrumento.');
+    const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
+    draft.instrumentos.push(inst); if (!db.instrumentos.some(i => i.nome === nome && i.codigo === inst.codigo)) db.instrumentos.push(inst); refresh(); });
+  // checklist segmentado
+  const estado = {};
+  document.querySelectorAll('[data-seg]').forEach(seg => seg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    estado[seg.dataset.seg] = b.dataset.st;
+    seg.querySelectorAll('button').forEach(x => x.className = x === b ? 'on-' + b.dataset.st : '');
+  }));
+  on('#t-todos', 'click', () => document.querySelectorAll('[data-seg]').forEach(seg => {
+    estado[seg.dataset.seg] = 'conforme';
+    seg.querySelectorAll('button').forEach(x => x.className = x.dataset.st === 'conforme' ? 'on-conforme' : '');
+  }));
+  on('#t-situacao', 'change', e => { $('#t-motivo-wrap').hidden = !['Reprovado','Sucateado'].includes(e.target.value); });
+  on('#t-add', 'click', () => {
+    const numero = $('#t-numero').value.trim(), situacao = $('#t-situacao').value, motivo = ($('#t-motivo') || {}).value || '';
+    if (!numero) return toast('Informe o número do tubo.');
+    if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
+    const s = posto();
+    draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
+      checklist: s.itens.map((it, i) => ({ nome: it.nome, unidade: it.unidade, status: estado[i] || '',
+        valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '' })) });
+    refresh(); toast('Tubo ' + numero + ' adicionado (' + draft.tubos.length + ' no report).');
+  });
+  on('#r-resultado', 'change', e => { $('#r-motivo-wrap').hidden = e.target.value !== 'Bloqueado'; });
+  on('#r-add', 'click', () => {
+    const produto = $('#r-produto').value.trim(), resultado = $('#r-resultado').value, motivo = ($('#r-motivo') || {}).value || '';
+    if (!produto) return toast('Informe o produto/insumo.');
+    if (resultado === 'Bloqueado' && !motivo.trim()) return toast('Motivo é obrigatório para bloqueio.');
+    draft.recebimentos.push({ produto, fornecedor: $('#r-forn').value.trim(), lote: $('#r-lote').value.trim(),
+      quantidade: $('#r-qtd').value.trim(), certificado: $('#r-cert').value.trim(), resultado, motivo: motivo.trim() });
+    refresh(); toast('Recebimento adicionado.');
+  });
+  on('#f-fotos', 'change', e => {
+    const files = [...e.target.files].slice(0, 12 - draft.fotos.length);
+    files.forEach(f => { const img = new Image(), url = URL.createObjectURL(f);
+      img.onload = () => { const cv = document.createElement('canvas'), sc = Math.min(1, 1024 / img.width);
+        cv.width = img.width * sc; cv.height = img.height * sc;
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        draft.fotos.push(cv.toDataURL('image/jpeg', 0.72)); URL.revokeObjectURL(url); refresh(); };
+      img.src = url; });
+  });
+  document.querySelectorAll('[data-delmp],[data-delinsp],[data-delinst],[data-deltubo],[data-delrec],[data-delfoto]')
+    .forEach(b => b.addEventListener('click', () => {
+      const map = { delmp: 'materiasPrimas', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'recebimentos', delfoto: 'fotos' };
+      for (const k in map) if (b.dataset[k] !== undefined) draft[map[k]].splice(+b.dataset[k], 1);
+      refresh();
+    }));
+  on('#btn-salvar', 'click', salvarReport);
+  on('#btn-email', 'click', () => copiar(C.reportText(reportDoDraft(), false), 'E-mail copiado. Cole no Outlook/Gmail.'));
+  on('#btn-whats', 'click', () => copiar(C.reportText(reportDoDraft(), true), 'Texto do WhatsApp copiado.'));
+  on('#btn-pdf', 'click', () => imprimir(reportDoDraft()));
+  on('#btn-novo', 'click', () => { if (confirm('Começar um report novo? O rascunho atual é descartado (reports salvos ficam no Histórico).')) { draft = novoDraft(); refresh(); } });
+}
+function refresh() { persistDraft(); renderMontar(); }
+function salvarReport() {
+  const r = reportDoDraft(), erros = C.validateReport(r);
+  const box = $('#erros');
+  if (erros.length) { box.innerHTML = '<div class="err"><b>Confira:</b><br>' + erros.map(esc).join('<br>') + '</div>'; return; }
+  if (draft.shiftLeader && !db.shiftLeaders.includes(draft.shiftLeader)) db.shiftLeaders.push(draft.shiftLeader);
+  r.salvoEm = new Date().toISOString(); r.sync = 'pendente';
+  const i = db.reports.findIndex(x => x.id === r.id);
+  if (i >= 0) db.reports[i] = r; else db.reports.unshift(r);
+  draft = novoDraft(); draft.areaId = r.areaId; draft.plantaId = r.plantaId; draft.postoId = r.postoId;
+  persistDraft(); renderMontar(); renderHistorico(); renderConsulta(); renderSync();
+  toast('Report salvo neste aparelho e na fila de sincronização.');
+}
+function copiar(texto, msg) {
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(() => toast(msg), () => fallbackCopy(texto, msg));
+  else fallbackCopy(texto, msg);
+}
+function fallbackCopy(texto, msg) { const ta = document.createElement('textarea'); ta.value = texto; document.body.appendChild(ta);
+  ta.select(); try { document.execCommand('copy'); toast(msg); } catch (e) { toast('Não consegui copiar automaticamente.'); } ta.remove(); }
+function imprimir(r) {
+  $('#printArea').innerHTML = '<h1>DPV — Digitalização do Processo de Verificação</h1><pre>' +
+    esc(C.reportText(r, false)) + '</pre>' + (r.fotos || []).map(f => '<img src="' + f + '">').join('') +
+    '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados. Cópia ou uso sem autorização do autor são proibidos.</p>';
+  window.print();
+}
+/* ---------- Histórico / Consulta ---------- */
+function reportCard(r) {
+  return '<details class="tube"><summary>' + esc(r.data) + ' · Turno ' + esc(r.turno) + ' — ' + esc(r.planta) + ' / ' + esc(r.posto) +
+    ' <span class="hint">(' + (r.tubos || []).length + ' tubos · ' + esc(r.verificador || '') + ' · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
+    '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
+    '<div class="row"><button class="ghost" data-pdf="' + r.id + '">PDF</button>' +
+    '<button class="ghost" data-email="' + r.id + '">Copiar e-mail</button>' +
+    '<button class="danger" data-delreport="' + r.id + '">excluir</button></div></details>';
+}
+function bindReportCards(el) {
+  el.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdf)));
+  el.querySelectorAll('[data-email]').forEach(b => b.onclick = () => copiar(C.reportText(db.reports.find(r => r.id === b.dataset.email), false), 'E-mail copiado.'));
+  el.querySelectorAll('[data-delreport]').forEach(b => b.onclick = () => { if (confirm('Excluir este report deste aparelho?')) {
+    db.reports = db.reports.filter(r => r.id !== b.dataset.delreport); save(); renderHistorico(); renderConsulta(); renderSync(); } });
+}
+function renderHistorico() {
+  const el = $('#tab-historico');
+  el.innerHTML = '<div class="card"><h2>Histórico neste aparelho</h2><p class="hint">' + db.reports.length +
+    ' report(s) salvo(s). Com a sincronização central ligada (após alinhamento com TI), eles sobem para a base da área.</p>' +
+    (db.reports.map(reportCard).join('') || '<p class="hint">Nenhum report ainda. Monte o primeiro na aba Montar report.</p>') + '</div>';
+  bindReportCards(el);
+}
+function barras(obj) {
+  const max = Math.max(1, ...Object.values(obj));
+  return Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
+    '<div class="bar"><span>' + esc(k) + '</span><i style="width:' + Math.round(v / max * 100) + '%"></i><b>' + v + '</b></div>').join('') || '<p class="hint">Sem dados.</p>';
+}
+function renderConsulta() {
+  const el = $('#tab-consulta');
+  const areaF = el.dataset.area || '', busca = (el.dataset.busca || '').toLowerCase();
+  const rs = db.reports.filter(r => (!areaF || r.area === areaF) &&
+    (!busca || JSON.stringify(r).toLowerCase().includes(busca)));
+  const s = C.summarize(rs);
+  el.innerHTML = '<div class="card"><h2>Consulta e Análise</h2>' +
+    '<div class="grid"><label>Área<select id="c-area"><option value="">Todas</option>' +
+    db.estrutura.map(a => '<option' + (a.nome === areaF ? ' selected' : '') + '>' + esc(a.nome) + '</option>').join('') + '</select></label>' +
+    '<label>Buscar (tubo, projeto, verificador…)<input id="c-busca" value="' + esc(el.dataset.busca || '') + '"></label></div>' +
+    '<div class="kpis" style="margin-top:14px">' +
+    [['Reports', s.reports], ['Tubos', s.tubos], ['Liberados', s.porSituacao['Liberado'] || 0],
+     ['Pendentes', s.porSituacao['Pendente'] || 0], ['Reprovados', s.porSituacao['Reprovado'] || 0],
+     ['Sucateados', s.porSituacao['Sucateado'] || 0], ['Recebimentos', s.recebimentos]]
+     .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
+    '<h3>Tubos por situação</h3>' + barras(s.porSituacao) +
+    '<h3>Reports por área</h3>' + barras(s.porArea) +
+    '<h3>Reports por planta</h3>' + barras(s.porPlanta) +
+    '<div class="row"><button class="ghost" id="c-csv">Baixar CSV de tubos</button></div></div>' +
+    '<div class="card"><h2>Reports</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
+  $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
+  $('#c-busca').oninput = e => { el.dataset.busca = e.target.value; const v = e.target.value; renderConsulta();
+    const inp = $('#c-busca'); inp.focus(); inp.setSelectionRange(v.length, v.length); };
+  $('#c-csv').onclick = () => baixar('dpv-tubos.csv', C.csv(rs), 'text/csv');
+  bindReportCards(el);
+}
+function baixar(nome, conteudo, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([conteudo], { type: tipo })); a.download = nome; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+/* ---------- Cadastros ---------- */
+function renderCadastros() {
+  const el = $('#tab-cadastros');
+  el.innerHTML = '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
+    db.estrutura.map(a => '<h3>' + esc(a.nome) + ' — ' + esc(a.supervisor) + '</h3>' + a.plantas.map(p =>
+      '<p><b>' + esc(p.nome) + '</b>' + (p.descricao ? ' <span class="hint">' + esc(p.descricao) + '</span>' : '') + '<br>' +
+      (p.postos.length ? p.postos.map(s => '<span class="chip">' + esc(s.nome) + ' (' + s.itens.length + ' itens)</span>').join('')
+        : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')).join('') + '</div>' +
+    '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
+    (db.inspetores.map(i => esc(i.nome) + (i.matricula ? ' (' + esc(i.matricula) + ')' : '')).join(', ') || '—') + '</p>' +
+    '<p><b>Instrumentos:</b> ' + (db.instrumentos.map(i => esc(i.nome) + (i.codigo ? ' ' + esc(i.codigo) : '')).join(', ') || '—') + '</p>' +
+    '<p><b>Shift Leaders:</b> ' + (db.shiftLeaders.map(esc).join(', ') || '—') + '</p></div>';
+}
+/* ---------- Sincronização / backup ---------- */
+function renderSync() {
+  const st = window.DPVSync.adapter.status();
+  const pend = db.reports.filter(r => r.sync !== 'sincronizado').length;
+  $('#tab-sync').innerHTML = '<div class="card"><h2>Sincronização central</h2>' +
+    '<p>' + esc(st.descricao) + '</p><p><b>' + pend + '</b> report(s) na fila deste aparelho.</p>' +
+    '<p class="hint">O aplicativo já nasceu pronto para sincronizar: cada report salvo entra na fila com identificação única. ' +
+    'A base central (servidor da qualidade ou nuvem aprovada) só é ligada depois do alinhamento com gestão/TI — nenhum dado da empresa sai daqui antes disso.</p>' +
+    '<div class="row"><button class="alt" id="s-sync">Sincronizar agora</button></div><div id="s-msg"></div></div>' +
+    '<div class="card"><h2>Backup deste aparelho</h2><p class="hint">Exporte para guardar ou levar para outro aparelho; importe para restaurar (substitui os dados locais).</p>' +
+    '<div class="row"><button class="ghost" id="s-export">Exportar backup (JSON)</button>' +
+    '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar backup<input type="file" id="s-import" accept=".json" hidden></label></div></div>' +
+    '<div class="card"><h2>Instalar no celular/tablet</h2><p class="hint">Android/Chrome: menu ⋮ → “Instalar aplicativo” ou “Adicionar à tela inicial”. ' +
+    'iPhone/iPad (Safari): Compartilhar → “Adicionar à Tela de Início”. Depois de instalado, funciona offline nos postos e no pátio.</p></div>';
+  $('#s-sync').onclick = () => window.DPVSync.adapter.push(db.reports.filter(r => r.sync !== 'sincronizado'))
+    .then(r => { $('#s-msg').innerHTML = '<div class="' + (r.ok ? 'ok' : 'err') + '">' +
+      esc(r.ok ? r.enviados + ' report(s) enviados.' : r.erro) + '</div>'; });
+  $('#s-export').onclick = () => baixar('dpv-backup.json', JSON.stringify(db, null, 2), 'application/json');
+  $('#s-import').onchange = e => { const f = e.target.files[0]; if (!f) return;
+    f.text().then(t => { try { const d = JSON.parse(t); if (!d.estrutura) throw 0;
+      if (confirm('Importar substitui os dados locais. Continuar?')) { db = d; draft = db.rascunho || novoDraft(); save(); renderAll(); toast('Backup importado.'); } }
+      catch (err) { toast('Arquivo de backup inválido.'); } }); };
+}
+/* ---------- Sobre o DPV ---------- */
+function renderSobre() {
+  $('#tab-sobre').innerHTML = '<div class="card sobre">' +
+    '<h2>DPV — Digitalização do Processo de Verificação</h2>' +
+    '<p class="credito">Desenvolvido por <b>Gustavo Thomazzo Garcia</b></p>' +
+    '<p>Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>, Inspetor de Verificação e Controle, para digitalizar o processo de verificação da área de Verificação e Controle.</p>' +
+    '<p>O DPV transforma o flash report de fim de turno em um registro digital padronizado, feito direto no celular ou tablet pelo verificador, no posto ou no pátio, mesmo sem internet. Nele, o verificador registra a planta e o posto, as matérias-primas em uso, inspetores, instrumentos e responsável da planta, as verificações tubo a tubo com checklist, valores e evidências fotográficas, além de ocorrências, paradas, impactos, segurança e pendências do turno.</p>' +
+    '<p>Ao final, o aplicativo gera o report no padrão da área — resumo, descrição, impactos e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
+    '<p>O DPV atende todas as áreas da Verificação e Controle — Recebimento, Formação, OCTG, Revestimento e COFI (Conferência Final) — com cadastro simples e indutivo de postos e inspeções pelos próprios verificadores, respeitando os critérios de aceitação da documentação de cada obra.</p>' +
+    '<p><b>Objetivo:</b> padronizar o report, dar rastreabilidade às verificações, preservar evidências e transformar o registro de cada turno em informação para a gestão.</p>' +
+    '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
+    'É proibida a cópia, distribuição, modificação ou uso deste aplicativo, no todo ou em parte, sem autorização prévia e expressa do autor. ' +
+    'O acesso é pessoal e concedido mediante aprovação.</p></div>';
+}
+/* ---------- boot ---------- */
+function renderAll() { renderMontar(); renderHistorico(); renderConsulta(); renderCadastros(); renderSync(); renderUsuarios(); renderSobre(); }
+document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () => {
+  if (!sessionUser) return;
+  document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x === b));
+  ['montar','historico','consulta','cadastros','sync','usuarios','sobre'].forEach(t => $('#tab-' + t).hidden = t !== b.dataset.tab);
+  if (b.dataset.tab === 'cadastros') renderCadastros();
+  if (b.dataset.tab === 'usuarios') renderUsuarios();
+  window.scrollTo(0, 0);
+});
+/* ---------- telas de acesso ---------- */
+function mostrarApp(logado) {
+  $('#tabs').hidden = !logado;
+  $('#auth').hidden = logado;
+  ['montar','historico','consulta','cadastros','sync','usuarios','sobre'].forEach(t => {
+    if (!logado) $('#tab-' + t).hidden = true; });
+  if (logado) { $('#tab-montar').hidden = false;
+    document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === 'montar')); }
+  const badge = $('#userBadge');
+  badge.hidden = !logado;
+  if (logado) badge.textContent = sessionUser.nome + ' · ' + sessionUser.role;
+  $('#tabbtn-usuarios').hidden = !(logado && A.canApprove(sessionUser));
+}
+function entrar(user) {
+  sessionUser = user;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
+  db = load(); draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
+  if (!draft.verificador) draft.verificador = user.nome;
+  mostrarApp(true); renderAll();
+  toast('Bem-vindo, ' + user.nome + '.');
+}
+function sair() {
+  if (db && draft) persistDraft();
+  sessionUser = null; db = null; draft = null;
+  try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  mostrarApp(false); renderAuth('login');
+}
+function renderAuth(modo, msg) {
+  const el = $('#auth'), primeiro = !A.hasAdmin(authStore);
+  if (primeiro) modo = 'admin';
+  const areas = C.seedStructure().map(a => a.nome);
+  let html = '<div class="card auth"><h2>DPV — acesso</h2>' +
+    '<p class="hint">Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>. Acesso pessoal, mediante aprovação.</p>';
+  if (msg) html += '<div class="' + (msg.ok ? 'ok' : 'err') + '">' + esc(msg.texto) + '</div>';
+  if (modo === 'admin') {
+    html += '<p>Primeiro acesso neste aparelho: <b>' + esc(A.ADMIN_INICIAL) + '</b>, administrador inicial, ' +
+      'defina seu usuário e sua senha. Não existe senha padrão.</p><div class="grid">' +
+      '<label>Usuário (login)<input id="a-login" autocomplete="username" placeholder="Ex.: gustavo.garcia"></label>' +
+      '<label>Matrícula (opcional)<input id="a-matricula"></label>' +
+      '<label>Senha (mín. 8 caracteres)<input type="password" id="a-senha" autocomplete="new-password"></label>' +
+      '<label>Confirmar senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
+      '<div class="row"><button class="act" id="a-criar-admin">Criar administrador e entrar</button></div>';
+  } else if (modo === 'cadastro') {
+    html += '<p>Solicite seu cadastro. Ele fica <b>pendente</b>, sem acesso às telas de trabalho, até ' +
+      'Gustavo ou o supervisor da sua área aprovar.</p><div class="grid">' +
+      '<label>Nome completo<input id="a-nome" autocomplete="name"></label>' +
+      '<label>Usuário (login)<input id="a-login" autocomplete="username"></label>' +
+      '<label>Matrícula<input id="a-matricula"></label>' +
+      '<label>Área<select id="a-area">' + areas.map(n => '<option>' + esc(n) + '</option>').join('') + '</select></label>' +
+      '<label>Classificação<select id="a-role">' + A.ROLES.map(r => '<option>' + r + '</option>').join('') + '</select></label>' +
+      '<label>Senha (mín. 8 caracteres)<input type="password" id="a-senha" autocomplete="new-password"></label>' +
+      '<label>Confirmar senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
+      '<div class="row"><button class="act" id="a-cadastrar">Solicitar cadastro</button>' +
+      '<button class="ghost" id="a-ir-login">Já tenho acesso</button></div>';
+  } else {
+    html += '<div class="grid"><label>Usuário<input id="a-login" autocomplete="username"></label>' +
+      '<label>Senha<input type="password" id="a-senha" autocomplete="current-password"></label></div>' +
+      '<div class="row"><button class="act" id="a-entrar">Entrar</button>' +
+      '<button class="ghost" id="a-ir-cadastro">Solicitar cadastro</button></div>' +
+      '<p class="hint">Depois de aprovado e logado uma vez, o aplicativo funciona offline neste aparelho.</p>';
+  }
+  html += '<p class="direitos">© Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
+    'Cópia, distribuição ou uso sem autorização do autor são proibidos.</p></div>';
+  el.innerHTML = html;
+  const val = id => { const e = $(id); return e ? e.value : ''; };
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  on('#a-ir-cadastro', () => renderAuth('cadastro'));
+  on('#a-ir-login', () => renderAuth('login'));
+  on('#a-criar-admin', async () => {
+    const senha = val('#a-senha');
+    /* o núcleo gera o salt; pré-calculamos hashes possíveis via novo salt conhecido */
+    const r0 = A.createAdmin(authStore, { login: val('#a-login'), matricula: val('#a-matricula'),
+      senha, confirmacao: val('#a-conf') }, () => '');
+    if (!r0.ok) return renderAuth('admin', { ok: false, texto: r0.erro });
+    const u = A.findByLogin(authStore, val('#a-login'));
+    u.senhaHash = await sha256(u.salt + '|' + senha); saveAuth(); entrar(r0.user);
+  });
+  on('#a-cadastrar', async () => {
+    const senha = val('#a-senha');
+    const r = A.register(authStore, { nome: val('#a-nome'), login: val('#a-login'),
+      matricula: val('#a-matricula'), area: val('#a-area'), role: val('#a-role'),
+      senha, confirmacao: val('#a-conf') }, () => '');
+    if (!r.ok) return renderAuth('cadastro', { ok: false, texto: r.erro });
+    const u = A.findByLogin(authStore, val('#a-login'));
+    u.senhaHash = await sha256(u.salt + '|' + senha); saveAuth();
+    renderAuth('login', { ok: true, texto: 'Cadastro solicitado e pendente de aprovação. Avise Gustavo ou o supervisor da sua área; depois de aprovado, faça login aqui.' });
+  });
+  on('#a-entrar', async () => {
+    const u = A.findByLogin(authStore, val('#a-login'));
+    if (u) await prepararHash(val('#a-senha'), u.salt);
+    const r = A.login(authStore, val('#a-login'), val('#a-senha'), hashFn);
+    if (!r.ok) return renderAuth('login', { ok: false, texto: r.erro });
+    entrar(r.user);
+  });
+}
+/* ---------- usuários e aprovações ---------- */
+function renderUsuarios() {
+  const el = $('#tab-usuarios');
+  if (!sessionUser || !A.canApprove(sessionUser)) { el.innerHTML = ''; return; }
+  const pend = authStore.users.filter(u => u.status === 'pendente');
+  const outros = authStore.users.filter(u => u.status !== 'pendente');
+  const linha = u => '<div class="tube"><b>' + esc(u.nome) + '</b> <span class="hint">@' + esc(u.login) +
+    (u.matricula ? ' · matrícula ' + esc(u.matricula) : '') + (u.area ? ' · ' + esc(u.area) : '') +
+    ' · ' + esc(u.role) + ' · ' + esc(u.status) +
+    (u.aprovadoPor ? ' · por ' + esc(u.aprovadoPor) : '') + '</span>' +
+    (u.status === 'pendente'
+      ? '<div class="row"><label>Classificação ao aprovar<select id="role-' + u.id + '">' +
+        A.ROLES.map(r => '<option' + (r === u.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></label>' +
+        '<button class="act" data-aprovar="' + u.id + '">Aprovar</button>' +
+        '<button class="danger" data-rejeitar="' + u.id + '">Não aprovar</button></div>'
+      : (!u.inicial && sessionUser.role === 'Administrador'
+        ? '<div class="row"><label>Classificação<select id="role-' + u.id + '">' +
+          A.ROLES.map(r => '<option' + (r === u.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></label>' +
+          '<button class="ghost" data-role="' + u.id + '">Salvar classificação</button>' +
+          (u.status === 'aprovado'
+            ? '<button class="danger" data-desativar="' + u.id + '">Desativar acesso</button>'
+            : '<button class="ghost" data-ativar="' + u.id + '">Reativar acesso</button>') + '</div>'
+        : '')) + '</div>';
+  el.innerHTML = '<div class="card"><h2>Usuários e aprovações</h2>' +
+    '<p class="hint">Cadastro novo fica pendente e sem acesso até Gustavo (administrador) ou um supervisor (gestor) aprovar. ' +
+    'Classificações: Verificador, Gestor e Administrador.</p>' +
+    '<h3>Aguardando aprovação (' + pend.length + ')</h3>' +
+    (pend.map(linha).join('') || '<p class="hint">Nenhuma solicitação pendente neste aparelho.</p>') +
+    '<h3>Usuários</h3>' + outros.map(linha).join('') + '</div>';
+  const agir = r => { if (!r.ok) return toast(r.erro); saveAuth(); renderUsuarios(); toast('Atualizado.'); };
+  el.querySelectorAll('[data-aprovar]').forEach(b => b.onclick = () =>
+    agir(A.approve(authStore, sessionUser, b.dataset.aprovar, $('#role-' + b.dataset.aprovar).value)));
+  el.querySelectorAll('[data-rejeitar]').forEach(b => b.onclick = () =>
+    agir(A.reject(authStore, sessionUser, b.dataset.rejeitar)));
+  el.querySelectorAll('[data-role]').forEach(b => b.onclick = () =>
+    agir(A.setRole(authStore, sessionUser, b.dataset.role, $('#role-' + b.dataset.role).value)));
+  el.querySelectorAll('[data-desativar]').forEach(b => b.onclick = () =>
+    agir(A.setStatus(authStore, sessionUser, b.dataset.desativar, 'desativado')));
+  el.querySelectorAll('[data-ativar]').forEach(b => b.onclick = () =>
+    agir(A.setStatus(authStore, sessionUser, b.dataset.ativar, 'aprovado')));
+}
+function net() { $('#netBadge').textContent = navigator.onLine ? 'online · salva no aparelho' : 'offline · salva no aparelho'; }
+addEventListener('online', net); addEventListener('offline', net); net();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+$('#btn-sair').onclick = sair;
+/* sessão salva: reabre logado e offline; sem sessão, login é a primeira tela */
+(function boot() {
+  try {
+    const sess = JSON.parse(localStorage.getItem(SESSION_KEY));
+    const u = sess && authStore.users.find(x => x.id === sess.userId);
+    if (u && u.status === 'aprovado') return entrar(A.publicUser(u));
+  } catch (e) {}
+  mostrarApp(false); renderAuth('login');
+})();
