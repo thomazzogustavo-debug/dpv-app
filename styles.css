@@ -94,6 +94,16 @@ button.sec-desfazer{padding:9px 12px}
 button.preset-sem{align-self:flex-start;background:#eef6f6;border:1px solid #cfe3e3;border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;color:var(--teal);cursor:pointer;margin-top:6px}
 .campo-desc{display:block;font-size:13px;font-weight:400;color:var(--cinza);margin:2px 0 6px}
 
+/* Seção final: só ações, sem prévia do relatório/e-mail */
+.final-acoes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0 8px}
+.final-acoes button{min-height:52px;font-size:15px}
+.final-secundarias{margin-top:8px}
+button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
+.consolidar-discreto{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:#fbfcfd}
+.consolidar-discreto summary{cursor:pointer;font-weight:700;color:var(--teal);font-size:14px}
+.consolidar-discreto .hint{margin-top:8px}
+@media (max-width:480px){.final-acoes{grid-template-columns:1fr 1fr}.final-acoes button{padding:12px 8px;font-size:14px}}
+
 /* Relatório final / prévia do e-mail (padrão flash report) */
 .relatorio{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0;background:#fbfcfd}
 .relatorio h3{margin:0 0 10px;color:var(--azul2)}

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v21 · 25/12/2026';
+const APP_VERSION = 'v22 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -284,23 +284,26 @@ function relatorioHtml(r, completo) {
 function secaoFinalHtml() {
   const lista = reportsConsolidados();
   const candidatos = db.reports.filter(r => r.id !== draft.id);
+  const selecionados = Math.max(0, lista.length - 1);
   const selecao = candidatos.length
-    ? '<p class="hint" style="margin-top:10px"><b>Postos neste e-mail</b> — reports salvos do mesmo dia/turno já vêm marcados; ' +
-      'marcar outro dia/turno pede confirmação. A prévia abaixo é única e consolidada.</p><div class="consolidar">' +
+    ? '<details class="consolidar-discreto"><summary>Consolidar outros postos (opcional)' +
+      (selecionados ? ' · ' + selecionados + ' selecionado(s)' : '') + '</summary>' +
+      '<p class="hint">Reports salvos do mesmo dia/turno já vêm marcados; marcar outro dia/turno pede confirmação. ' +
+      'Os selecionados entram juntos no Relatório PDF, no e-mail e no WhatsApp.</p><div class="consolidar">' +
       candidatos.map(r => '<label class="cfg-item"><input type="checkbox" data-consolidar="' + r.id + '"' +
         (draft.consolidarIds.includes(r.id) ? ' checked' : '') + '> ' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
-        ' — ' + esc(r.planta) + ' / ' + esc(r.posto) + '</label>').join('') + '</div>'
-    : '<p class="hint" style="margin-top:10px">Salve reports de outros postos do mesmo dia/turno para consolidar tudo num e-mail só.</p>';
+        ' — ' + esc(r.planta) + ' / ' + esc(r.posto) + '</label>').join('') + '</div></details>'
+    : '<p class="hint">Salve reports de outros postos do mesmo dia/turno para consolidar tudo num e-mail só.</p>';
   return '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
-  '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
-  '<button class="ghost" id="btn-novo">Novo report</button></div>' + selecao +
-  '<h3>Relatório</h3><div id="previa-relatorio">' + lista.map(r => relatorioHtml(r, true)).join('') + '</div>' +
-  '<h3>Prévia do e-mail</h3><p class="hint"><b>Assunto:</b> ' + esc(C.emailSubject(lista)) + '</p>' +
-  '<div class="previa-email" id="previa-email">' + C.emailHtml(lista) + '</div>' +
-  '<div class="row"><button class="alt" id="btn-email">Copiar e-mail</button>' +
-  '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
-  '<button class="ghost" id="btn-pdf-leve">PDF leve</button>' +
-  '<button class="ghost" id="btn-pdf">PDF completo</button></div>';
+  '<div class="final-acoes">' +
+  '<button class="act" id="btn-salvar">Salvar report</button>' +
+  '<button class="alt" id="btn-pdf">Relatório PDF</button>' +
+  '<button class="ghost" id="btn-email">Copiar e-mail</button>' +
+  '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button></div>' +
+  '<p class="hint">Salvar report guarda o registro e alimenta a Consulta e Análise. ' +
+  'O Relatório PDF é o completo, com as fotos otimizadas.</p>' + selecao +
+  '<div class="row final-secundarias"><button class="ghost btn-discreto" id="btn-pdf-leve">PDF leve (sem fotos)</button>' +
+  '<button class="ghost btn-discreto" id="btn-novo">Novo report</button></div>';
 }
 function renderMontar() {
   const a = area(), p = planta(), s = posto(), vis = visAtual();
