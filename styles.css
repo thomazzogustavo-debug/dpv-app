@@ -213,16 +213,16 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
   #printArea .flash-fotos img{height:62mm}
 }
 
-/* Evidências: botões câmera/galeria e miniaturas com legenda */
-.foto-acoes{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
+/* Evidências: botão único Coletar Evidências e miniaturas com legenda */
+.foto-acoes{margin:10px 0 4px}
 .foto-btn{display:inline-flex;align-items:center;gap:9px;padding:13px 18px;border-radius:12px;
   font-weight:800;font-size:15px;cursor:pointer;border:1.5px solid #006b6b;min-height:50px;
   -webkit-tap-highlight-color:transparent;user-select:none}
 .foto-btn svg{width:21px;height:21px;flex:none}
 .foto-btn:active{transform:scale(.98)}
-.foto-camera{background:linear-gradient(135deg,#006b6b,#0b3d66);color:#fff;
+.foto-coletar{display:flex;width:100%;justify-content:center;box-sizing:border-box;
+  background:linear-gradient(135deg,#006b6b,#0b3d66);color:#fff;
   box-shadow:0 3px 10px rgba(0,107,107,.28)}
-.foto-galeria{background:#eef6f6;color:#006b6b}
 .foto-desativado{opacity:.45;pointer-events:none}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:12px}
 .foto-item{margin:0;background:#f7fafc;border:1px solid var(--line);border-radius:12px;padding:8px;

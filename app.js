@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v22 · 25/12/2026';
+const APP_VERSION = 'v23 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -377,22 +377,19 @@ function renderMontar() {
   bindMontar();
 }
 
-/* Evidências igual ao flash report: câmera ou galeria, miniaturas com legenda.
+/* Evidências: um botão só abre o seletor nativo do iPhone (Fototeca/Tirar Foto/Escolher Arquivos),
+   sem capture; miniaturas com legenda.
    Foto salva como {src, legenda}; fotos antigas (só texto) continuam valendo. */
 function fotoSrc(f) { return typeof f === 'string' ? f : ((f && (f.src || f.dataUrl)) || ''); }
 function fotoLegenda(f) { return (f && typeof f === 'object' && f.legenda) || ''; }
 const ICONE_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
-const ICONE_GALERIA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
 function fotosCard() {
   const total = draft.fotos.length, cheio = total >= 12;
   return '<p class="hint">' + total + ' de 12 foto(s). As evidências entram na seção 9 do relatório/PDF completo, ' +
     'com legenda “Foto N — …” quando você escrever uma.</p>' +
     '<div class="foto-acoes">' +
-    '<label class="foto-btn foto-camera' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
-    '<span>Tirar foto</span><input type="file" id="f-foto-camera" accept="image/*" capture="environment"' +
-    (cheio ? ' disabled' : '') + ' hidden></label>' +
-    '<label class="foto-btn foto-galeria' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_GALERIA +
-    '<span>Selecionar da galeria</span><input type="file" id="f-foto-galeria" accept="image/*" multiple' +
+    '<label class="foto-btn foto-coletar' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
+    '<span>Coletar Evidências</span><input type="file" id="f-foto-evidencias" accept="image/*" multiple' +
     (cheio ? ' disabled' : '') + ' hidden></label></div>' +
     (cheio ? '<p class="hint">Limite de 12 fotos atingido. Remova uma para adicionar outra.</p>' : '') +
     '<div class="photos">' + draft.fotos.map((f, i) =>
@@ -599,8 +596,7 @@ function bindMontar() {
       quantidade: $('#r-qtd').value.trim(), certificado: $('#r-cert').value.trim(), resultado, motivo: motivo.trim() });
     refresh(); toast('Recebimento adicionado.');
   });
-  on('#f-foto-camera', 'change', e => { adicionarFotos(e.target.files); e.target.value = ''; });
-  on('#f-foto-galeria', 'change', e => { adicionarFotos(e.target.files); e.target.value = ''; });
+  on('#f-foto-evidencias', 'change', e => { adicionarFotos(e.target.files); e.target.value = ''; });
   document.querySelectorAll('[data-foto-legenda]').forEach(inp =>
     inp.addEventListener('input', () => {
       const i = +inp.dataset.fotoLegenda, atual = draft.fotos[i];
