@@ -649,7 +649,7 @@
      cabeçalho, quadro inicial, cartões de status, seções numeradas com
      quadrado colorido, tabela de matéria-prima, matriz de verificações com
      legenda/ícones, detalhe, inspetores/instrumentos, ocorrências, paradas
-     e impactos, segurança, pendências, registro no UIM, assinatura e fotos.
+     e impactos, segurança, pendências, registro no UIM, fotos e assinatura ao final.
      Dados multi-planta entram nos mesmos campos; seção oculta fica fora. */
   const dataBR = iso => {
     const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -721,10 +721,7 @@
     const data = dataBR(r.data), turno = turnoLabel(r);
     const campos = [];
     const campo = (rotulo, valor) => { if (txt(valor)) campos.push([rotulo, txt(valor)]); };
-    if (txt(r.supervisor)) campo('Para:', r.supervisor + ' — supervisão de ' + (txt(r.area) || 'Verificação e Controle'));
     campo('De:', (txt(r.verificador) || 'Verificador') + ' — Verificação e Controle');
-    campo('Assunto:', 'Flash Report — Verificação e Controle — ' + data + ' — ' + turno);
-    campo('Área:', r.area);
     campo('Planta/Área:', r.planta);
     campo('Posto:', r.posto);
     if (vis('turnoProjeto')) {

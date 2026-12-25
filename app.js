@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v23 · 25/12/2026';
+const APP_VERSION = 'v24 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -269,14 +269,14 @@ function relatorioHtml(r, completo) {
     bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
   h += secaoFlash('8', 'REGISTRO NO UIM', '#000099',
     '<p class="flash-uim"><span class="flash-icone i-pendente">!</span> ' + esc(m.uimDetalhe) + '</p>');
-  if (m.assinatura) h += '<div class="flash-assinatura"><b>' + esc(m.assinatura) +
-    '</b><span>Verificação e Controle</span></div>';
   if (m.fotos.length) h += secaoFlash('9', 'FOTOS', '#cc0066',
     '<div class="flash-fotos">' + m.fotos.map(f =>
       '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
       esc(f.legenda) + '</figcaption></figure>').join('') + '</div>');
   else if (!completo && m.fotosTotal) h += '<p class="hint">' + m.fotosTotal +
     ' foto(s) entram no PDF completo.</p>';
+  if (m.assinatura) h += '<div class="flash-assinatura"><b>' + esc(m.assinatura) +
+    '</b><span>Verificação e Controle</span></div>';
   h += '<div class="flash-rodape"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
     '<span>Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia</span></div></article>';
   return '<div class="flash-scroll">' + h + '</div>';

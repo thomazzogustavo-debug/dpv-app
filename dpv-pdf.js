@@ -1,7 +1,7 @@
 /* DPV — gerador de PDF do Flash Report (vetorial, sem chamadas externas).
    Reproduz o padrão do PDF de referência do assistente de Flash Report:
    faixa colorida, cabeçalho, quadro inicial, cartões de status, seções
-   numeradas, tabelas, matriz de verificações, assinatura, fotos, rodapé com
+   numeradas, tabelas, matriz de verificações, fotos, assinatura ao final, rodapé com
    crédito discreto e "Página X de Y". Gerar o arquivo no aparelho evita a
    URL/data que a impressão do navegador coloca no PDF. */
 (function (root, factory) {
@@ -387,19 +387,12 @@
       texto('!', MX + 8 - measure('!', 'bold', 11) / 2, y + 2.5, 'bold', 11, CORES.branco);
       texto(m.uimDetalhe, MX + 24, y + 2, 'bold', 10.5, CORES.marrom);
       y += 34;
-      if (m.assinatura) {
-        ensure(64);
-        y += 16;
-        op({ t:'line', x:MX, y, x2:MX + 235, color:CORES.navy, w:.9 });
-        texto(m.assinatura, MX, y + 8, 'bold', 11, CORES.preto);
-        texto('Verificação e Controle', MX, y + 24, 'regular', 10.5, CORES.cinza);
-        y += 48;
-      }
       if (m.fotos.length) {
-        secao('9', 'FOTOS', CORES.magenta, 215);
+        secao('9', 'FOTOS', CORES.magenta, 215 + (m.assinatura && m.fotos.length <= 2 ? 80 : 0));
         const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
         for (let i = 0; i < m.fotos.length; i += 2) {
-          ensure(hFoto + 30);
+          /* última linha reserva espaço p/ assinatura fechar na mesma página */
+          ensure(hFoto + 30 + (i + 2 >= m.fotos.length && m.assinatura ? 80 : 0));
           [0, 1].forEach(k => {
             const foto = m.fotos[i + k]; if (!foto) return;
             const x = MX + k * (wFoto + gap);
@@ -411,6 +404,14 @@
           });
           y += hFoto + 30;
         }
+      }
+      if (m.assinatura) {
+        ensure(80);
+        y += 16;
+        op({ t:'line', x:MX, y, x2:MX + 235, color:CORES.navy, w:.9 });
+        texto(m.assinatura, MX, y + 8, 'bold', 11, CORES.preto);
+        texto('Verificação e Controle', MX, y + 24, 'regular', 10.5, CORES.cinza);
+        y += 48;
       }
     });
     /* rodapé em todas as páginas, com paginação */
