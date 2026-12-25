@@ -24,6 +24,7 @@ function normalizarDb(d) {
   if (!d) return d;
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
+  d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {};
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
   return d;
@@ -36,7 +37,7 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], secoesConfig: {}, secoesMinimizadas: {}, rascunho: null };
 }
 let db = null, draft = null;
 function save() {
@@ -56,77 +57,116 @@ function novoDraft() {
     materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], salvoEm: null, sync: 'pendente' };
 }
 function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
+function visAtual() { const s = posto();
+  return C.resolveSectionVisibility(db.secoesConfig || {}, draft.areaId, draft.plantaId, draft.postoId, s ? s.tipo : 'tubos'); }
+function cfgKey(escopo) {
+  if (escopo === 'posto') return 'posto:' + draft.areaId + '/' + draft.plantaId + '/' + draft.postoId;
+  if (escopo === 'planta') return 'planta:' + draft.areaId + '/' + draft.plantaId;
+  return 'area:' + draft.areaId;
+}
+/* Mostrar/ocultar pelo Montar report vale para a área inteira (limpa ajustes de planta/posto daquela seção). */
+function setSecaoArea(id, mostrar) {
+  db.secoesConfig = db.secoesConfig || {};
+  const k = cfgKey('area'); db.secoesConfig[k] = db.secoesConfig[k] || {}; db.secoesConfig[k][id] = mostrar;
+  ['planta','posto'].forEach(e => { const kk = cfgKey(e); if (db.secoesConfig[kk]) delete db.secoesConfig[kk][id]; });
+  save(); renderMontar();
+  const nome = (C.SECOES.find(x => x.id === id) || {}).nome || id;
+  toast(mostrar ? 'Seção “' + nome + '” visível nesta área.' : 'Seção “' + nome + '” oculta nesta área. O que já foi preenchido fica guardado.');
+}
 function reportDoDraft() {
   const a = area(), p = planta(), s = posto();
   return Object.assign({}, draft, { area: a.nome, supervisor: a.supervisor, planta: p.nome,
-    posto: s ? s.nome : '', tipo: s ? s.tipo : 'tubos' });
+    posto: s ? s.nome : '', tipo: s ? s.tipo : 'tubos', secoesOcultas: C.hiddenSections(visAtual()) });
 }
 /* ---------- Montar ---------- */
 function opts(list, sel, label) { return list.map(x => '<option value="' + esc(x.id || x) + '"' +
   ((x.id || x) === sel ? ' selected' : '') + '>' + esc(label ? label(x) : (x.nome || x)) + '</option>').join(''); }
+function secaoCard(id, numero, titulo, corpo) {
+  const def = C.SECOES.find(x => x.id === id) || {};
+  const min = !!(db.secoesMinimizadas && db.secoesMinimizadas[id]);
+  return '<div class="card" data-secao="' + id + '"><div class="sec-head"><h2>' + numero + ' · ' + titulo + '</h2>' +
+    '<span class="sec-actions">' +
+    (def.essencial ? '' : '<button type="button" class="sec-btn" data-hide-secao="' + id + '" title="Ocultar esta seção nesta área">Ocultar</button>') +
+    '<button type="button" class="sec-btn" data-min-secao="' + id + '" aria-expanded="' + (!min) + '" title="' + (min ? 'Expandir' : 'Minimizar') + '">' + (min ? '▸' : '▾') + '</button>' +
+    '</span></div><div class="sec-body"' + (min ? ' hidden' : '') + '>' + corpo + '</div></div>';
+}
 function renderMontar() {
-  const a = area(), p = planta(), s = posto();
+  const a = area(), p = planta(), s = posto(), vis = visAtual();
   const el = $('#tab-montar');
   const sug = C.projectSuggestions(db.projetos || [], db.reports || []);
   const datalist = (id, valores) => '<datalist id="' + id + '">' + valores.map(v => '<option value="' + esc(v) + '">').join('') + '</datalist>';
+  let n = 0; const num = () => ++n;
+  const ocultas = C.SECOES.filter(x => !x.essencial && vis[x.id] === false);
+  const barraOcultas = ocultas.length
+    ? '<div class="card sec-ocultas"><span class="hint" style="margin:0">Seções ocultas nesta área (dados preenchidos ficam guardados e fora do report):</span> ' +
+      ocultas.map(x => '<button type="button" class="chip" data-show-secao="' + x.id + '" title="Mostrar nesta área">+ ' + esc(x.nome) + '</button>').join('') + '</div>'
+    : '';
   el.innerHTML =
-  '<div class="card"><h2>1 · Onde você está?</h2><p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos.</p>' +
+  secaoCard('onde', num(), 'Onde você está?',
+  '<p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado por planta/posto em Cadastros.</p>' +
   '<div class="grid">' +
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
   '<label>Planta<select id="f-planta">' + opts(a.plantas, p.id) + '</select></label>' +
   '<label>Posto / atividade<select id="f-posto">' + (p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
   '</div>' + (p.descricao ? '<p class="hint">' + esc(p.descricao) + ' · Supervisor: <b>' + esc(a.supervisor) + '</b></p>' : '') +
   '<div class="row"><button class="ghost" id="add-posto">+ Cadastrar posto nesta planta</button>' +
-  (s ? '<button class="ghost" id="add-item">+ Adicionar inspeção ao checklist do posto</button>' : '') + '</div></div>' +
+  (s ? '<button class="ghost" id="add-item">+ Adicionar inspeção ao checklist do posto</button>' : '') + '</div>') +
+  barraOcultas +
 
-  '<div class="card"><h2>2 · Turno e projeto</h2><div class="grid">' +
+  (vis.turnoProjeto ? secaoCard('turnoProjeto', num(), 'Turno e projeto', '<div class="grid">' +
   '<label>Verificador<input id="f-verificador" value="' + esc(draft.verificador) + '" placeholder="Seu nome"></label>' +
   '<label>Data<input type="date" id="f-data" value="' + esc(draft.data) + '"></label>' +
   '<label>Início do turno<input type="time" id="f-ti" value="' + esc(draft.turnoInicio) + '"></label>' +
   '<label>Fim do turno<input type="time" id="f-tf" value="' + esc(draft.turnoFim) + '"></label>' +
   '<label>Shift Leader / responsável da planta<input id="f-sl" list="sl-list" value="' + esc(draft.shiftLeader) + '" placeholder="Nome"><datalist id="sl-list">' +
-    db.shiftLeaders.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist></label>' +
+    db.shiftLeaders.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
   '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Preencha direto">' + datalist('projeto-list', sug.projeto) + '</label>' +
   '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Preencha direto">' + datalist('cliente-list', sug.cliente) + '</label>' +
   '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Ex.: 24&quot; x 12,7 mm">' + datalist('dimensoes-list', sug.dimensoes) + '</label>' +
-  '</div><p class="hint">Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p></div>' +
+  '</div><p class="hint">Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p>') : '') +
 
-  '<div class="card"><h2>3 · Matéria-prima</h2><p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto.</p>' +
+  (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
+  '<p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto.</p>' +
   '<div id="mp-list">' + chipsMP() + '</div><div class="grid">' +
   '<label>Tipo / produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
-    C.MP_REV06.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist></label>' +
+    C.MP_REV06.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
   '<label>Lote<input id="mp-lote"></label><label>Fabricante<input id="mp-fab"></label>' +
   '<label>Escopo<select id="mp-escopo"><option value="geral">Geral da planta</option><option value="posto">Específica do posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
-  '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div></div>' +
+  '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div>') : '') +
 
-  '<div class="card"><h2>4 · Inspetores e instrumentos do posto</h2>' +
-  '<h3>Inspetores</h3><div id="insp-list">' + chipsInsp() + '</div><div class="grid">' +
+  (vis.inspetores ? secaoCard('inspetores', num(), 'Inspetores do posto',
+  '<div id="insp-list">' + chipsInsp() + '</div><div class="grid">' +
   '<label>Nome<input id="insp-nome"></label><label>Matrícula<input id="insp-mat"></label></div>' +
-  '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>' +
-  '<h3>Instrumentos</h3><div id="inst-list">' + chipsInst() + '</div><div class="grid">' +
+  '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>') : '') +
+
+  (vis.instrumentos ? secaoCard('instrumentos', num(), 'Instrumentos do posto',
+  '<div id="inst-list">' + chipsInst() + '</div><div class="grid">' +
   '<label>Nome<input id="inst-nome"></label><label>Código<input id="inst-cod"></label>' +
   '<label>Data de calibração<input type="date" id="inst-cal"></label>' +
   '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
-  '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div></div>' +
+  '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div>') : '') +
 
-  (s && s.tipo === 'recebimento' ? recebimentoCard() : tubosCard(s)) +
+  (vis.tubos ? secaoCard('tubos', num(), (s && s.tipo === 'recebimento') ? 'Recebimentos de matéria-prima / insumos' : 'Tubos — um de cada vez',
+    (s && s.tipo === 'recebimento') ? recebimentoCard() : tubosCard(s)) : '') +
 
-  '<div class="card"><h2>6 · Resumo e descrição</h2><div class="grid">' +
+  (vis.resumo ? secaoCard('resumo', num(), 'Resumo e descrição', '<div class="grid">' +
   campo('resumo', 'Resumo do turno') + campo('descricao', 'Descrição do posto') + campo('impactos', 'Impactos') +
   campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
-  campo('pendencias', 'Pendências (passagem de turno)') + '</div>' +
-  '<h3>Fotos (até 12)</h3><input type="file" id="f-fotos" accept="image/*" capture="environment" multiple>' +
-  '<div class="photos" style="margin-top:8px">' + draft.fotos.map((f, i) =>
-    '<span><img src="' + f + '" alt="foto ' + (i + 1) + '"><br><button class="danger" data-delfoto="' + i + '">remover</button></span>').join('') + '</div></div>' +
+  campo('pendencias', 'Pendências (passagem de turno)') + '</div>') : '') +
 
-  '<div class="card"><h2>7 · Salvar e enviar</h2><div id="erros"></div>' +
+  (vis.fotos ? secaoCard('fotos', num(), 'Fotos (até 12)',
+  '<input type="file" id="f-fotos" accept="image/*" capture="environment" multiple>' +
+  '<div class="photos" style="margin-top:8px">' + draft.fotos.map((f, i) =>
+    '<span><img src="' + f + '" alt="foto ' + (i + 1) + '"><br><button class="danger" data-delfoto="' + i + '">remover</button></span>').join('') + '</div>') : '') +
+
+  secaoCard('salvar', num(), 'Salvar e enviar', '<div id="erros"></div>' +
   '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
   '<button class="alt" id="btn-email">Copiar e-mail</button>' +
   '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
   '<button class="ghost" id="btn-pdf">PDF / imprimir</button>' +
   '<button class="ghost" id="btn-novo">Novo report</button></div>' +
-  '<h3>Prévia</h3><pre class="email">' + esc(C.reportText(reportDoDraft(), false)) + '</pre></div>';
+  '<h3>Prévia</h3><pre class="email">' + esc(C.reportText(reportDoDraft(), false)) + '</pre>');
   bindMontar();
 }
 function campo(k, label) { return '<label>' + label + '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea></label>'; }
@@ -137,9 +177,9 @@ function chipsInsp() { return draft.inspetores.map((m, i) => '<span class="chip"
 function chipsInst() { return draft.instrumentos.map((m, i) => '<span class="chip">' + esc(m.nome) +
   (m.codigo ? ' ' + esc(m.codigo) : '') + ' — ' + esc(m.situacao) + '<button data-delinst="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
 function tubosCard(s) {
-  if (!s) return '<div class="card"><h2>5 · Tubos</h2><p class="hint">Cadastre um posto acima para começar a lançar tubos.</p></div>';
+  if (!s) return '<p class="hint">Cadastre um posto acima para começar a lançar tubos.</p>';
   const itens = s.itens;
-  return '<div class="card"><h2>5 · Tubos — um de cada vez</h2>' +
+  return '' +
   '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
   '<div class="grid"><label>Número do tubo<input id="t-numero" placeholder="Ex.: 26 4 18276"></label>' +
   '<label>Situação<select id="t-situacao">' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
@@ -155,10 +195,10 @@ function tubosCard(s) {
     '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
     (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
     '<p class="hint">' + (t.checklist || []).filter(c => c.status).map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + ')' : '')).join(' · ') + '</p>' +
-    '<button class="danger" data-deltubo="' + i + '">remover tubo</button></details>').join('') + '</div></div>';
+    '<button class="danger" data-deltubo="' + i + '">remover tubo</button></details>').join('') + '</div>';
 }
 function recebimentoCard() {
-  return '<div class="card"><h2>5 · Recebimentos de matéria-prima / insumos</h2>' +
+  return '' +
   '<div class="grid"><label>Produto / insumo<input id="r-produto"></label><label>Fornecedor<input id="r-forn"></label>' +
   '<label>Lote<input id="r-lote"></label><label>Quantidade<input id="r-qtd"></label>' +
   '<label>Certificado / documentos<input id="r-cert" placeholder="Nº do certificado"></label>' +
@@ -168,10 +208,22 @@ function recebimentoCard() {
   draft.recebimentos.map((x, i) => '<details class="tube"><summary>' + esc(x.produto) + ' — ' + esc(x.resultado) + '</summary>' +
     '<p class="hint">' + [x.fornecedor, x.lote && 'Lote ' + x.lote, x.quantidade && 'Qtd. ' + x.quantidade, x.certificado].filter(Boolean).map(esc).join(' · ') +
     (x.motivo ? '<br><b>Motivo:</b> ' + esc(x.motivo) : '') + '</p>' +
-    '<button class="danger" data-delrec="' + i + '">remover</button></details>').join('') + '</div>';
+    '<button class="danger" data-delrec="' + i + '">remover</button></details>').join('');
 }
 function bindMontar() {
   const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, fn); };
+  /* minimizar/expandir sem re-renderizar: preserva o que está sendo digitado */
+  document.querySelectorAll('[data-min-secao]').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.minSecao, card = b.closest('[data-secao]'), body = card && card.querySelector('.sec-body');
+    if (!body) return;
+    body.hidden = !body.hidden;
+    b.textContent = body.hidden ? '▸' : '▾';
+    b.setAttribute('aria-expanded', String(!body.hidden));
+    b.title = body.hidden ? 'Expandir' : 'Minimizar';
+    db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[id] = body.hidden; save();
+  }));
+  document.querySelectorAll('[data-hide-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.hideSecao, false)));
+  document.querySelectorAll('[data-show-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.showSecao, true)));
   on('#f-area', 'change', e => { draft.areaId = e.target.value; draft.plantaId = area().plantas[0].id; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
   on('#f-planta', 'change', e => { draft.plantaId = e.target.value; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
   on('#f-posto', 'change', e => { draft.postoId = e.target.value; refresh(); });
@@ -273,7 +325,7 @@ function salvarReport() {
   const i = db.reports.findIndex(x => x.id === r.id);
   if (i >= 0) db.reports[i] = r; else db.reports.unshift(r);
   draft = novoDraft(); draft.areaId = r.areaId; draft.plantaId = r.plantaId; draft.postoId = r.postoId;
-  persistDraft(); renderMontar(); renderHistorico(); renderConsulta(); renderSync();
+  persistDraft(); renderMontar(); renderHistorico(); renderConsulta(); renderCadastros(); renderSync();
   toast('Report salvo neste aparelho e na fila de sincronização.');
 }
 function copiar(texto, msg) {
@@ -284,7 +336,7 @@ function fallbackCopy(texto, msg) { const ta = document.createElement('textarea'
   ta.select(); try { document.execCommand('copy'); toast(msg); } catch (e) { toast('Não consegui copiar automaticamente.'); } ta.remove(); }
 function imprimir(r) {
   $('#printArea').innerHTML = '<h1>DPV — Digitalização do Processo de Verificação</h1><pre>' +
-    esc(C.reportText(r, false)) + '</pre>' + (r.fotos || []).map(f => '<img src="' + f + '">').join('') +
+    esc(C.reportText(r, false)) + '</pre>' + (C.sectionVisible(r, 'fotos') ? (r.fotos || []) : []).map(f => '<img src="' + f + '">').join('') +
     '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados. Cópia ou uso sem autorização do autor são proibidos.</p>';
   window.print();
 }
@@ -349,10 +401,26 @@ function baixar(nome, conteudo, tipo) {
 /* ---------- Cadastros ---------- */
 function renderCadastros() {
   const el = $('#tab-cadastros');
-  el.innerHTML = '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
-    db.estrutura.map(a => '<h3>' + esc(a.nome) + ' — ' + esc(a.supervisor) + '</h3>' + a.plantas.map(p =>
-      '<p><b>' + esc(p.nome) + '</b>' + (p.descricao ? ' <span class="hint">' + esc(p.descricao) + '</span>' : '') + '<br>' +
-      (p.postos.length ? p.postos.map(s => '<span class="chip">' + esc(s.nome) + ' (' + s.itens.length + ' itens)</span>').join('')
+  const a = area(), p = planta(), s = posto(), vis = visAtual();
+  const escopo = el.dataset.escopo || 'area';
+  const escopoLabel = { area: 'Área: ' + a.nome, planta: 'Planta: ' + p.nome, posto: 'Posto: ' + (s ? s.nome : '—') };
+  el.innerHTML =
+    '<div class="card"><h2>Seções do report por área</h2>' +
+    '<p class="hint">Mostre só o que cada área usa. Padrão: <b>COFI</b> sem inspetores e sem matéria-prima; ' +
+    '<b>Recebimento</b> sem inspetores e sem matéria-prima do posto (o modelo próprio de recebimentos continua); ' +
+    'demais áreas completas. Ajuste vale para a área e pode ser refinado por planta/posto (posto prevalece sobre planta, que prevalece sobre área). ' +
+    'Ocultar não apaga nada: o que já foi preenchido fica guardado e fora do report/PDF/e-mail até mostrar de novo. ' +
+    'Contexto atual: ' + esc(a.nome) + ' → ' + esc(p.nome) + (s ? ' → ' + esc(s.nome) : '') + '.</p>' +
+    '<div class="grid"><label>Ajustar para<select id="cfg-escopo">' +
+    ['area','planta','posto'].map(e => '<option value="' + e + '"' + (e === escopo ? ' selected' : '') + '>' + esc(escopoLabel[e]) + '</option>').join('') +
+    '</select></label></div>' +
+    '<div class="cfg-secoes">' + C.SECOES.filter(x => !x.essencial).map(x =>
+      '<label class="cfg-item"><input type="checkbox" data-cfg-secao="' + x.id + '"' + (vis[x.id] ? ' checked' : '') + '> ' + esc(x.nome) + '</label>').join('') + '</div>' +
+    '<div class="row"><button class="ghost" id="cfg-reset">Limpar ajuste deste nível (voltar ao padrão/nível acima)</button></div></div>' +
+    '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
+    db.estrutura.map(ar => '<h3>' + esc(ar.nome) + ' — ' + esc(ar.supervisor) + '</h3>' + ar.plantas.map(pl =>
+      '<p><b>' + esc(pl.nome) + '</b>' + (pl.descricao ? ' <span class="hint">' + esc(pl.descricao) + '</span>' : '') + '<br>' +
+      (pl.postos.length ? pl.postos.map(st => '<span class="chip">' + esc(st.nome) + ' (' + st.itens.length + ' itens)</span>').join('')
         : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')).join('') + '</div>' +
     '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
     (db.inspetores.map(i => esc(i.nome) + (i.matricula ? ' (' + esc(i.matricula) + ')' : '')).join(', ') || '—') + '</p>' +
@@ -360,7 +428,22 @@ function renderCadastros() {
     '<p><b>Shift Leaders:</b> ' + (db.shiftLeaders.map(esc).join(', ') || '—') + '</p>' +
     '<p><b>Projetos (cadastro automático ao salvar report):</b><br>' +
     (C.projectSuggestions(db.projetos || [], db.reports || []).projetos
-      .map(p => '<span class="chip">' + esc([p.projeto, p.cliente, p.dimensoes].filter(Boolean).join(' · ')) + '</span>').join('') || '—') + '</p></div>';
+      .map(pr => '<span class="chip">' + esc([pr.projeto, pr.cliente, pr.dimensoes].filter(Boolean).join(' · ')) + '</span>').join('') || '—') + '</p></div>';
+  const sel = $('#cfg-escopo');
+  if (sel) sel.onchange = e => { el.dataset.escopo = e.target.value; renderCadastros(); };
+  el.querySelectorAll('[data-cfg-secao]').forEach(ch => ch.addEventListener('change', () => {
+    db.secoesConfig = db.secoesConfig || {};
+    const k = cfgKey(el.dataset.escopo || 'area');
+    db.secoesConfig[k] = db.secoesConfig[k] || {};
+    db.secoesConfig[k][ch.dataset.cfgSecao] = ch.checked;
+    save(); renderMontar(); renderCadastros();
+    toast('Seções atualizadas para ' + escopoLabel[el.dataset.escopo || 'area'] + '.');
+  }));
+  const reset = $('#cfg-reset');
+  if (reset) reset.onclick = () => {
+    if (db.secoesConfig) delete db.secoesConfig[cfgKey(el.dataset.escopo || 'area')];
+    save(); renderMontar(); renderCadastros(); toast('Ajuste limpo neste nível.');
+  };
 }
 /* ---------- Sincronização / backup ---------- */
 function renderSync() {

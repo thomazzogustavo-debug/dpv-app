@@ -46,20 +46,51 @@
   }
   const SITUACOES = ['Liberado', 'Pendente', 'Reprovado', 'Sucateado', 'Não acompanhado', 'Corte de Compressão', 'Tubo retrabalhado'];
   const MP_REV06 = ['Polipropileno/Polietileno', 'Adesivo em Pó', 'Adesivo', 'FBE (Primer)', 'Rough Coat'];
+  /* Seções do report: minimizáveis; as não essenciais podem ser ocultadas por área/planta/posto. */
+  const SECOES = [
+    { id: 'onde', nome: 'Onde você está?', essencial: true },
+    { id: 'turnoProjeto', nome: 'Turno e projeto' },
+    { id: 'materiaPrima', nome: 'Matéria-prima' },
+    { id: 'inspetores', nome: 'Inspetores do posto' },
+    { id: 'instrumentos', nome: 'Instrumentos do posto' },
+    { id: 'tubos', nome: 'Tubos / recebimentos' },
+    { id: 'resumo', nome: 'Resumo e descrição' },
+    { id: 'fotos', nome: 'Fotos' },
+    { id: 'salvar', nome: 'Salvar e enviar', essencial: true }
+  ];
+  function defaultSectionVisibility(areaId, tipoPosto) {
+    const v = {}; SECOES.forEach(s => v[s.id] = true);
+    /* COFI confere o tubo, não o inspetor nem matéria-prima do posto. */
+    if (areaId === 'cofi') { v.inspetores = false; v.materiaPrima = false; }
+    /* Recebimento tem modelo próprio de MP/insumos: sem inspetores e sem MP do posto. */
+    if (areaId === 'recebimento' || tipoPosto === 'recebimento') { v.inspetores = false; v.materiaPrima = false; }
+    return v;
+  }
+  /* config: { 'area:<id>': {secao:bool}, 'planta:<area>/<planta>': {...}, 'posto:<area>/<planta>/<posto>': {...} }
+     Precedência: posto > planta > área > padrão da área. */
+  function resolveSectionVisibility(config, areaId, plantaId, postoId, tipoPosto) {
+    const v = defaultSectionVisibility(areaId, tipoPosto), c = config || {};
+    ['area:' + areaId, 'planta:' + areaId + '/' + plantaId, 'posto:' + areaId + '/' + plantaId + '/' + postoId]
+      .forEach(k => { const o = c[k]; if (o) SECOES.forEach(s => { if (!s.essencial && typeof o[s.id] === 'boolean') v[s.id] = o[s.id]; }); });
+    SECOES.forEach(s => { if (s.essencial) v[s.id] = true; });
+    return v;
+  }
+  const hiddenSections = vis => SECOES.filter(s => !s.essencial && vis && vis[s.id] === false).map(s => s.id);
+  const sectionVisible = (r, id) => !r || !(r.secoesOcultas || []).includes(id);
   function validateReport(r) {
     const erros = [];
     if (!r || !r.area || !r.planta || !r.posto) erros.push('Selecione área, planta e posto.');
-    (r.tubos || []).forEach((t, i) => {
+    (sectionVisible(r, 'tubos') ? (r.tubos || []) : []).forEach((t, i) => {
       if (!String(t.numero || '').trim()) erros.push('Tubo ' + (i + 1) + ': informe o número.');
       if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !String(t.motivo || '').trim())
         erros.push('Tubo ' + (t.numero || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório.');
     });
-    (r.recebimentos || []).forEach((x, i) => {
+    (sectionVisible(r, 'tubos') ? (r.recebimentos || []) : []).forEach((x, i) => {
       if (!String(x.produto || '').trim()) erros.push('Recebimento ' + (i + 1) + ': informe o produto/insumo.');
       if (x.resultado === 'Bloqueado' && !String(x.motivo || '').trim())
         erros.push('Recebimento ' + (x.produto || i + 1) + ' bloqueado: motivo é obrigatório.');
     });
-    if ((r.fotos || []).length > 12) erros.push('Máximo de 12 fotos por report.');
+    if (sectionVisible(r, 'fotos') && (r.fotos || []).length > 12) erros.push('Máximo de 12 fotos por report.');
     return erros;
   }
   function summarize(reports) {
@@ -115,18 +146,18 @@
     L.push(b + 'Área:' + b + ' ' + r.area + ' | ' + b + 'Planta:' + b + ' ' + r.planta + ' | ' + b + 'Posto:' + b + ' ' + r.posto);
     L.push(b + 'Data/Turno:' + b + ' ' + (r.data || '') + ' — ' + turnoLabel(r) + ' | ' + b + 'Verificador:' + b + ' ' + (r.verificador || ''));
     if (r.supervisor) L.push(b + 'Supervisor da área:' + b + ' ' + r.supervisor);
-    if (r.shiftLeader) L.push(b + 'Shift Leader / responsável:' + b + ' ' + r.shiftLeader);
-    if (r.projeto || r.cliente || r.dimensoes) L.push(b + 'Projeto:' + b + ' ' + (r.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (r.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (r.dimensoes || ''));
-    const mp = r.materiasPrimas || [];
+    if (sectionVisible(r, 'turnoProjeto') && r.shiftLeader) L.push(b + 'Shift Leader / responsável:' + b + ' ' + r.shiftLeader);
+    if (sectionVisible(r, 'turnoProjeto') && (r.projeto || r.cliente || r.dimensoes)) L.push(b + 'Projeto:' + b + ' ' + (r.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (r.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (r.dimensoes || ''));
+    const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
     if (mp.length) { L.push('', b + 'Matérias-primas' + b); mp.forEach(m => L.push('- ' + m.tipo + (m.lote ? ' | Lote ' + m.lote : '') + (m.fabricante ? ' | ' + m.fabricante : '') + ' (' + (m.escopo === 'posto' ? 'do posto' : 'geral da planta') + ')' + (m.obs ? ' — ' + m.obs : ''))); }
-    if ((r.inspetores || []).length) L.push(b + 'Inspetores:' + b + ' ' + r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
-    if ((r.instrumentos || []).length) L.push(b + 'Instrumentos:' + b + ' ' + r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') + (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
+    if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length) L.push(b + 'Inspetores:' + b + ' ' + r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
+    if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length) L.push(b + 'Instrumentos:' + b + ' ' + r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') + (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
     const sec = (titulo, texto) => { if (String(texto || '').trim()) L.push('', b + titulo + b, String(texto).trim()); };
-    sec('Resumo', r.resumo);
-    if ((r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b); r.tubos.forEach(t => L.push('- ' + tubeLine(t))); }
-    if ((r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
-    sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
-    sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias);
+    if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
+    if (sectionVisible(r, 'tubos') && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b); r.tubos.forEach(t => L.push('- ' + tubeLine(t))); }
+    if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
+    if (sectionVisible(r, 'resumo')) { sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
+    sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
     return L.join('\n');
   }
   function csv(reports) {
@@ -135,5 +166,5 @@
     reports.forEach(r => (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', t.numero, t.situacao, t.motivo])));
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
-  return { seedStructure, slug, SITUACOES, MP_REV06, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
+  return { seedStructure, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
 });
