@@ -243,7 +243,9 @@ function campo(k, label) {
   const preset = C.SEM_NO_TURNO[k], descricao = C.DESCRICOES_CAMPOS[k];
   return '<label>' + label + (descricao ? '<span class="campo-desc">' + esc(descricao) + '</span>' : '') +
     '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
-    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '">' + esc(preset) + '</button>' : '') + '</label>';
+    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '">' + esc(preset) + '</button>' : '') +
+    (k === 'descricao' ? '<span class="campo-desc">Gerada do que você lançou no report, enxuta para o UIM. Dá para editar depois.</span>' +
+      '<button type="button" class="preset-sem" id="btn-gerar-descricao">Gerar/atualizar descrição (UIM)</button>' : '') + '</label>';
 }
 function chipsMP() { return draft.materiasPrimas.map((m, i) => '<span class="chip">' + esc(m.tipo) +
   (m.lote ? ' · lote ' + esc(m.lote) : '') + ' (' + (m.escopo === 'posto' ? 'posto' : 'geral') + ')<button data-delmp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhuma ainda.</span>'; }
@@ -432,6 +434,19 @@ function bindMontar() {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     ta.focus();
   }));
+  on('#btn-gerar-descricao', 'click', e => {
+    e.preventDefault();
+    const ta = $('#f-descricao'); if (!ta) return;
+    const r = reportDoDraft();
+    const ncs = (db.ncs || []).filter(nc => nc.data === r.data && nc.posto === r.posto && nc.planta === r.planta);
+    const gerada = C.gerarDescricaoPosto(r, ncs);
+    if (!gerada) return toast('Lance tubos ou preencha o report primeiro.');
+    const atual = ta.value.trim();
+    if (atual && atual !== gerada && !confirm('Substituir a descrição atual pela gerada do report? O texto manual será apagado.')) return;
+    ta.value = gerada; draft.descricao = gerada; persistDraft();
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.focus(); toast('Descrição gerada.');
+  });
   document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
   on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
   on('#nc-nova', 'click', () => abrirNC(null));

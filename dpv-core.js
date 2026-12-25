@@ -253,6 +253,44 @@
       .map(v => [chaveTexto(v), v])).values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     return { projetos: lista, projeto: unicos('projeto'), cliente: unicos('cliente'), dimensoes: unicos('dimensoes') };
   }
+
+  /* Descrição do posto enxuta p/ UIM, a partir do que foi imputado no report.
+     Sem repetir planta/posto/matérias-primas/projeto. Editável depois de gerar. */
+  function gerarDescricaoPosto(r, ncs) {
+    r = r || {}; const L = [], tubos = r.tubos || [], recs = r.recebimentos || [];
+    const ordem = ['Liberado','Pendente','Não acompanhado','Reprovado','Sucateado','Corte de Compressão','Tubo retrabalhado'];
+    const porSit = {};
+    tubos.forEach(t => { const k = txt(t.situacao) || 'Sem situação'; (porSit[k] = porSit[k] || []).push(t); });
+    const sits = ordem.filter(k => porSit[k]).concat(Object.keys(porSit).filter(k => !ordem.includes(k)));
+    if (tubos.length) L.push('Tubos: ' + sits.map(k => {
+      const lista = porSit[k];
+      return lista.length + ' ' + k.toLowerCase() + (lista.length === 1 ? '' : 's') +
+        ' (' + lista.map(t => txt(t.numero)).filter(Boolean).join(', ') + ')';
+    }).join('; ') + '.');
+    tubos.filter(t => txt(t.motivo)).forEach(t =>
+      L.push('Tubo ' + txt(t.numero) + ' (' + txt(t.situacao).toLowerCase() + '): ' + txt(t.motivo) + '.'));
+    const nok = [];
+    tubos.forEach(t => (t.checklist || []).forEach(c => {
+      if (c.status === 'nao_conforme' || c.status === 'pendente')
+        nok.push(txt(t.numero) + ' — ' + txt(c.nome) + ': ' + labelStatus(c.status).toLowerCase() +
+          (txt(c.valor) ? ' (' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : ''));
+    }));
+    const listaNC = (ncs && ncs.length ? ncs : (r.ncs || []));
+    if (listaNC.length) L.push('Não conformidades: ' + listaNC.map(nc =>
+      [txt(nc.tubo), txt(nc.item) || txt(nc.descricao)].filter(Boolean).join(' — ') +
+      (txt(nc.numeroUIM) ? ' (UIM ' + txt(nc.numeroUIM) + ')' : ' (a lançar no UIM)')).join('; ') + '.');
+    else if (nok.length) L.push('Não conformidades a lançar no UIM: ' + nok.join('; ') + '.');
+    if (recs.length) {
+      const por = {}; recs.forEach(x => por[txt(x.resultado) || 'Sem resultado'] = (por[txt(x.resultado) || 'Sem resultado'] || 0) + 1);
+      L.push('Recebimentos: ' + Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.');
+      recs.filter(x => txt(x.motivo)).forEach(x => L.push(txt(x.produto) + ' (' + txt(x.resultado).toLowerCase() + '): ' + txt(x.motivo) + '.'));
+    }
+    [['Ocorrências', r.ocorrencias], ['Paradas', r.paradas], ['Segurança', r.seguranca],
+     ['Pendências', r.pendencias]].forEach(([titulo, valor]) => {
+      if (txt(valor)) L.push(titulo + ': ' + txt(valor).replace(/\s*\n\s*/g, ' '));
+    });
+    return L.join('\n');
+  }
   function reportText(r, whatsapp) {
     const b = whatsapp ? '*' : '', L = [];
     L.push(b + 'DPV — Digitalização do Processo de Verificação' + b);
@@ -406,5 +444,5 @@
     return L.join('\n');
   }
 
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REV06 };
 });
