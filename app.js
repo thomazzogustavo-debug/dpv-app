@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v32 · 25/12/2026';
+const APP_VERSION = 'v33 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -2015,6 +2015,17 @@ function renderSobre() {
     '<p>Ao final, o aplicativo gera o report no padrão da área — resumo, descrição, impactos e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
     '<p>O DPV atende todas as áreas da Verificação e Controle — Recebimento, Formação, OCTG, Revestimento e COFI (Conferência Final) — com cadastro simples e indutivo de postos e inspeções pelos próprios verificadores, respeitando os critérios de aceitação da documentação de cada obra.</p>' +
     '<p><b>Objetivo:</b> padronizar o report, dar rastreabilidade às verificações, preservar evidências e transformar o registro de cada turno em informação para a gestão.</p>' +
+    '<h3>Marcos do DPV</h3>' +
+    '<ul class="marcos">' +
+    '<li><b>22–23/12/2026</b> — DPV nasce para a fábrica/equipe (versões HTML e Streamlit), separado do assistente pessoal de Flash Report.</li>' +
+    '<li><b>24/12/2026</b> — Aplicativo instalável multi-planta (PWA) criado e publicado; login com cadastro pendente e aprovação; crédito e direitos do autor na tela de acesso, no rodapé e nos relatórios.</li>' +
+    '<li><b>25/12/2026 · v21–v25</b> — Relatório e PDF no padrão Flash Report, evidências com “Coletar Evidências” (até 12 fotos otimizadas) e campo de Registro no UIM.</li>' +
+    '<li><b>25/12/2026 · v26–v30</b> — Recebimento e COFI para cadastro manual (Local de recebimento; Pátio/Berço/PQL), checklist por escrita ou Excel/CSV, Extrusora só parâmetros, ensaios de linha próprios e item Verniz; item Não aplicável fora do relatório.</li>' +
+    '<li><b>25/12/2026 · v31</b> — Não conformidade na estrutura completa: classificação Minor/NC, Severidade/Ocorrência/Detecção, tubos afetados com PQL, fotos próprias e PDF padrão.</li>' +
+    '<li><b>25/12/2026 · v32</b> — Fotos em armazenamento maior com medidor de espaço, pacote de estrutura oficial compartilhável e senhas com reset/recuperação.</li>' +
+    '<li><b>25/12/2026 · v33</b> — Botões e alvos de toque maiores para uso com luva e sol forte, navegação mais visível no celular e este registro de marcos.</li>' +
+    '</ul>' +
+    '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
     'É proibida a cópia, distribuição, modificação ou uso deste aplicativo, no todo ou em parte, sem autorização prévia e expressa do autor. ' +
     'O acesso é pessoal e concedido mediante aprovação.</p></div>';
