@@ -323,10 +323,15 @@
     if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length) L.push(b + 'Instrumentos:' + b + ' ' + r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') + (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
     const sec = (titulo, texto) => { if (String(texto || '').trim()) L.push('', b + titulo + b, String(texto).trim()); };
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
-    if (sectionVisible(r, 'tubos') && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b); r.tubos.forEach(t => L.push('- ' + tubeLine(t))); }
+    if (sectionVisible(r, 'tubos') && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
+      SITUACOES.concat([...new Set(r.tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
+        .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
+          if (lista.length) { L.push(b + sit + ' (' + lista.length + '):' + b); lista.forEach(t => L.push('- ' + tubeLine(t))); } }); }
     if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
     if (sectionVisible(r, 'resumo')) { sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
+    if (sectionVisible(r, 'fotos') && (r.fotos || []).length) L.push('', b + 'Fotos:' + b + ' ' + r.fotos.length + ' foto(s) no PDF completo.');
+    L.push('', 'DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia.');
     return L.join('\n');
   }
   function csv(reports) {
@@ -462,5 +467,111 @@
     return L.join('\n');
   }
 
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REV06 };
+  /* ---------- Relatório / e-mail padrão flash report ---------- */
+  const escHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  /* Resumo em frase única: usa o resumo escrito (1ª frase) ou gera das contagens. */
+  function resumoFrase(r) {
+    r = r || {};
+    const escrito = txt(r.resumo).replace(/\s+/g, ' ');
+    if (escrito) { const m = escrito.match(/^.*?[.!?](?=\s|$)/); return m ? m[0] : escrito; }
+    const tubos = r.tubos || [], recs = r.recebimentos || [], partes = [];
+    if (tubos.length) { const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
+      partes.push(plural(tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +
+        Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ')); }
+    if (recs.length) { const por = {}; recs.forEach(x => por[x.resultado || 'Sem resultado'] = (por[x.resultado || 'Sem resultado'] || 0) + 1);
+      partes.push(plural(recs.length, 'recebimento', 'recebimentos') + ': ' +
+        Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ')); }
+    return partes.length ? partes.join('; ') + '.' : 'Sem tubos ou recebimentos lançados neste report.';
+  }
+  function tubosPorSituacao(r) {
+    const tubos = (r && r.tubos) || [], grupos = [];
+    SITUACOES.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
+      .forEach(sit => { const lista = tubos.filter(t => (t.situacao || 'Sem situação') === sit);
+        if (lista.length) grupos.push({ situacao: sit, tubos: lista }); });
+    return grupos;
+  }
+  const asReports = rs => (Array.isArray(rs) ? rs : [rs]).filter(Boolean);
+  function emailSubject(rs) {
+    const lista = asReports(rs); if (!lista.length) return 'DPV — Flash Report';
+    const r = lista[0];
+    const postos = [...new Set(lista.map(x => x.posto).filter(Boolean))].join(', ');
+    return 'DPV — Flash Report — ' + (r.planta || '') + (postos ? ' / ' + postos : '') +
+      ' — ' + (r.data || '') + ' — ' + turnoLabel(r);
+  }
+  /* E-mail consolidado: vários postos do turno numa prévia única, agrupado por posto. */
+  function consolidatedText(rs, whatsapp) {
+    const lista = asReports(rs), b = whatsapp ? '*' : '';
+    if (lista.length <= 1) return lista.length ? reportText(lista[0], whatsapp) : '';
+    const L = [b + 'DPV — Digitalização do Processo de Verificação' + b,
+      b + 'Flash report consolidado do turno' + b + ' — ' + (lista[0].data || '') + ' — ' + turnoLabel(lista[0]),
+      b + 'Postos neste e-mail:' + b + ' ' + lista.map(r => r.posto).filter(Boolean).join(', '), ''];
+    lista.forEach((r, i) => { if (i) L.push('', '—'.repeat(24), '');
+      L.push(reportText(r, whatsapp).split('\n').slice(1).join('\n')); });
+    return L.join('\n');
+  }
+  /* E-mail p/ colar no Outlook/Gmail: tabelas discretas só no início e na matéria-prima;
+     o restante em linhas de texto. Célula vazia fica vazia, sem tracinhos. */
+  function emailHtml(rs) {
+    const lista = asReports(rs);
+    const td = (v, style) => '<td style="border:1px solid #d7dee5;padding:6px 8px;' + (style || '') + '">' + escHtml(v || '') + '</td>';
+    const th = v => '<th style="border:1px solid #003366;background:#003366;color:#fff;padding:6px 8px;text-align:left">' + escHtml(v) + '</th>';
+    const bloco = r => {
+      const H = ['<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a;font-size:14px;line-height:1.5">'];
+      H.push('<p style="margin:0 0 8px"><b>DPV — Digitalização do Processo de Verificação</b></p>');
+      H.push('<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' +
+        th('Área / Planta / Posto') + th('Data / Turno / Verificador') + th('Projeto') + th('Cliente / Dimensões') + '</tr><tr>' +
+        td([r.area, r.planta, r.posto].filter(Boolean).join(' / ')) +
+        td([r.data, turnoLabel(r), r.verificador].filter(Boolean).join(' · ')) +
+        td(sectionVisible(r, 'turnoProjeto') ? r.projeto : '') +
+        td(sectionVisible(r, 'turnoProjeto') ? [r.cliente, r.dimensoes].filter(Boolean).join(' · ') : '') + '</tr></table>');
+      const linha = (titulo, valor) => { if (txt(valor)) H.push('<p style="margin:10px 0 0"><b>' + escHtml(titulo) + '</b><br>' +
+        escHtml(valor).replace(/\n/g, '<br>') + '</p>'); };
+      H.push('<p style="margin:10px 0 0"><b>Resumo</b><br>' + escHtml(resumoFrase(r)) + '</p>');
+      if (sectionVisible(r, 'resumo')) linha('Descrição do posto', r.descricao);
+      const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
+      if (mp.length) H.push('<p style="margin:10px 0 4px"><b>Matérias-primas</b></p>' +
+        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Tipo / produto') + th('Lote') + th('Fabricante') + th('Escopo') + '</tr>' +
+        mp.map(m => '<tr>' + td(m.tipo) + td(m.lote) + td(m.fabricante) + td(m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</tr>').join('') + '</table>');
+      if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
+        linha('Inspetores', r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
+      if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length)
+        linha('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
+          (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
+      if (sectionVisible(r, 'tubos') && (r.tubos || []).length) {
+        H.push('<p style="margin:10px 0 0"><b>Tubos (' + r.tubos.length + ')</b></p>');
+        tubosPorSituacao(r).forEach(g => H.push('<p style="margin:6px 0 0"><b>' + escHtml(g.situacao) +
+          ' (' + g.tubos.length + '):</b><br>' + g.tubos.map(t => escHtml(tubeLine(t))).join('<br>') + '</p>'));
+      }
+      if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length)
+        linha('Recebimentos', r.recebimentos.map(x => x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') +
+          (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
+      if (sectionVisible(r, 'resumo')) { linha('Impactos', r.impactos); linha('Ocorrências', r.ocorrencias);
+        linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
+      if (sectionVisible(r, 'fotos') && (r.fotos || []).length)
+        H.push('<p style="margin:10px 0 0"><b>Fotos:</b> ' + r.fotos.length + ' foto(s) no PDF completo.</p>');
+      H.push('<p style="margin:14px 0 0;color:#666;font-size:12px">DPV — desenvolvido por Gustavo Thomazzo Garcia.</p></div>');
+      return H.join('');
+    };
+    if (lista.length <= 1) return lista.length ? bloco(lista[0]) : '';
+    return '<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a"><p><b>Flash report consolidado do turno</b> — ' +
+      escHtml(lista[0].data || '') + ' — ' + escHtml(turnoLabel(lista[0])) + '<br><b>Postos neste e-mail:</b> ' +
+      escHtml(lista.map(r => r.posto).filter(Boolean).join(', ')) + '</p></div>' +
+      lista.map(bloco).join('<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">');
+  }
+  /* Cópia só para os e-mails do próprio verificador (nunca direto aos gestores). */
+  const emailValido = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(txt(v));
+  function destinatariosCopia(cfg) {
+    cfg = cfg || {}; const out = [];
+    [['corporativo', cfg.enviarCorporativo], ['pessoal', cfg.enviarPessoal]].forEach(([k, enviar]) => {
+      const v = txt(cfg[k]); if (enviar && emailValido(v) && !out.includes(v)) out.push(v); });
+    return out;
+  }
+  function mailtoLink(destinatarios, assunto, corpo) {
+    let texto = String(corpo || '');
+    if (texto.length > 1800) texto = texto.slice(0, 1800) + '\n\n[Texto completo: use “Copiar e-mail” no DPV e cole aqui.]';
+    return 'mailto:' + (destinatarios || []).join(',') + '?subject=' + encodeURIComponent(assunto || '') +
+      '&body=' + encodeURIComponent(texto);
+  }
+
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, emailValido, destinatariosCopia, mailtoLink, REV06 };
 });

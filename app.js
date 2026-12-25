@@ -26,6 +26,7 @@ function normalizarDb(d) {
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
   d.ncs = d.ncs || [];
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {}; d.prefixoTubo = d.prefixoTubo || '';
+  d.emailsCopia = d.emailsCopia || { corporativo: '', pessoal: '', enviarCorporativo: true, enviarPessoal: true };
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
@@ -39,7 +40,7 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', emailsCopia: { corporativo: '', pessoal: '', enviarCorporativo: true, enviarPessoal: true }, rascunho: null };
 }
 let db = null, draft = null, rawReview = null, ncDraft = null;
 function save() {
@@ -57,7 +58,7 @@ function novoDraft() {
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '', dadosBrutos: '', tubos: [], recebimentos: [],
-    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
+    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, consolidarIds: null, salvoEm: null, sync: 'pendente' };
 }
 function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
 function visAtual() { const s = posto();
@@ -159,6 +160,92 @@ function concluirSecao(id) {
   atualizarEstadosSecoes();
   toast('Seção concluída.');
 }
+
+/* ---------- Relatório final / e-mail padrão flash report ---------- */
+function reportsConsolidados() {
+  const atual = reportDoDraft();
+  if (!Array.isArray(draft.consolidarIds)) {
+    draft.consolidarIds = db.reports.filter(r => r.id !== atual.id && r.data === atual.data &&
+      (r.turnoInicio || '') === (atual.turnoInicio || '') && (r.turnoFim || '') === (atual.turnoFim || '')).map(r => r.id);
+  }
+  const outros = db.reports.filter(r => draft.consolidarIds.includes(r.id));
+  return [atual].concat(outros);
+}
+function quadroHtml(r) {
+  const cel = (rot, v) => '<div><span>' + rot + '</span><b>' + esc(v || '') + '</b></div>';
+  return '<div class="quadro">' + cel('Área', r.area) + cel('Planta', r.planta) + cel('Posto', r.posto) +
+    cel('Data / Turno', [r.data, C.turnoLabel(r)].filter(Boolean).join(' · ')) +
+    cel('Verificador', r.verificador) + cel('Supervisor da área', r.supervisor) +
+    (C.sectionVisible(r, 'turnoProjeto') ? cel('Projeto', r.projeto) + cel('Cliente', r.cliente) + cel('Dimensões nominais', r.dimensoes) +
+      (r.shiftLeader ? cel('Shift Leader / responsável', r.shiftLeader) : '') : '') + '</div>';
+}
+function relatorioHtml(r, completo) {
+  const bloco = (titulo, texto) => String(texto || '').trim()
+    ? '<h4>' + titulo + '</h4><p>' + esc(texto).replace(/\n/g, '<br>') + '</p>' : '';
+  let h = '<article class="relatorio"><h3>DPV — ' + esc(r.planta || '') + ' / ' + esc(r.posto || '') + '</h3>' + quadroHtml(r);
+  h += '<h4>Resumo</h4><p class="resumo-frase">' + esc(C.resumoFrase(r)) + '</p>';
+  if (C.sectionVisible(r, 'resumo')) h += bloco('Descrição do posto', r.descricao);
+  if (C.sectionVisible(r, 'tubos') && (r.tubos || []).length) {
+    h += '<h4>Tubos (' + r.tubos.length + ')</h4>' + C.tubosPorSituacao(r).map(g =>
+      '<p><b>' + esc(g.situacao) + ' (' + g.tubos.length + '):</b><br>' +
+      g.tubos.map(t => esc(t.numero) + (t.motivo ? ' — ' + esc(t.motivo) : '') +
+        ((t.checklist || []).filter(c => c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel').length
+          ? ' — ' + (t.checklist || []).filter(c => c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel')
+              .map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + (c.unidade ? ' ' + esc(c.unidade) : '') + ')' : '')).join('; ') : '')
+      ).join('<br>') + '</p>').join('');
+  }
+  if (C.sectionVisible(r, 'tubos') && (r.recebimentos || []).length)
+    h += bloco('Recebimentos', r.recebimentos.map(x => x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') +
+      (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
+  const mp = C.sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
+  if (mp.length) h += '<h4>Matérias-primas</h4><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Tipo / produto</th><th>Lote</th><th>Fabricante</th><th>Escopo</th></tr></thead><tbody>' +
+    mp.map(m => '<tr><td>' + esc(m.tipo) + '</td><td>' + esc(m.lote || '') + '</td><td>' + esc(m.fabricante || '') + '</td><td>' +
+      (m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</td></tr>').join('') + '</tbody></table></div>';
+  if (C.sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
+    h += bloco('Inspetores', r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
+  if (C.sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length)
+    h += bloco('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
+      (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
+  if (C.sectionVisible(r, 'resumo')) h += bloco('Impactos', r.impactos) + bloco('Ocorrências', r.ocorrencias) +
+    bloco('Paradas', r.paradas) + bloco('Segurança', r.seguranca) + bloco('Pendências (passagem de turno)', r.pendencias);
+  const fotos = C.sectionVisible(r, 'fotos') ? (r.fotos || []) : [];
+  if (fotos.length) h += '<h4>Fotos (' + fotos.length + ')</h4>' + (completo
+    ? '<div class="photos">' + fotos.map((f, i) => '<img src="' + f + '" alt="foto ' + (i + 1) + '">').join('') + '</div>'
+    : '<p class="hint">Fotos entram no PDF completo.</p>');
+  h += '<p class="credito-rel">DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia.</p></article>';
+  return h;
+}
+function secaoFinalHtml() {
+  const lista = reportsConsolidados(), cfg = db.emailsCopia || {};
+  const candidatos = db.reports.filter(r => r.id !== draft.id);
+  const selecao = candidatos.length
+    ? '<p class="hint" style="margin-top:10px"><b>Postos neste e-mail</b> — reports salvos do mesmo dia/turno já vêm marcados; ' +
+      'marcar outro dia/turno pede confirmação. A prévia abaixo é única e consolidada.</p><div class="consolidar">' +
+      candidatos.map(r => '<label class="cfg-item"><input type="checkbox" data-consolidar="' + r.id + '"' +
+        (draft.consolidarIds.includes(r.id) ? ' checked' : '') + '> ' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
+        ' — ' + esc(r.planta) + ' / ' + esc(r.posto) + '</label>').join('') + '</div>'
+    : '<p class="hint" style="margin-top:10px">Salve reports de outros postos do mesmo dia/turno para consolidar tudo num e-mail só.</p>';
+  const campoEmail = (k, rotulo, chk) => '<label>' + rotulo + '<input type="email" id="email-' + k + '" value="' +
+    esc(cfg[k] || '') + '" placeholder="seu@email.com" autocomplete="email"></label>' +
+    '<label class="cfg-item"><input type="checkbox" id="enviar-' + k + '"' + (cfg[chk] !== false ? ' checked' : '') +
+    '> Enviar cópia para este e-mail</label>';
+  return '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
+  '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
+  '<button class="ghost" id="btn-novo">Novo report</button></div>' + selecao +
+  '<h3>Relatório</h3><div id="previa-relatorio">' + lista.map(r => relatorioHtml(r, true)).join('') + '</div>' +
+  '<h3>Prévia do e-mail</h3><p class="hint"><b>Assunto:</b> ' + esc(C.emailSubject(lista)) + '</p>' +
+  '<div class="previa-email" id="previa-email">' + C.emailHtml(lista) + '</div>' +
+  '<div class="row"><button class="alt" id="btn-email">Copiar e-mail</button>' +
+  '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
+  '<button class="ghost" id="btn-pdf-leve">PDF leve</button>' +
+  '<button class="ghost" id="btn-pdf">PDF completo</button></div>' +
+  '<h3>Enviar cópia para mim</h3>' +
+  '<p class="hint">A cópia vai só para os seus e-mails abaixo — <b>nunca direto para os gestores</b>. ' +
+  'Você revisa e encaminha. Para anexar, gere o PDF leve/completo e anexe no e-mail aberto.</p>' +
+  '<div class="grid">' + campoEmail('corporativo', 'E-mail corporativo', 'enviarCorporativo') +
+  campoEmail('pessoal', 'E-mail pessoal', 'enviarPessoal') + '</div>' +
+  '<div class="row"><button class="alt" id="btn-enviar-copia">Enviar cópia para meus e-mails</button></div>';
+}
 function renderMontar() {
   const a = area(), p = planta(), s = posto(), vis = visAtual();
   const el = $('#tab-montar');
@@ -230,13 +317,7 @@ function renderMontar() {
   '<div class="photos" style="margin-top:8px">' + draft.fotos.map((f, i) =>
     '<span><img src="' + f + '" alt="foto ' + (i + 1) + '"><br><button class="danger" data-delfoto="' + i + '">remover</button></span>').join('') + '</div>') : '') +
 
-  secaoCard('salvar', num(), 'Salvar e enviar', '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
-  '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
-  '<button class="alt" id="btn-email">Copiar e-mail</button>' +
-  '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
-  '<button class="ghost" id="btn-pdf">PDF / imprimir</button>' +
-  '<button class="ghost" id="btn-novo">Novo report</button></div>' +
-  '<h3>Prévia</h3><pre class="email">' + esc(C.reportText(reportDoDraft(), false)) + '</pre>');
+  secaoCard('salvar', num(), 'Salvar e enviar', secaoFinalHtml());
   bindMontar();
 }
 function campo(k, label) {
@@ -412,9 +493,26 @@ function bindMontar() {
       refresh();
     }));
   on('#btn-salvar', 'click', salvarReport);
-  on('#btn-email', 'click', () => copiar(C.reportText(reportDoDraft(), false), 'E-mail copiado. Cole no Outlook/Gmail.'));
-  on('#btn-whats', 'click', () => copiar(C.reportText(reportDoDraft(), true), 'Texto do WhatsApp copiado.'));
-  on('#btn-pdf', 'click', () => imprimir(reportDoDraft()));
+  on('#btn-email', 'click', () => copiarEmail(reportsConsolidados()));
+  on('#btn-whats', 'click', () => copiar(C.consolidatedText(reportsConsolidados(), true), 'Texto do WhatsApp copiado.'));
+  on('#btn-pdf-leve', 'click', () => imprimir(reportsConsolidados(), false));
+  on('#btn-pdf', 'click', () => imprimir(reportsConsolidados(), true));
+  on('#btn-enviar-copia', 'click', enviarCopia);
+  document.querySelectorAll('[data-consolidar]').forEach(cb => cb.addEventListener('change', () => {
+    const r = db.reports.find(x => x.id === cb.dataset.consolidar);
+    if (cb.checked && r && (r.data !== draft.data || (r.turnoInicio || '') !== (draft.turnoInicio || '') || (r.turnoFim || '') !== (draft.turnoFim || '')) &&
+        !confirm('Este report é de outro dia/turno (' + r.data + ' · ' + C.turnoLabel(r) + '). Consolidar mesmo assim neste e-mail?')) {
+      cb.checked = false; return;
+    }
+    draft.consolidarIds = draft.consolidarIds || [];
+    draft.consolidarIds = cb.checked ? [...new Set(draft.consolidarIds.concat(cb.dataset.consolidar))]
+      : draft.consolidarIds.filter(id => id !== cb.dataset.consolidar);
+    refresh();
+  }));
+  [['corporativo','enviarCorporativo'],['pessoal','enviarPessoal']].forEach(([k, chk]) => {
+    on('#email-' + k, 'input', e => { db.emailsCopia = db.emailsCopia || {}; db.emailsCopia[k] = e.target.value.trim(); save(); });
+    on('#enviar-' + k, 'change', e => { db.emailsCopia = db.emailsCopia || {}; db.emailsCopia[chk] = e.target.checked; save(); });
+  });
   on('#brutos-analisar', 'click', () => {
     draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
@@ -475,9 +573,29 @@ function copiar(texto, msg) {
 }
 function fallbackCopy(texto, msg) { const ta = document.createElement('textarea'); ta.value = texto; document.body.appendChild(ta);
   ta.select(); try { document.execCommand('copy'); toast(msg); } catch (e) { toast('Não consegui copiar automaticamente.'); } ta.remove(); }
-function imprimir(r) {
-  $('#printArea').innerHTML = '<h1>DPV — Digitalização do Processo de Verificação</h1><pre>' +
-    esc(C.reportText(r, false)) + '</pre>' + (C.sectionVisible(r, 'fotos') ? (r.fotos || []) : []).map(f => '<img src="' + f + '">').join('') +
+function copiarEmail(lista) {
+  const html = C.emailHtml(lista), texto = C.consolidatedText(lista, false);
+  if (navigator.clipboard && window.ClipboardItem && navigator.clipboard.write) {
+    navigator.clipboard.write([new ClipboardItem({
+      'text/html': new Blob([html], { type: 'text/html' }),
+      'text/plain': new Blob([texto], { type: 'text/plain' }) })])
+      .then(() => toast('E-mail copiado com tabelas. Cole no Outlook/Gmail.'),
+            () => copiar(texto, 'E-mail copiado. Cole no Outlook/Gmail.'));
+  } else copiar(texto, 'E-mail copiado. Cole no Outlook/Gmail.');
+}
+function enviarCopia() {
+  const lista = reportsConsolidados(), dest = C.destinatariosCopia(db.emailsCopia || {});
+  if (!dest.length) return toast('Cadastre e marque ao menos um e-mail seu (corporativo ou pessoal).');
+  if (!confirm('Enviar cópia do flash report somente para:\n' + dest.join('\n') +
+      '\n\nNão vai direto para os gestores: você revisa e encaminha. Continuar?')) return;
+  window.location.href = C.mailtoLink(dest, C.emailSubject(lista), C.consolidatedText(lista, false));
+}
+function imprimir(rs, completo) {
+  const lista = Array.isArray(rs) ? rs : [rs];
+  $('#printArea').innerHTML = '<h1>DPV — Digitalização do Processo de Verificação</h1>' +
+    (lista.length > 1 ? '<p><b>Flash report consolidado do turno</b> — ' + esc(lista[0].data || '') + ' — ' +
+      esc(C.turnoLabel(lista[0])) + ' · Postos: ' + esc(lista.map(r => r.posto).filter(Boolean).join(', ')) + '</p>' : '') +
+    lista.map(r => relatorioHtml(r, completo)).join('') +
     '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados. Cópia ou uso sem autorização do autor são proibidos.</p>';
   window.print();
 }
@@ -624,13 +742,17 @@ function reportCard(r) {
   return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) + ' — ' + esc(r.planta) + ' / ' + esc(r.posto) +
     ' <span class="hint">(' + (r.tubos || []).length + ' tubos · ' + esc(r.verificador || '') + ' · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
     '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
-    '<div class="row"><button class="ghost" data-pdf="' + r.id + '">PDF</button>' +
+    '<div class="row"><button class="ghost" data-pdf-leve="' + r.id + '">PDF leve</button>' +
+    '<button class="ghost" data-pdf="' + r.id + '">PDF completo</button>' +
     '<button class="ghost" data-email="' + r.id + '">Copiar e-mail</button>' +
+    '<button class="ghost" data-whats="' + r.id + '">Copiar p/ WhatsApp</button>' +
     '<button class="danger" data-delreport="' + r.id + '">excluir</button></div></details>';
 }
 function bindReportCards(el) {
-  el.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdf)));
-  el.querySelectorAll('[data-email]').forEach(b => b.onclick = () => copiar(C.reportText(db.reports.find(r => r.id === b.dataset.email), false), 'E-mail copiado.'));
+  el.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdf), true));
+  el.querySelectorAll('[data-pdf-leve]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdfLeve), false));
+  el.querySelectorAll('[data-whats]').forEach(b => b.onclick = () => copiar(C.reportText(db.reports.find(r => r.id === b.dataset.whats), true), 'Texto do WhatsApp copiado.'));
+  el.querySelectorAll('[data-email]').forEach(b => b.onclick = () => copiarEmail([db.reports.find(r => r.id === b.dataset.email)]));
   el.querySelectorAll('[data-delreport]').forEach(b => b.onclick = () => { if (confirm('Excluir este report deste aparelho?')) {
     db.reports = db.reports.filter(r => r.id !== b.dataset.delreport); save(); renderHistorico(); renderConsulta(); renderSync(); } });
 }

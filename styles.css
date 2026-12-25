@@ -93,3 +93,21 @@ button.sec-desfazer{padding:9px 12px}
 
 button.preset-sem{align-self:flex-start;background:#eef6f6;border:1px solid #cfe3e3;border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;color:var(--teal);cursor:pointer;margin-top:6px}
 .campo-desc{display:block;font-size:13px;font-weight:400;color:var(--cinza);margin:2px 0 6px}
+
+/* Relatório final / prévia do e-mail (padrão flash report) */
+.relatorio{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0;background:#fbfcfd}
+.relatorio h3{margin:0 0 10px;color:var(--azul2)}
+.relatorio h4{margin:14px 0 4px;color:var(--teal)}
+.relatorio p{margin:4px 0;line-height:1.55}
+.quadro{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.quadro div{background:#eef6f6;border:1px solid #cfe3e3;border-radius:9px;padding:8px 10px}
+.quadro span{display:block;font-size:11px;font-weight:700;color:var(--cinza);text-transform:uppercase;letter-spacing:.4px}
+.quadro b{font-size:14px;color:var(--azul2)}
+.resumo-frase{font-weight:600}
+.tabela-wrap{overflow-x:auto}.tabela{border-collapse:collapse;width:100%;font-size:13px}
+.tabela th{background:var(--azul2);color:#fff;text-align:left;padding:7px 8px;border:1px solid var(--azul2)}
+.tabela td{border:1px solid var(--line);padding:7px 8px}
+.credito-rel{color:var(--cinza);font-size:12px;border-top:1px solid var(--line);padding-top:8px;margin-top:14px!important}
+.previa-email{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff;overflow-x:auto;max-height:560px;overflow-y:auto}
+.consolidar{display:grid;gap:8px;margin-top:8px}
+@media print{#printArea .relatorio{border:0;padding:0;page-break-inside:avoid}#printArea .quadro div{background:#fff}}
