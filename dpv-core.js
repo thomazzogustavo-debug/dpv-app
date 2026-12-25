@@ -23,24 +23,24 @@
   function seedStructure() {
     return [
       { id: 'recebimento', nome: 'Recebimento', supervisor: 'Luiz Miranda', plantas: [
-        { id: 'recebimento-mp', nome: 'Recebimento de Matérias-Primas e Insumos', descricao: 'Recebimento de matérias-primas e insumos', postos: [station('Recebimento', RECEB_ITEMS, { tipo: 'recebimento' })] } ] },
+        { id: 'recebimento-mp', nome: 'Recebimento de Matérias-Primas e Insumos', postos: [station('Recebimento', RECEB_ITEMS, { tipo: 'recebimento' })] } ] },
       { id: 'formacao', nome: 'Formação', supervisor: 'Pedro Vaquelli', plantas: [
-        { id: 'fabrica-4', nome: 'Fábrica 4', descricao: 'Forma tubos através de chapas — soldagem SAWL', postos: [] },
-        { id: 'fabrica-1', nome: 'Fábrica 1', descricao: 'Forma tubos através de bobinas — soldagem EWR', postos: [] },
-        { id: 'mut', nome: 'MUT', descricao: 'Inspeção de soldas por ultrassom (ensaio não destrutivo)', postos: [] } ] },
+        { id: 'fabrica-4', nome: 'Fábrica 4', postos: [] },
+        { id: 'fabrica-1', nome: 'Fábrica 1', postos: [] },
+        { id: 'mut', nome: 'MUT', postos: [] } ] },
       { id: 'octg', nome: 'OCTG', supervisor: 'Leonardo Vieira', plantas: [
-        { id: 'fabrica-6', nome: 'Fábrica 6', descricao: 'Usinagem de blanks em conectores, banho de fosfato, rosca nos tubos e Dopless', postos: [] },
-        { id: 'scon-1', nome: 'SCON 1', descricao: 'A confirmar', postos: [] },
-        { id: 'scon-2', nome: 'SCON 2', descricao: 'Mesma função da SCON 1, em Moreira César (a confirmar)', postos: [] },
-        { id: 'solda-conectores', nome: 'Solda de Conectores', descricao: 'Solda os conectores nas extremidades dos tubos', postos: [] } ] },
+        { id: 'fabrica-6', nome: 'Fábrica 6', postos: [] },
+        { id: 'scon-1', nome: 'SCON 1', postos: [] },
+        { id: 'scon-2', nome: 'SCON 2', postos: [] },
+        { id: 'solda-conectores', nome: 'Solda de Conectores', postos: [] } ] },
       { id: 'revestimento', nome: 'Revestimento', supervisor: 'Carlos H. Monteiro', plantas: [
-        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', descricao: 'Revestimento anticorrosivo em tripla camada — 3LPP ou 3LPE', postos: Object.keys(REV06).map(p => station(p, REV06[p], { semTubos: p === 'Extrusora' })) },
-        { id: 'pps', nome: 'Revestimento Térmico (PPS)', descricao: 'Revestimento térmico — de 3LPP para 5LPP', postos: [] },
-        { id: 'rev-10', nome: 'Revestimento Interno (Rev. 10)', descricao: 'Pintura interna anticorrosiva e flowcoat', postos: [] },
-        { id: 'cwc', nome: 'Revestimento Concreto (CWC)', descricao: 'Lastro e proteção mecânica', postos: [] },
-        { id: 'sakarya', nome: 'Retrabalho Sakarya', descricao: 'Inspeção de tubos retrabalhados (checklist da Saída de Fábrica)', postos: [station('Inspeção', REV06['Saída de Fábrica'])] } ] },
+        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', postos: Object.keys(REV06).map(p => station(p, REV06[p], { semTubos: p === 'Extrusora' })) },
+        { id: 'pps', nome: 'Revestimento Térmico (PPS)', postos: [] },
+        { id: 'rev-10', nome: 'Revestimento Interno (Rev. 10)', postos: [] },
+        { id: 'cwc', nome: 'Revestimento Concreto (CWC)', postos: [] },
+        { id: 'sakarya', nome: 'Retrabalho Sakarya', postos: [station('Inspeção', REV06['Saída de Fábrica'])] } ] },
       { id: 'cofi', nome: 'COFI', supervisor: 'Raul Wolf', plantas: [
-        { id: 'cofi', nome: 'COFI — Conferência Final', descricao: 'Conferência final no pátio e inspeção de recebimento de tubos', postos: [
+        { id: 'cofi', nome: 'COFI — Conferência Final', postos: [
           station('Conferência Final', COFI_ITEMS), station('Inspeção de Recebimento de Tubos', COFI_ITEMS) ] } ] }
     ];
   }

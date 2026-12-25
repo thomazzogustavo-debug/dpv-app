@@ -25,6 +25,7 @@ function normalizarDb(d) {
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {};
+  (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
   return d;
@@ -108,7 +109,7 @@ function renderMontar() {
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
   '<label>Planta<select id="f-planta">' + opts(a.plantas, p.id) + '</select></label>' +
   '<label>Posto / atividade<select id="f-posto">' + (p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
-  '</div>' + (p.descricao ? '<p class="hint">' + esc(p.descricao) + ' · Supervisor: <b>' + esc(a.supervisor) + '</b></p>' : '') +
+  '</div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
   '<div class="row"><button class="ghost" id="add-posto">+ Cadastrar posto nesta planta</button>' +
   (s ? '<button class="ghost" id="add-item">+ Adicionar inspeção ao checklist do posto</button>' : '') + '</div>') +
   barraOcultas +
@@ -419,7 +420,7 @@ function renderCadastros() {
     '<div class="row"><button class="ghost" id="cfg-reset">Limpar ajuste deste nível (voltar ao padrão/nível acima)</button></div></div>' +
     '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
     db.estrutura.map(ar => '<h3>' + esc(ar.nome) + ' — ' + esc(ar.supervisor) + '</h3>' + ar.plantas.map(pl =>
-      '<p><b>' + esc(pl.nome) + '</b>' + (pl.descricao ? ' <span class="hint">' + esc(pl.descricao) + '</span>' : '') + '<br>' +
+      '<p><b>' + esc(pl.nome) + '</b><br>' +
       (pl.postos.length ? pl.postos.map(st => '<span class="chip">' + esc(st.nome) + ' (' + st.itens.length + ' itens)</span>').join('')
         : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')).join('') + '</div>' +
     '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
