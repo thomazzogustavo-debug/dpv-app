@@ -1,10 +1,14 @@
 :root{--verde:#009900;--azul:#000099;--azul2:#003366;--teal:#006666;--magenta:#cc0066;--cinza:#666;--bg:#f2f5f7;--card:#fff;--txt:#16202a;--line:#d7dee5}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
-header{background:linear-gradient(90deg,var(--azul2),var(--teal));color:#fff;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;position:sticky;top:0;z-index:5}
-.brand{display:flex;gap:10px;align-items:center}.brand strong{font-size:26px;letter-spacing:1px}.brand small{display:block;opacity:.9}
-.bars{display:flex;flex-direction:column;gap:3px}.bars i{width:26px;height:5px;display:block}.bars i:nth-child(1){background:var(--verde)}.bars i:nth-child(2){background:#3399cc}.bars i:nth-child(3){background:var(--magenta)}
-.badge{background:rgba(255,255,255,.18);padding:4px 10px;border-radius:99px;font-size:12px}
-nav{display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:64px;z-index:4}
+header{background:linear-gradient(90deg,var(--azul2),var(--teal));color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:58px;padding:8px 14px;padding-top:max(8px,env(safe-area-inset-top));position:sticky;top:0;z-index:5}
+.brand{display:flex;gap:9px;align-items:center;flex:1 1 auto;min-width:0}
+.brand-text{min-width:0}.brand strong{display:block;font-size:24px;line-height:1;letter-spacing:1px}
+.brand small{display:block;margin-top:3px;font-size:11px;line-height:1.25;opacity:.92;max-width:190px}
+.bars{flex:0 0 auto;display:flex;flex-direction:column;gap:3px}.bars i{width:24px;height:5px;display:block;border-radius:2px}.bars i:nth-child(1){background:var(--verde)}.bars i:nth-child(2){background:#3399cc}.bars i:nth-child(3){background:var(--magenta)}
+.head-meta{flex:0 1 auto;display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0}
+.badge{background:rgba(255,255,255,.16);padding:3px 8px;border-radius:99px;font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44vw}
+#netBadge{opacity:.92}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:58px;z-index:4;-webkit-overflow-scrolling:touch}
 nav button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:9px 14px;white-space:nowrap;font-weight:600;cursor:pointer}
 nav button.on{background:var(--azul2);color:#fff;border-color:var(--azul2)}
 main{max-width:980px;margin:0 auto;padding:14px 12px 40px}
@@ -48,4 +52,13 @@ footer{text-align:center;color:var(--cinza);font-size:12px;padding:18px}
 #printArea h1{color:#003366;border-bottom:4px solid #009900;padding-bottom:6px}#printArea pre{white-space:pre-wrap;font:inherit}
 #printArea img{width:220px;margin:6px;border:1px solid #ccc}}
 .auth{max-width:640px;margin:18px auto}.direitos{color:var(--cinza);font-size:12px;line-height:1.6;border-top:1px solid var(--line);padding-top:10px;margin-top:14px}
-#userBadge{margin-right:6px}
+@media (max-width:480px){
+  header{gap:8px;padding-left:12px;padding-right:12px}
+  .brand{gap:8px}.brand strong{font-size:22px}.brand small{font-size:10.5px;max-width:150px}
+  .bars i{width:21px;height:4px}
+  .badge{font-size:10.5px;padding:2px 7px;max-width:38vw}
+  nav{top:58px;padding:8px 10px}nav button{padding:8px 12px}
+  main{padding:12px 10px 36px}.card{padding:14px}
+  .grid{grid-template-columns:1fr}
+  .bar{grid-template-columns:110px 1fr 34px}
+}

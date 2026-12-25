@@ -78,11 +78,42 @@
     return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (nok.length ? ' — ' + nok.join('; ') : '');
   }
   function labelStatus(s) { return { conforme: 'Conforme', nao_conforme: 'Não conforme', pendente: 'Pendente', nao_aplicavel: 'Não aplicável' }[s] || s; }
+  /* Turno novo é só horário; letra só aparece em reports antigos que a têm. */
+  function turnoLabel(r) {
+    const horarios = [r && r.turnoInicio, r && r.turnoFim].filter(Boolean).join('–');
+    if (r && String(r.turno || '').trim()) return 'Turno ' + String(r.turno).trim() + (horarios ? ' (' + horarios + ')' : '');
+    return horarios ? 'Turno ' + horarios : 'Turno —';
+  }
+  const chaveTexto = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+  /* Cadastro automático de projeto/cliente/dimensões, sem duplicar (ignora caixa/acentos/espaços). */
+  function registerProject(lista, entrada) {
+    const projetos = Array.isArray(lista) ? lista : [];
+    const projeto = String((entrada && entrada.projeto) || '').trim();
+    const cliente = String((entrada && entrada.cliente) || '').trim();
+    const dimensoes = String((entrada && entrada.dimensoes) || '').trim();
+    if (!projeto && !cliente && !dimensoes) return projetos;
+    let atual = projetos.find(p => projeto && chaveTexto(p.projeto) === chaveTexto(projeto));
+    if (!atual && !projeto) atual = projetos.find(p => chaveTexto(p.cliente) === chaveTexto(cliente) && chaveTexto(p.dimensoes) === chaveTexto(dimensoes));
+    if (atual) {
+      if (projeto) atual.projeto = projeto;
+      if (cliente) atual.cliente = cliente;
+      if (dimensoes) atual.dimensoes = dimensoes;
+    } else projetos.push({ projeto, cliente, dimensoes });
+    return projetos;
+  }
+  function projectSuggestions(projetos, reports) {
+    const lista = [];
+    (projetos || []).forEach(p => registerProject(lista, p));
+    (reports || []).forEach(r => registerProject(lista, r));
+    const unicos = campo => [...new Map(lista.map(p => String(p[campo] || '').trim()).filter(Boolean)
+      .map(v => [chaveTexto(v), v])).values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return { projetos: lista, projeto: unicos('projeto'), cliente: unicos('cliente'), dimensoes: unicos('dimensoes') };
+  }
   function reportText(r, whatsapp) {
     const b = whatsapp ? '*' : '', L = [];
     L.push(b + 'DPV — Digitalização do Processo de Verificação' + b);
     L.push(b + 'Área:' + b + ' ' + r.area + ' | ' + b + 'Planta:' + b + ' ' + r.planta + ' | ' + b + 'Posto:' + b + ' ' + r.posto);
-    L.push(b + 'Data/Turno:' + b + ' ' + (r.data || '') + ' — Turno ' + (r.turno || '') + ' (' + (r.turnoInicio || '') + '–' + (r.turnoFim || '') + ') | ' + b + 'Verificador:' + b + ' ' + (r.verificador || ''));
+    L.push(b + 'Data/Turno:' + b + ' ' + (r.data || '') + ' — ' + turnoLabel(r) + ' | ' + b + 'Verificador:' + b + ' ' + (r.verificador || ''));
     if (r.supervisor) L.push(b + 'Supervisor da área:' + b + ' ' + r.supervisor);
     if (r.shiftLeader) L.push(b + 'Shift Leader / responsável:' + b + ' ' + r.shiftLeader);
     if (r.projeto || r.cliente || r.dimensoes) L.push(b + 'Projeto:' + b + ' ' + (r.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (r.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (r.dimensoes || ''));
@@ -100,9 +131,9 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','area','planta','posto','verificador','projeto','cliente','tubo','situacao','motivo']];
-    reports.forEach(r => (r.tubos || []).forEach(t => rows.push([r.data, r.turno, r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, t.numero, t.situacao, t.motivo])));
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','posto','verificador','projeto','cliente','dimensoes','tubo','situacao','motivo']];
+    reports.forEach(r => (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', t.numero, t.situacao, t.motivo])));
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
-  return { seedStructure, slug, SITUACOES, MP_REV06, validateReport, summarize, reportText, csv, labelStatus, REV06 };
+  return { seedStructure, slug, SITUACOES, MP_REV06, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
 });
