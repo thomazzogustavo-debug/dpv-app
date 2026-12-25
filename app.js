@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v36 · 25/12/2026';
+const APP_VERSION = 'v37 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -629,6 +629,80 @@ async function importarChecklistArquivo(arquivo) {
   if (nome.endsWith('.xlsx')) return lerXlsxLocal(arquivo);
   throw new Error('Use arquivo .xlsx ou .csv.');
 }
+/* v37: plantas/locais editáveis em todas as áreas (adicionar/renomear/remover),
+   igual posto/checklist. Reports antigos preservados: remover só tira da
+   estrutura atual; planta com postos exige confirmação nomeando os postos. */
+function rotuloPlantaArea(ar) { return C.rotuloPlanta(ar); }
+function ajustarContextoAposEstrutura(areaId) {
+  const ar = db.estrutura.find(x => x.id === draft.areaId) || db.estrutura[0];
+  if (!ar) return;
+  draft.areaId = ar.id;
+  const pl = (ar.plantas || []).find(x => x.id === draft.plantaId) || (ar.plantas || [])[0] || null;
+  draft.plantaId = pl ? pl.id : '';
+  const st = pl && (pl.postos || []).find(x => x.id === draft.postoId);
+  draft.postoId = st ? st.id : ((pl && pl.postos && pl.postos[0]) ? pl.postos[0].id : '');
+  if (checklistDestino && !db.estrutura.some(a => a.id === checklistDestino.areaId &&
+      (a.plantas || []).some(p => p.id === checklistDestino.plantaId &&
+        (p.postos || []).some(s => s.id === checklistDestino.postoId)))) {
+    checklistDestino = null; checklistPreview = null; checklistTexto = ''; checklistAberto = false;
+  }
+  void areaId;
+}
+function cadastrarPlantaUI(areaId) {
+  const ar = db.estrutura.find(x => x.id === areaId) || area();
+  const rotulo = rotuloPlantaArea(ar);
+  const exemplo = ar.id === 'cofi' ? 'Pátio 1, Berço 3, PQL'
+    : ar.id === 'recebimento' ? 'Almoxarifado, Doca de recebimento'
+    : ar.id === 'octg' ? 'SCON 1, SCON 2, Solda de Conectores'
+    : 'nome da planta';
+  const nome = prompt('Nome — ' + rotulo + ' em ' + ar.nome + ' (ex.: ' + exemplo + '):');
+  if (!nome || !nome.trim()) return;
+  const r = C.adicionarPlanta(db.estrutura, ar.id, nome, uid);
+  if (!r.ok) return toast(r.erro);
+  tocarSecao('onde'); tocarSecao('tubos');
+  draft.areaId = ar.id; draft.plantaId = r.planta.id;
+  draft.postoId = ((r.planta.postos || [])[0] || {}).id || '';
+  save(); renderAll();
+  toast(r.existente ? rotulo + ' já existia: ' + r.planta.nome + '.' : rotulo + ' salvo: ' + r.planta.nome + '.');
+}
+function renomearPlantaUI(areaId, plantaId) {
+  const ar = db.estrutura.find(x => x.id === areaId);
+  const pl = ar && (ar.plantas || []).find(x => x.id === plantaId);
+  if (!pl) return toast('Planta/local não encontrado.');
+  const nome = prompt('Renomear ' + rotuloPlantaArea(ar).toLowerCase() + ':', pl.nome);
+  if (nome == null) return;
+  const r = C.renomearPlanta(db.estrutura, areaId, plantaId, nome);
+  if (!r.ok) return toast(r.erro);
+  tocarSecao('onde'); save(); renderAll();
+  toast('Renomeado: ' + r.anterior + ' → ' + r.planta.nome + '. Reports antigos mantêm o nome gravado.');
+}
+function removerPlantaUI(areaId, plantaId) {
+  const info = C.infoRemocaoPlanta(db.estrutura, areaId, plantaId);
+  if (!info) return toast('Planta/local não encontrado.');
+  const nomePlanta = info.planta.nome;
+  const reportsAntigos = (db.reports || []).filter(r => r && r.area === info.area.nome && r.planta === nomePlanta).length;
+  const ncsAntigas = (db.ncs || []).filter(n => n && n.area === info.area.nome && n.planta === nomePlanta).length;
+  let msg = 'Remover ' + info.rotulo.toLowerCase() + ' “' + nomePlanta + '” de ' + info.area.nome + '?';
+  if (info.totalPostos)
+    msg += '\n\nAtenção: serão removidos da estrutura ' + info.totalPostos + ' posto(s)/atividade(s)' +
+      (info.nomesPostos.length ? ' (' + info.nomesPostos.join(', ') + ')' : '') +
+      ' e seus checklists (' + info.totalItens + ' item(ns)).';
+  else msg += '\n\nEla não tem postos cadastrados.';
+  msg += '\n\nReports' + (reportsAntigos ? ' (' + reportsAntigos + ')' : '') +
+    ' e NCs' + (ncsAntigas ? ' (' + ncsAntigas + ')' : '') +
+    ' antigos NÃO são apagados: continuam no Histórico/Consulta com o nome gravado.';
+  if (!confirm(msg)) return;
+  const r = C.removerPlanta(db.estrutura, areaId, plantaId, { confirmarPostos: true });
+  if (!r.ok) return toast(r.erro);
+  if (db.secoesConfig) Object.keys(db.secoesConfig).forEach(k => {
+    if (k === 'planta:' + areaId + '/' + plantaId ||
+        k.startsWith('posto:' + areaId + '/' + plantaId + '/')) delete db.secoesConfig[k];
+  });
+  tocarSecao('onde'); tocarSecao('tubos');
+  ajustarContextoAposEstrutura(areaId);
+  save(); renderAll();
+  toast(info.rotulo + ' removido: ' + nomePlanta + '. Reports antigos preservados.');
+}
 function renderMontar() {
   sincronizarParametros();
   const a = area(), p = planta(), s = posto(), vis = visAtual();
@@ -653,7 +727,9 @@ function renderMontar() {
   '<label>Posto / atividade<select id="f-posto">' + (p && p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
   '</div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
   '<div class="row">' +
-  (a.plantaManual ? '<button class="ghost" id="add-planta">+ Cadastrar ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' : '') +
+  '<button class="ghost" id="add-planta">+ Cadastrar Planta/Local</button>' +
+  (p ? '<button class="ghost" id="rename-planta">Renomear ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' +
+       '<button class="danger" id="remove-planta">Remover ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' : '') +
   '<button class="ghost" id="add-posto">+ Cadastrar Posto / Atividade</button>' +
   '<button class="ghost" id="add-item">+ Adicionar Inspeções / Check List</button></div>' +
   checklistCard()) +
@@ -926,20 +1002,9 @@ function bindMontar() {
     draft.postoId = ((planta() || {}).postos || [])[0] ? planta().postos[0].id : ''; refresh(); });
   on('#f-planta', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.plantaId = e.target.value;
     draft.postoId = ((planta() || {}).postos || [])[0] ? planta().postos[0].id : ''; refresh(); });
-  on('#add-planta', 'click', () => {
-    const rotulo = rotuloPlantaAtual();
-    const nome = prompt('Nome do ' + rotulo.toLowerCase() + ' (ex.: ' +
-      (draft.areaId === 'cofi' ? 'Pátio 1, Berço 3, PQL' : 'Almoxarifado, Doca de recebimento') + '):');
-    if (!nome || !nome.trim()) return;
-    const limpo = nome.trim();
-    const existente = area().plantas.find(x => x.nome.trim().toLowerCase() === limpo.toLowerCase());
-    tocarSecao('onde'); tocarSecao('tubos');
-    if (existente) { draft.plantaId = existente.id; }
-    else { const nova = { id: C.slug(limpo) + '-' + uid().slice(0, 4), nome: limpo, postos: [] };
-      area().plantas.push(nova); draft.plantaId = nova.id; }
-    draft.postoId = ((planta() || {}).postos || [])[0] ? planta().postos[0].id : '';
-    refresh(); toast(rotulo + ' salvo.');
-  });
+  on('#add-planta', 'click', () => cadastrarPlantaUI(draft.areaId));
+  on('#rename-planta', 'click', () => planta() && renomearPlantaUI(draft.areaId, planta().id));
+  on('#remove-planta', 'click', () => planta() && removerPlantaUI(draft.areaId, planta().id));
   on('#f-posto', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.postoId = e.target.value; refresh(); });
   on('#add-posto', 'click', () => {
     if (!planta()) return toast('Cadastre primeiro: ' + rotuloPlantaAtual() + '.');
@@ -1911,12 +1976,16 @@ function renderCadastros() {
       '<label class="cfg-item"><input type="checkbox" data-cfg-secao="' + x.id + '"' + (vis[x.id] ? ' checked' : '') + '> ' + esc(x.nome) + '</label>').join('') + '</div>' +
     '<div class="row"><button class="ghost" id="cfg-reset">Limpar ajuste deste nível (voltar ao padrão/nível acima)</button></div></div>' +
     '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
+    '<p class="hint">Plantas/locais são editáveis em <b>todas as áreas</b> (inclusive OCTG — SCON 1, SCON 2 e Solda de Conectores): adicione, renomeie ou remova. Remover pede confirmação, avisa os postos/checklists afetados e <b>não apaga reports/NCs antigos</b>.</p>' +
     '<p class="hint">Tipo de cada posto é editável aqui: <b>Tubos</b> inspeciona tubos; ' +
     '<b>Parâmetros</b> lança só as medições do turno, sem tubo (ex.: Extrusora); ' +
     '<b>Recebimento</b> usa o modelo de matéria-prima/insumos. Trocar o tipo não apaga dados já lançados.</p>' +
     db.estrutura.map(ar => '<h3>' + esc(ar.nome) + ' — ' + esc(ar.supervisor) + '</h3>' +
+      '<div class="row"><button class="ghost" data-add-planta-area="' + esc(ar.id) + '">+ Cadastrar Planta/Local</button></div>' +
       (ar.plantas.length ? ar.plantas.map(pl =>
-        '<p><b>' + esc(C.rotuloPlanta(ar)) + ': ' + esc(pl.nome) + '</b><br>' +
+        '<p><b>' + esc(C.rotuloPlanta(ar)) + ': ' + esc(pl.nome) + '</b> ' +
+        '<button class="ghost" data-rename-planta="' + esc([ar.id, pl.id].map(encodeURIComponent).join('|')) + '">Renomear</button> ' +
+        '<button class="danger" data-remove-planta="' + esc([ar.id, pl.id].map(encodeURIComponent).join('|')) + '">Remover</button><br>' +
         (pl.postos.length ? pl.postos.map(st =>
           '<span class="chip posto-tipo">' + esc(st.nome) + ' (' + st.itens.length + ' itens) ' +
           '<select data-tipo-posto="' + esc([ar.id, pl.id, st.id].map(encodeURIComponent).join('|')) +
@@ -1926,7 +1995,7 @@ function renderCadastros() {
           '</select></span>').join('')
           : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')
         : '<p class="hint">sem ' + esc(C.rotuloPlanta(ar).toLowerCase()) +
-          ' e sem postos pré-cadastrados — a equipe cadastra manualmente ao montar o primeiro report</p>')).join('') + '</div>' +
+          ' cadastrado ainda — use “+ Cadastrar Planta/Local” acima ou ao montar o report</p>')).join('') + '</div>' +
     '<div class="card"><h2>Estrutura oficial (compartilhar entre aparelhos)</h2>' +
     '<p class="hint">Exporte áreas, plantas/locais, postos, checklists, tipos e seções ' +
     'num arquivo JSON e importe nos outros aparelhos: todo mundo trabalha com a mesma ' +
@@ -1947,6 +2016,16 @@ function renderCadastros() {
     '<p><b>Projetos (cadastro automático ao salvar report):</b><br>' +
     (C.projectSuggestions(db.projetos || [], db.reports || []).projetos
       .map(pr => '<span class="chip">' + esc([pr.projeto, pr.cliente, pr.dimensoes].filter(Boolean).join(' · ')) + '</span>').join('') || '—') + '</p></div>';
+  el.querySelectorAll('[data-add-planta-area]').forEach(b => b.addEventListener('click', () =>
+    cadastrarPlantaUI(b.dataset.addPlantaArea)));
+  el.querySelectorAll('[data-rename-planta]').forEach(b => b.addEventListener('click', () => {
+    const [areaId, plantaId] = b.dataset.renamePlanta.split('|').map(decodeURIComponent);
+    renomearPlantaUI(areaId, plantaId);
+  }));
+  el.querySelectorAll('[data-remove-planta]').forEach(b => b.addEventListener('click', () => {
+    const [areaId, plantaId] = b.dataset.removePlanta.split('|').map(decodeURIComponent);
+    removerPlantaUI(areaId, plantaId);
+  }));
   el.querySelectorAll('[data-tipo-posto]').forEach(selTipo => selTipo.addEventListener('change', () => {
     const [areaId, plantaId, postoId] = selTipo.dataset.tipoPosto.split('|').map(decodeURIComponent);
     const ar = db.estrutura.find(x => x.id === areaId);
@@ -2145,6 +2224,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v34</b> — Registro no UIM sem número/código: situação, observação e descrição p/ UIM.</li>' +
     '<li><b>25/12/2026 · v35</b> — Rápidos da auditoria: data local do turno, último posto lembrado, aviso de calibração, filtros na Consulta, lixeira recuperável e backup datado com lembrete.</li>' +
     '<li><b>25/12/2026 · v36</b> — Acesso direto nesta fase: cadastro novo entra como Verificador, sem aprovação pendente; administradores existentes e gestão de usuários preservados.</li>' +
+    '<li><b>25/12/2026 · v37</b> — Plantas/locais editáveis em todas as áreas: adicionar, renomear e remover (com confirmação e aviso dos postos), sem apagar reports antigos; estrutura oficial acompanha.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +

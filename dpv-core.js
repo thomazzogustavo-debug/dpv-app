@@ -1467,6 +1467,67 @@
           : '' };
   }
 
+  /* ---------- v37: plantas/locais editáveis em todas as áreas ----------
+     Adicionar/renomear/remover planta (ou Pátio/Berço/PQL, Local de
+     recebimento) vale p/ qualquer setor — inclusive OCTG, cuja definição
+     (SCON 1/2, Solda de Conectores) ainda pode mudar. Remover só tira a
+     planta da estrutura atual: reports/NCs antigos são registros à parte
+     (nome já gravado) e nunca são apagados aqui. Planta com postos exige
+     confirmação explícita, p/ não apagar postos/checklists sem aviso. */
+  const chavePlanta = s => slug(s);
+  function acharArea(estrutura, areaId) {
+    return (estrutura || []).find(ar => ar && ar.id === areaId) || null;
+  }
+  function adicionarPlanta(estrutura, areaId, nome, gerarId) {
+    const ar = acharArea(estrutura, areaId);
+    if (!ar) return { ok: false, erro: 'Área não encontrada.' };
+    const limpo = txt(nome);
+    if (!limpo) return { ok: false, erro: 'Informe o nome da planta/local.' };
+    ar.plantas = ar.plantas || [];
+    const existente = ar.plantas.find(pl => pl && chavePlanta(pl.nome) === chavePlanta(limpo));
+    if (existente) return { ok: true, planta: existente, existente: true };
+    let id = slug(limpo);
+    if (ar.plantas.some(pl => pl.id === id))
+      id = id + '-' + String((gerarId ? gerarId() : Date.now().toString(36))).slice(0, 6);
+    while (ar.plantas.some(pl => pl.id === id)) id = id + '-2';
+    const planta = { id, nome: limpo, postos: [] };
+    ar.plantas.push(planta);
+    return { ok: true, planta, existente: false };
+  }
+  function renomearPlanta(estrutura, areaId, plantaId, novoNome) {
+    const ar = acharArea(estrutura, areaId);
+    if (!ar) return { ok: false, erro: 'Área não encontrada.' };
+    const pl = (ar.plantas || []).find(x => x && x.id === plantaId);
+    if (!pl) return { ok: false, erro: 'Planta/local não encontrado.' };
+    const limpo = txt(novoNome);
+    if (!limpo) return { ok: false, erro: 'Informe o novo nome.' };
+    const conflito = (ar.plantas || []).find(x => x && x.id !== plantaId &&
+      chavePlanta(x.nome) === chavePlanta(limpo));
+    if (conflito) return { ok: false, erro: 'Já existe “' + conflito.nome + '” nesta área.' };
+    const anterior = pl.nome;
+    pl.nome = limpo; /* id estável: contexto, seções e reports antigos intactos */
+    return { ok: true, planta: pl, anterior };
+  }
+  function infoRemocaoPlanta(estrutura, areaId, plantaId) {
+    const ar = acharArea(estrutura, areaId);
+    const pl = ar && (ar.plantas || []).find(x => x && x.id === plantaId);
+    if (!ar || !pl) return null;
+    const postos = pl.postos || [];
+    return { area: ar, planta: pl, rotulo: rotuloPlanta(ar),
+      totalPostos: postos.length,
+      nomesPostos: postos.map(st => st && st.nome).filter(Boolean),
+      totalItens: postos.reduce((n, st) => n + ((st && st.itens) || []).length, 0) };
+  }
+  function removerPlanta(estrutura, areaId, plantaId, opcoes) {
+    const info = infoRemocaoPlanta(estrutura, areaId, plantaId);
+    if (!info) return { ok: false, erro: 'Planta/local não encontrado.' };
+    if (info.totalPostos && !(opcoes && opcoes.confirmarPostos))
+      return { ok: false, precisaConfirmacao: true, info,
+        erro: 'Esta planta/local tem ' + info.totalPostos + ' posto(s). Confirme para remover.' };
+    info.area.plantas = info.area.plantas.filter(pl => pl.id !== plantaId);
+    return { ok: true, info };
+  }
+
   /* ---------- Pacote de estrutura oficial ----------
      Áreas/plantas/postos/checklists/tipos/seções p/ distribuir a estrutura
      oficial entre aparelhos. NUNCA leva reports, NCs nem usuários. */
@@ -1740,5 +1801,5 @@
     if (idx < 0) return null;
     return db.lixeira.splice(idx, 1)[0];
   }
-  return { dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura };
+  return { dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
 });
