@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v26 · 25/12/2026';
+const APP_VERSION = 'v27 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -44,7 +44,8 @@ function load() {
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
-let db = null, draft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null;
+let db = null, draft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
+    checklistDestino = null, checklistTexto = '';
 function save() {
   try { localStorage.setItem(dbKey(), JSON.stringify(db)); }
   catch (e) { toast('Aparelho cheio: exporte o backup.'); }
@@ -319,21 +320,47 @@ function secaoFinalHtml() {
 
 /* Checklist do posto: escrever itens ou importar Excel/CSV localmente.
    Prévia editável antes de salvar; nada sai do aparelho. */
-function checklistCard(s) {
+function checklistDestinoPadrao() {
+  const a = area(), p = planta(), s = posto();
+  return a && p && s ? { areaId: a.id, plantaId: p.id, postoId: s.id } : null;
+}
+function postoChecklistSelecionado() {
+  const d = checklistDestino || checklistDestinoPadrao();
+  if (!d) return null;
+  const a = db.estrutura.find(x => x.id === d.areaId);
+  const p = a && a.plantas.find(x => x.id === d.plantaId);
+  const s = p && p.postos.find(x => x.id === d.postoId);
+  return a && p && s ? { area: a, planta: p, posto: s } : null;
+}
+function checklistCard() {
   if (!checklistAberto) return '';
   const prev = checklistPreview;
-  return '<div class="checklist-editor"><h3>Adicionar Inspeções / Check List' +
-    (s ? ' — ' + esc(s.nome) : '') + '</h3>' +
-    '<p class="hint">Escreva uma inspeção por linha, no modelo <b>Item;Unidade</b> ' +
-    '(unidade opcional), ou importe um arquivo Excel (.xlsx) ou CSV com essas duas colunas. ' +
-    'Confira e edite a prévia antes de salvar — itens repetidos não duplicam.</p>' +
-    '<label>Itens do checklist<textarea id="check-texto" placeholder="Item;Unidade&#10;Luminosidade;lux&#10;Visual da superfície&#10;Espessura;mm">' +
-    esc(prev && prev.texto ? prev.texto : '') + '</textarea></label>' +
+  const destino = postoChecklistSelecionado();
+  const opcoes = db.estrutura.map(a => {
+    const itens = a.plantas.flatMap(p => p.postos.map(s => {
+      const valor = [a.id, p.id, s.id].map(encodeURIComponent).join('|');
+      const selecionado = destino && destino.area.id === a.id &&
+        destino.planta.id === p.id && destino.posto.id === s.id;
+      return '<option value="' + valor + '"' + (selecionado ? ' selected' : '') + '>' +
+        esc(p.nome + ' — ' + s.nome) + '</option>';
+    })).join('');
+    return itens ? '<optgroup label="' + esc(a.nome) + '">' + itens + '</optgroup>' : '';
+  }).join('');
+  return '<div class="checklist-editor"><h3>Adicionar Inspeções / Check List</h3>' +
+    '<label>1. Escolha o posto / atividade<select id="check-posto">' +
+    (opcoes || '<option value="">— cadastre um posto primeiro —</option>') + '</select></label>' +
+    '<p class="hint">O posto atual já vem selecionado; troque se as inspeções forem para outro posto. ' +
+    'Depois escreva uma inspeção por linha, no modelo <b>Item;Unidade</b> (unidade opcional), ' +
+    'ou importe um arquivo Excel (.xlsx) ou CSV com essas duas colunas. ' +
+    'Confira e edite a prévia antes de salvar — itens repetidos não duplicam e entram só no posto escolhido.</p>' +
+    '<label>2. Itens do checklist<textarea id="check-texto" placeholder="Item;Unidade&#10;Luminosidade;lux&#10;Visual da superfície&#10;Espessura;mm">' +
+    esc(checklistTexto || (prev && prev.texto ? prev.texto : '')) + '</textarea></label>' +
     '<div class="row"><button type="button" class="ghost" id="check-previa">Ver prévia</button>' +
     '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar Excel / CSV' +
     '<input type="file" id="check-arquivo" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>' +
     '<button type="button" class="ghost" id="check-modelo">Baixar modelo CSV</button></div>' +
-    (prev ? '<h3>Prévia editável (' + prev.itens.length + ' item(ns))</h3>' +
+    (prev ? '<h3>3. Prévia editável (' + prev.itens.length + ' item(ns))' +
+      (destino ? ' para ' + esc(destino.posto.nome) : '') + '</h3>' +
       (prev.itens.length ? prev.itens.map((it, i) =>
         '<div class="check-linha"><span class="check-titulo"><input data-check-nome="' + i +
         '" value="' + esc(it.nome) + '" aria-label="Item"></span>' +
@@ -341,7 +368,8 @@ function checklistCard(s) {
         '" placeholder="unid." aria-label="Unidade"></span>' +
         '<button type="button" class="danger" data-check-del="' + i + '">remover</button></div>').join('')
         : '<p class="hint">Nenhum item reconhecido. Confira o modelo Item;Unidade.</p>') +
-      '<div class="row"><button type="button" class="act" id="check-salvar">Salvar inspeções no posto</button>' +
+      '<div class="row"><button type="button" class="act" id="check-salvar">Salvar inspeções' +
+      (destino ? ' em ' + esc(destino.posto.nome) : ' no posto') + '</button>' +
       '<button type="button" class="ghost" id="check-cancelar">Cancelar</button></div>'
       : '') + '</div>';
 }
@@ -411,7 +439,7 @@ function renderMontar() {
   (a.plantaManual ? '<button class="ghost" id="add-planta">+ Cadastrar ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' : '') +
   '<button class="ghost" id="add-posto">+ Cadastrar Posto / Atividade</button>' +
   '<button class="ghost" id="add-item">+ Adicionar Inspeções / Check List</button></div>' +
-  checklistCard(s)) +
+  checklistCard()) +
   barraOcultas +
 
   (vis.turnoProjeto ? secaoCard('turnoProjeto', num(), 'Turno e projeto', '<div class="grid">' +
@@ -659,11 +687,21 @@ function bindMontar() {
     tocarSecao('onde'); tocarSecao('tubos'); planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo.');
   });
   on('#add-item', 'click', () => {
-    if (!posto()) return toast('Cadastre/selecione um posto primeiro.');
-    checklistAberto = !checklistAberto; refresh();
+    if (!checklistAberto && !posto()) return toast('Cadastre/selecione um posto primeiro.');
+    checklistAberto = !checklistAberto;
+    if (checklistAberto) checklistDestino = checklistDestinoPadrao();
+    else { checklistDestino = null; checklistPreview = null; checklistTexto = ''; }
+    refresh();
+  });
+  on('#check-posto', 'change', e => {
+    checklistTexto = ($('#check-texto') || {}).value || checklistTexto;
+    const [areaId, plantaId, postoId] = e.target.value.split('|').map(decodeURIComponent);
+    checklistDestino = { areaId, plantaId, postoId };
+    refresh();
   });
   on('#check-previa', 'click', () => {
     const texto = ($('#check-texto') || {}).value || '';
+    checklistTexto = texto;
     checklistPreview = { texto, itens: C.parseChecklistText(texto) }; refresh();
   });
   on('#check-modelo', 'click', () =>
@@ -672,7 +710,8 @@ function bindMontar() {
     const arquivo = e.target.files && e.target.files[0]; if (!arquivo) return;
     try {
       const itens = await importarChecklistArquivo(arquivo);
-      checklistPreview = { texto: itens.map(i => i.nome + (i.unidade ? ';' + i.unidade : '')).join('\n'), itens };
+      checklistTexto = itens.map(i => i.nome + (i.unidade ? ';' + i.unidade : '')).join('\n');
+      checklistPreview = { texto: checklistTexto, itens };
       refresh(); toast(itens.length + ' item(ns) na prévia. Confira e salve.');
     } catch (err) { toast(err.message || 'Não consegui ler o arquivo.'); }
   });
@@ -685,13 +724,16 @@ function bindMontar() {
   document.querySelectorAll('[data-check-del]').forEach(b => b.addEventListener('click', () => {
     if (checklistPreview) checklistPreview.itens.splice(+b.dataset.checkDel, 1); refresh();
   }));
-  on('#check-cancelar', 'click', () => { checklistPreview = null; checklistAberto = false; refresh(); });
+  on('#check-cancelar', 'click', () => { checklistPreview = null; checklistDestino = null; checklistTexto = ''; checklistAberto = false; refresh(); });
   on('#check-salvar', 'click', () => {
-    const st = posto(); if (!st || !checklistPreview) return;
+    const destino = postoChecklistSelecionado();
+    if (!destino || !checklistPreview) return toast('Escolha o posto / atividade primeiro.');
+    const st = destino.posto;
     const r = C.mergeChecklist(st.itens || [], checklistPreview.itens);
-    st.itens = r.itens; checklistPreview = null; checklistAberto = false;
+    st.itens = r.itens; checklistPreview = null; checklistDestino = null; checklistTexto = '';
+    checklistAberto = false; save();
     tocarSecao('tubos'); refresh();
-    toast(r.adicionados + ' inspeção(ões) salva(s)' +
+    toast(r.adicionados + ' inspeção(ões) salva(s) em ' + st.nome +
       (r.duplicados ? '; ' + r.duplicados + ' repetida(s) ignorada(s).' : '.'));
   });
   [['#f-verificador','verificador'],['#f-data','data'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
