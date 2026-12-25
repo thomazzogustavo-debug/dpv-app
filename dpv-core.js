@@ -982,5 +982,97 @@
       fotosTotal: vis('fotos') ? (r.fotos || []).length : 0, completo
     };
   }
-  return { seedStructure, migrarEstrutura, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06 };
+
+  /* ---------- Checklist do posto: escrever ou importar (local, sem rede) ----------
+     Modelo simples de colunas: Item;Unidade (unidade opcional).
+     Aceita uma inspeção por linha, separada por ; | ou tabulação. */
+  const chaveItem = nome => semAcento(nome).trim().replace(/\s+/g, ' ');
+  function limparItemChecklist(nome, unidade) {
+    nome = txt(nome).replace(/^[-•*\d.)\s]+/, '').trim();
+    unidade = txt(unidade);
+    if (!nome || /^(item|inspe[cç][aã]o|checklist|nome)$/i.test(nome)) return null;
+    if (/^(unidade|unid\.?)$/i.test(unidade)) unidade = '';
+    return { nome, unidade };
+  }
+  function parseChecklistText(texto) {
+    const itens = [], vistos = new Set();
+    String(texto || '').replace(/^\uFEFF/, '').split(/\r?\n/).forEach(linha => {
+      linha = linha.trim(); if (!linha) return;
+      const partes = linha.split(/\t|;|\|/).map(x => x.trim());
+      /* CSV com vírgula só quando há exatamente 2 partes e a 2ª parece unidade curta */
+      let nome = partes[0], unidade = partes[1] || '';
+      if (partes.length === 1 && linha.includes(',')) {
+        const c = linha.split(',').map(x => x.trim());
+        if (c.length === 2 && c[1].length <= 20) { nome = c[0]; unidade = c[1]; }
+      }
+      const it = limparItemChecklist(nome, unidade);
+      if (it && !vistos.has(chaveItem(it.nome))) { vistos.add(chaveItem(it.nome)); itens.push(it); }
+    });
+    return itens;
+  }
+  function itensDeLinhasPlanilha(linhas) {
+    const itens = [], vistos = new Set();
+    (linhas || []).forEach(cols => {
+      if (!cols || !cols.length) return;
+      const it = limparItemChecklist(cols[0], cols[1] || '');
+      if (it && !vistos.has(chaveItem(it.nome))) { vistos.add(chaveItem(it.nome)); itens.push(it); }
+    });
+    return itens;
+  }
+  /* Mescla sem duplicar (ignora maiúsculas/acentos/espaços); existente prevalece. */
+  function mergeChecklist(existentes, novos) {
+    const out = (existentes || []).map(i => ({ nome: txt(i.nome), unidade: txt(i.unidade) })).filter(i => i.nome);
+    const vistos = new Set(out.map(i => chaveItem(i.nome)));
+    let adicionados = 0, duplicados = 0;
+    (novos || []).forEach(i => {
+      const it = limparItemChecklist(i && i.nome, i && i.unidade); if (!it) return;
+      if (vistos.has(chaveItem(it.nome))) { duplicados++; return; }
+      vistos.add(chaveItem(it.nome)); out.push(it); adicionados++;
+    });
+    return { itens: out, adicionados, duplicados };
+  }
+  /* XLSX local: extrai textos/linhas do XML da planilha (sem biblioteca externa). */
+  const desescaparXml = t => String(t || '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(+n))
+    .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&amp;/g, '&');
+  function extrairSharedStrings(xml) {
+    const out = [];
+    String(xml || '').replace(/<si\b[^>]*>([\s\S]*?)<\/si>/g, (m, dentro) => {
+      const partes = [];
+      dentro.replace(/<t\b[^>]*>([\s\S]*?)<\/t>/g, (mm, t) => { partes.push(desescaparXml(t)); return mm; });
+      out.push(partes.join('')); return m;
+    });
+    return out;
+  }
+  function extrairLinhasPlanilha(xml, shared) {
+    const linhas = [];
+    String(xml || '').replace(/<row\b[^>]*>([\s\S]*?)<\/row>/g, (m, dentro) => {
+      const cols = [];
+      dentro.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g, (mm, attrs, conteudo) => {
+        attrs = attrs || '';
+        const ref = (attrs.match(/\br="([A-Z]+)\d+"/) || [])[1] || '';
+        let idx = 0; for (const ch of ref) idx = idx * 26 + (ch.charCodeAt(0) - 64);
+        idx = Math.max(0, idx - 1);
+        const tipo = (attrs.match(/\bt="([^"]+)"/) || [])[1] || '';
+        let valor = '';
+        if (conteudo) {
+          if (tipo === 'inlineStr') {
+            const partes = [];
+            conteudo.replace(/<t\b[^>]*>([\s\S]*?)<\/t>/g, (x, t) => { partes.push(desescaparXml(t)); return x; });
+            valor = partes.join('');
+          } else {
+            const v = (conteudo.match(/<v>([\s\S]*?)<\/v>/) || [])[1] || '';
+            valor = tipo === 's' ? ((shared || [])[+v] || '') : desescaparXml(v);
+          }
+        }
+        cols[idx] = txt(valor); return mm;
+      });
+      if (cols.some(c => txt(c))) linhas.push(cols.map(c => c || ''));
+      return m;
+    });
+    return linhas;
+  }
+  return { seedStructure, migrarEstrutura, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha };
 });

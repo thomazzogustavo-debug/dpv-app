@@ -44,7 +44,7 @@ function load() {
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
-let db = null, draft = null, rawReview = null, ncDraft = null;
+let db = null, draft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null;
 function save() {
   try { localStorage.setItem(dbKey(), JSON.stringify(db)); }
   catch (e) { toast('Aparelho cheio: exporte o backup.'); }
@@ -316,6 +316,75 @@ function secaoFinalHtml() {
   '<div class="row final-secundarias"><button class="ghost btn-discreto" id="btn-pdf-leve">PDF leve (sem fotos)</button>' +
   '<button class="ghost btn-discreto" id="btn-novo">Novo report</button></div>';
 }
+
+/* Checklist do posto: escrever itens ou importar Excel/CSV localmente.
+   Prévia editável antes de salvar; nada sai do aparelho. */
+function checklistCard(s) {
+  if (!checklistAberto) return '';
+  const prev = checklistPreview;
+  return '<div class="checklist-editor"><h3>Adicionar Inspeções / Check List' +
+    (s ? ' — ' + esc(s.nome) : '') + '</h3>' +
+    '<p class="hint">Escreva uma inspeção por linha, no modelo <b>Item;Unidade</b> ' +
+    '(unidade opcional), ou importe um arquivo Excel (.xlsx) ou CSV com essas duas colunas. ' +
+    'Confira e edite a prévia antes de salvar — itens repetidos não duplicam.</p>' +
+    '<label>Itens do checklist<textarea id="check-texto" placeholder="Item;Unidade&#10;Luminosidade;lux&#10;Visual da superfície&#10;Espessura;mm">' +
+    esc(prev && prev.texto ? prev.texto : '') + '</textarea></label>' +
+    '<div class="row"><button type="button" class="ghost" id="check-previa">Ver prévia</button>' +
+    '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar Excel / CSV' +
+    '<input type="file" id="check-arquivo" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>' +
+    '<button type="button" class="ghost" id="check-modelo">Baixar modelo CSV</button></div>' +
+    (prev ? '<h3>Prévia editável (' + prev.itens.length + ' item(ns))</h3>' +
+      (prev.itens.length ? prev.itens.map((it, i) =>
+        '<div class="check-linha"><span class="check-titulo"><input data-check-nome="' + i +
+        '" value="' + esc(it.nome) + '" aria-label="Item"></span>' +
+        '<span class="uni"><input data-check-unidade="' + i + '" value="' + esc(it.unidade || '') +
+        '" placeholder="unid." aria-label="Unidade"></span>' +
+        '<button type="button" class="danger" data-check-del="' + i + '">remover</button></div>').join('')
+        : '<p class="hint">Nenhum item reconhecido. Confira o modelo Item;Unidade.</p>') +
+      '<div class="row"><button type="button" class="act" id="check-salvar">Salvar inspeções no posto</button>' +
+      '<button type="button" class="ghost" id="check-cancelar">Cancelar</button></div>'
+      : '') + '</div>';
+}
+/* XLSX = ZIP de XMLs: leitura local com DecompressionStream, sem rede/biblioteca. */
+async function lerXlsxLocal(arquivo) {
+  const buf = new Uint8Array(await arquivo.arrayBuffer());
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--)
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('arquivo inválido');
+  const total = dv.getUint16(eocd + 10, true), inicio = dv.getUint32(eocd + 16, true);
+  const entradas = {}; let pos = inicio;
+  for (let n = 0; n < total; n++) {
+    if (dv.getUint32(pos, true) !== 0x02014b50) break;
+    const metodo = dv.getUint16(pos + 10, true), tam = dv.getUint32(pos + 20, true);
+    const nomeTam = dv.getUint16(pos + 28, true), extraTam = dv.getUint16(pos + 30, true),
+          comentTam = dv.getUint16(pos + 32, true), local = dv.getUint32(pos + 42, true);
+    const nome = new TextDecoder().decode(buf.slice(pos + 46, pos + 46 + nomeTam));
+    entradas[nome] = { metodo, tam, local };
+    pos += 46 + nomeTam + extraTam + comentTam;
+  }
+  async function extrair(nome) {
+    const e = entradas[nome]; if (!e) return '';
+    const nomeTam = dv.getUint16(e.local + 26, true), extraTam = dv.getUint16(e.local + 28, true);
+    const dados = buf.slice(e.local + 30 + nomeTam + extraTam, e.local + 30 + nomeTam + extraTam + e.tam);
+    if (e.metodo === 0) return new TextDecoder().decode(dados);
+    if (e.metodo !== 8 || typeof DecompressionStream === 'undefined')
+      throw new Error('Excel não suportado neste navegador; salve como CSV e importe.');
+    const stream = new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return await new Response(stream).text();
+  }
+  const shared = C.extrairSharedStrings(await extrair('xl/sharedStrings.xml'));
+  const folhas = Object.keys(entradas).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort();
+  if (!folhas.length) throw new Error('planilha sem folha de dados');
+  return C.itensDeLinhasPlanilha(C.extrairLinhasPlanilha(await extrair(folhas[0]), shared));
+}
+async function importarChecklistArquivo(arquivo) {
+  const nome = (arquivo.name || '').toLowerCase();
+  if (nome.endsWith('.csv')) return C.parseChecklistText(await arquivo.text());
+  if (nome.endsWith('.xlsx')) return lerXlsxLocal(arquivo);
+  throw new Error('Use arquivo .xlsx ou .csv.');
+}
 function renderMontar() {
   const a = area(), p = planta(), s = posto(), vis = visAtual();
   const el = $('#tab-montar');
@@ -340,8 +409,9 @@ function renderMontar() {
   '</div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
   '<div class="row">' +
   (a.plantaManual ? '<button class="ghost" id="add-planta">+ Cadastrar ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' : '') +
-  (p ? '<button class="ghost" id="add-posto">+ Cadastrar posto</button>' : '') +
-  (s ? '<button class="ghost" id="add-item">+ Adicionar inspeção ao checklist do posto</button>' : '') + '</div>') +
+  '<button class="ghost" id="add-posto">+ Cadastrar Posto / Atividade</button>' +
+  '<button class="ghost" id="add-item">+ Adicionar Inspeções / Check List</button></div>' +
+  checklistCard(s)) +
   barraOcultas +
 
   (vis.turnoProjeto ? secaoCard('turnoProjeto', num(), 'Turno e projeto', '<div class="grid">' +
@@ -589,9 +659,40 @@ function bindMontar() {
     tocarSecao('onde'); tocarSecao('tubos'); planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo.');
   });
   on('#add-item', 'click', () => {
-    const nome = prompt('Nome da inspeção/item do checklist:'); if (!nome) return;
-    const unidade = prompt('Unidade (deixe vazio se for visual/qualitativo):', '') || '';
-    tocarSecao('tubos'); posto().itens.push({ nome: nome.trim(), unidade: unidade.trim() }); refresh(); toast('Inspeção salva no posto.');
+    if (!posto()) return toast('Cadastre/selecione um posto primeiro.');
+    checklistAberto = !checklistAberto; refresh();
+  });
+  on('#check-previa', 'click', () => {
+    const texto = ($('#check-texto') || {}).value || '';
+    checklistPreview = { texto, itens: C.parseChecklistText(texto) }; refresh();
+  });
+  on('#check-modelo', 'click', () =>
+    baixar('modelo-checklist-dpv.csv', 'Item;Unidade\nLuminosidade;lux\nVisual da superfície;\nEspessura;mm\n', 'text/csv'));
+  on('#check-arquivo', 'change', async e => {
+    const arquivo = e.target.files && e.target.files[0]; if (!arquivo) return;
+    try {
+      const itens = await importarChecklistArquivo(arquivo);
+      checklistPreview = { texto: itens.map(i => i.nome + (i.unidade ? ';' + i.unidade : '')).join('\n'), itens };
+      refresh(); toast(itens.length + ' item(ns) na prévia. Confira e salve.');
+    } catch (err) { toast(err.message || 'Não consegui ler o arquivo.'); }
+  });
+  document.querySelectorAll('[data-check-nome]').forEach(inp => inp.addEventListener('input', () => {
+    if (checklistPreview) checklistPreview.itens[+inp.dataset.checkNome].nome = inp.value;
+  }));
+  document.querySelectorAll('[data-check-unidade]').forEach(inp => inp.addEventListener('input', () => {
+    if (checklistPreview) checklistPreview.itens[+inp.dataset.checkUnidade].unidade = inp.value;
+  }));
+  document.querySelectorAll('[data-check-del]').forEach(b => b.addEventListener('click', () => {
+    if (checklistPreview) checklistPreview.itens.splice(+b.dataset.checkDel, 1); refresh();
+  }));
+  on('#check-cancelar', 'click', () => { checklistPreview = null; checklistAberto = false; refresh(); });
+  on('#check-salvar', 'click', () => {
+    const st = posto(); if (!st || !checklistPreview) return;
+    const r = C.mergeChecklist(st.itens || [], checklistPreview.itens);
+    st.itens = r.itens; checklistPreview = null; checklistAberto = false;
+    tocarSecao('tubos'); refresh();
+    toast(r.adicionados + ' inspeção(ões) salva(s)' +
+      (r.duplicados ? '; ' + r.duplicados + ' repetida(s) ignorada(s).' : '.'));
   });
   [['#f-verificador','verificador'],['#f-data','data'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
    ['#f-sl','shiftLeader'],['#f-projeto','projeto'],['#f-cliente','cliente'],['#f-dimensoes','dimensoes'],
