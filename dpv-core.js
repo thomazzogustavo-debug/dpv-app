@@ -77,6 +77,91 @@
   }
   const hiddenSections = vis => SECOES.filter(s => !s.essencial && vis && vis[s.id] === false).map(s => s.id);
   const sectionVisible = (r, id) => !r || !(r.secoesOcultas || []).includes(id);
+
+  /* Estado de preenchimento de cada seção do Montar report.
+     ctx: {area, planta, posto, tipo} com os nomes selecionados (para a seção "onde").
+     Não trava rascunho: só indica o que falta para concluir a seção. */
+  const txt = v => String(v == null ? '' : v).trim();
+  const trunc = (v, n) => { const t = txt(v).replace(/\s+/g, ' '); return t.length > (n || 90) ? t.slice(0, (n || 90) - 1) + '…' : t; };
+  const plural = (n, um, muitos) => n + ' ' + (n === 1 ? um : muitos);
+  function sectionState(r, id, ctx) {
+    r = r || {}; ctx = ctx || {};
+    const faltando = []; let resumo = '';
+    if (id === 'onde') {
+      const nomeCtx = (k, alt) => txt(Object.prototype.hasOwnProperty.call(ctx, k) ? ctx[k] : alt);
+      const areaN = nomeCtx('area', r.area), plantaN = nomeCtx('planta', r.planta), postoN = nomeCtx('posto', r.posto);
+      if (!areaN) faltando.push('selecionar a área');
+      if (!plantaN) faltando.push('selecionar a planta');
+      if (!postoN) faltando.push('selecionar ou cadastrar o posto');
+      resumo = [areaN, plantaN, postoN].filter(Boolean).join(' → ');
+    } else if (id === 'turnoProjeto') {
+      if (!txt(r.verificador)) faltando.push('informar o verificador');
+      if (!txt(r.data)) faltando.push('informar a data');
+      if (!txt(r.turnoInicio)) faltando.push('informar o início do turno');
+      if (!txt(r.turnoFim)) faltando.push('informar o fim do turno');
+      resumo = [r.data, turnoLabel(r), txt(r.projeto), txt(r.cliente), txt(r.dimensoes)].filter(Boolean).join(' · ');
+    } else if (id === 'materiaPrima') {
+      const mp = r.materiasPrimas || [];
+      if (!mp.length) faltando.push('adicionar ao menos uma matéria-prima (ou oculte a seção se a área não usa)');
+      mp.forEach((m, i) => { if (!txt(m.tipo)) faltando.push('matéria-prima ' + (i + 1) + ': informar o tipo/produto'); });
+      resumo = mp.length ? plural(mp.length, 'matéria-prima', 'matérias-primas') + ': ' +
+        mp.map(m => txt(m.tipo) + (m.lote ? ' (lote ' + txt(m.lote) + ')' : '')).filter(Boolean).join(', ') : '';
+    } else if (id === 'inspetores') {
+      const lista = r.inspetores || [];
+      if (!lista.length) faltando.push('adicionar ao menos um inspetor (ou oculte a seção se a área não usa)');
+      lista.forEach((m, i) => { if (!txt(m.nome)) faltando.push('inspetor ' + (i + 1) + ': informar o nome'); });
+      resumo = lista.map(m => txt(m.nome) + (m.matricula ? ' (' + txt(m.matricula) + ')' : '')).filter(Boolean).join(', ');
+    } else if (id === 'instrumentos') {
+      const lista = r.instrumentos || [];
+      if (!lista.length) faltando.push('adicionar ao menos um instrumento (ou oculte a seção se a área não usa)');
+      lista.forEach((m, i) => { if (!txt(m.nome)) faltando.push('instrumento ' + (i + 1) + ': informar o nome');
+        if (!txt(m.situacao)) faltando.push('instrumento ' + (txt(m.nome) || i + 1) + ': informar Conforme/Não Conforme'); });
+      const nc = lista.filter(m => txt(m.situacao) === 'Não Conforme').length;
+      resumo = lista.length ? plural(lista.length, 'instrumento', 'instrumentos') +
+        (nc ? ' · ' + plural(nc, 'não conforme', 'não conformes') : ' · todos conformes') + ': ' +
+        lista.map(m => txt(m.nome) + (m.codigo ? ' ' + txt(m.codigo) : '')).filter(Boolean).join(', ') : '';
+    } else if (id === 'tubos') {
+      const tubos = r.tubos || [], recs = r.recebimentos || [];
+      const recebimento = ctx.tipo === 'recebimento' || r.tipo === 'recebimento';
+      if (recebimento) {
+        if (!recs.length) faltando.push('adicionar ao menos um recebimento');
+        recs.forEach((x, i) => { if (!txt(x.produto)) faltando.push('recebimento ' + (i + 1) + ': informar o produto/insumo');
+          if (x.resultado === 'Bloqueado' && !txt(x.motivo)) faltando.push('recebimento ' + (txt(x.produto) || i + 1) + ' bloqueado: motivo é obrigatório'); });
+        const por = {}; recs.forEach(x => por[x.resultado || 'Sem resultado'] = (por[x.resultado || 'Sem resultado'] || 0) + 1);
+        resumo = recs.length ? plural(recs.length, 'recebimento', 'recebimentos') + ' · ' +
+          Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') : '';
+      } else {
+        if (!tubos.length) faltando.push('adicionar ao menos um tubo');
+        tubos.forEach((t, i) => { if (!txt(t.numero)) faltando.push('tubo ' + (i + 1) + ': informar o número');
+          if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !txt(t.motivo))
+            faltando.push('tubo ' + (txt(t.numero) || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório'); });
+        const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
+        resumo = tubos.length ? plural(tubos.length, 'tubo', 'tubos') + ' · ' +
+          Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') : '';
+      }
+    } else if (id === 'resumo') {
+      if (!txt(r.resumo) && !txt(r.descricao)) faltando.push('preencher o resumo ou a descrição do posto');
+      const partes = [['resumo', r.resumo], ['descrição', r.descricao], ['impactos', r.impactos],
+        ['ocorrências', r.ocorrencias], ['paradas', r.paradas], ['segurança', r.seguranca], ['pendências', r.pendencias]]
+        .filter(([, v]) => txt(v)).map(([k]) => k);
+      resumo = partes.length ? partes.join(', ') + (txt(r.resumo) ? ' — ' + trunc(r.resumo, 80) : '') : '';
+    } else if (id === 'fotos') {
+      const fotos = r.fotos || [];
+      if (!fotos.length) faltando.push('adicionar ao menos uma foto (ou oculte a seção se não for usar)');
+      if (fotos.length > 12) faltando.push('máximo de 12 fotos por report');
+      resumo = fotos.length ? plural(fotos.length, 'foto', 'fotos') : '';
+    } else if (id === 'salvar') {
+      resumo = '';
+    }
+    return { id, valida: faltando.length === 0, preenchida: !!resumo, faltando, resumo: trunc(resumo, 160) };
+  }
+  /* Progresso das seções visíveis (sem a de salvar): concluídas x total. */
+  function sectionProgress(r, vis, ctx) {
+    const ids = SECOES.filter(s => s.id !== 'salvar' && (!vis || vis[s.id] !== false)).map(s => s.id);
+    const concluidas = (r && r.secoesConcluidas) || {};
+    return { total: ids.length, concluidas: ids.filter(id => concluidas[id]).length,
+      pendentes: ids.filter(id => !concluidas[id]) };
+  }
   function validateReport(r) {
     const erros = [];
     if (!r || !r.area || !r.planta || !r.posto) erros.push('Selecione área, planta e posto.');
@@ -166,5 +251,5 @@
     reports.forEach(r => (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', t.numero, t.situacao, t.motivo])));
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
-  return { seedStructure, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
+  return { seedStructure, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
 });

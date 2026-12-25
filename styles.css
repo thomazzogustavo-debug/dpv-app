@@ -72,3 +72,12 @@ button.chip{cursor:pointer;font:inherit}
 .cfg-secoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:12px}
 .cfg-item{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}
 .cfg-item input{width:auto;margin:0}
+.sec-selo{display:inline-block;vertical-align:middle;background:var(--verde);color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:2px 9px;margin-left:4px;letter-spacing:.2px}
+.card.sec-concluida{border-color:#bfe3bf}
+.sec-resumo{margin:6px 0 0;color:var(--cinza);font-size:13px;cursor:pointer}
+.sec-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px dashed var(--line);margin-top:12px;padding-top:10px}
+.sec-status{font-size:13px;flex:1 1 220px}
+button.sec-concluir{padding:10px 14px}
+button.sec-concluir:disabled{background:#c9d4dc;cursor:not-allowed}
+button.sec-desfazer{padding:9px 12px}
+[data-sec-titulo]{cursor:pointer}

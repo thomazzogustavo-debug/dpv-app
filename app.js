@@ -55,7 +55,7 @@ function novoDraft() {
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '', tubos: [], recebimentos: [],
-    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], salvoEm: null, sync: 'pendente' };
+    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
 }
 function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
 function visAtual() { const s = posto();
@@ -82,14 +82,80 @@ function reportDoDraft() {
 /* ---------- Montar ---------- */
 function opts(list, sel, label) { return list.map(x => '<option value="' + esc(x.id || x) + '"' +
   ((x.id || x) === sel ? ' selected' : '') + '>' + esc(label ? label(x) : (x.nome || x)) + '</option>').join(''); }
+function ctxSecoes() { const a = area(), p = planta(), st = posto();
+  return { area: a.nome, planta: p.nome, posto: st ? st.nome : '', tipo: st ? st.tipo : 'tubos' }; }
+const estadoSecao = id => C.sectionState(draft, id, ctxSecoes());
+const secaoConcluida = id => !!(draft.secoesConcluidas && draft.secoesConcluidas[id]);
+/* Editar uma seção concluída reabre o estado: exige concluir de novo (sem apagar nada). */
+function tocarSecao(id) {
+  if (secaoConcluida(id)) { delete draft.secoesConcluidas[id]; persistDraft(); }
+}
+function rodapeSecao(id) {
+  if (id === 'salvar') return '';
+  return '<div class="sec-foot"><span class="sec-status" data-sec-status></span>' +
+    '<span class="row" style="margin:0"><button type="button" class="ghost sec-desfazer" data-desfazer-secao="' + id + '" hidden>Desfazer conclusão</button>' +
+    '<button type="button" class="act sec-concluir" data-concluir-secao="' + id + '">✓ Concluir seção</button></span></div>';
+}
 function secaoCard(id, numero, titulo, corpo) {
   const def = C.SECOES.find(x => x.id === id) || {};
-  const min = !!(db.secoesMinimizadas && db.secoesMinimizadas[id]);
-  return '<div class="card" data-secao="' + id + '"><div class="sec-head"><h2>' + numero + ' · ' + titulo + '</h2>' +
+  const st = estadoSecao(id), concl = secaoConcluida(id);
+  const minSalvo = db.secoesMinimizadas && db.secoesMinimizadas[id];
+  const min = minSalvo === undefined ? concl : !!minSalvo;
+  return '<div class="card' + (concl ? ' sec-concluida' : '') + '" data-secao="' + id + '"><div class="sec-head">' +
+    '<h2 data-sec-titulo title="' + (min ? 'Toque para expandir e conferir/editar' : '') + '">' + numero + ' · ' + titulo +
+    ' <span class="sec-selo" data-sec-selo' + (concl ? '' : ' hidden') + '>✓ Concluída</span></h2>' +
     '<span class="sec-actions">' +
     (def.essencial ? '' : '<button type="button" class="sec-btn" data-hide-secao="' + id + '" title="Ocultar esta seção nesta área">Ocultar</button>') +
     '<button type="button" class="sec-btn" data-min-secao="' + id + '" aria-expanded="' + (!min) + '" title="' + (min ? 'Expandir' : 'Minimizar') + '">' + (min ? '▸' : '▾') + '</button>' +
-    '</span></div><div class="sec-body"' + (min ? ' hidden' : '') + '>' + corpo + '</div></div>';
+    '</span></div>' +
+    '<p class="sec-resumo" data-sec-resumo' + (min && st.resumo ? '' : ' hidden') + '>' + esc(st.resumo) + '</p>' +
+    '<div class="sec-body"' + (min ? ' hidden' : '') + '>' + corpo + rodapeSecao(id) + '</div></div>';
+}
+/* Atualiza selo/resumo/rodapé de uma seção no DOM, sem re-renderizar (preserva digitação). */
+function pintarSecao(card) {
+  if (!card) return;
+  const id = card.dataset.secao, st = estadoSecao(id), concl = secaoConcluida(id);
+  const body = card.querySelector('.sec-body'), min = body && body.hidden;
+  card.classList.toggle('sec-concluida', concl);
+  const selo = card.querySelector('[data-sec-selo]'); if (selo) selo.hidden = !concl;
+  const resumo = card.querySelector('[data-sec-resumo]');
+  if (resumo) { resumo.textContent = st.resumo; resumo.hidden = !(min && st.resumo); }
+  const status = card.querySelector('[data-sec-status]');
+  if (status) status.innerHTML = concl
+    ? '<b>✓ Seção concluída.</b> Toque para expandir e conferir; editar qualquer campo reabre a seção.'
+    : st.valida ? '<b>Preenchida e válida</b> — pode concluir para minimizar com resumo.'
+    : 'Para concluir falta: ' + st.faltando.map(esc).join('; ') + '. <span class="hint">O rascunho salva sozinho, sem travar.</span>';
+  const btn = card.querySelector('[data-concluir-secao]');
+  if (btn) { btn.hidden = concl; btn.disabled = !st.valida;
+    btn.title = st.valida ? 'Concluir e minimizar esta seção' : 'Falta: ' + st.faltando.join('; '); }
+  const desf = card.querySelector('[data-desfazer-secao]'); if (desf) desf.hidden = !concl;
+}
+function pintarProgresso() {
+  const el = $('#sec-progresso'); if (!el) return;
+  const pr = C.sectionProgress(draft, visAtual(), ctxSecoes());
+  el.innerHTML = '<b>Seções concluídas: ' + pr.concluidas + ' de ' + pr.total + '</b>' +
+    (pr.pendentes.length ? ' <span class="hint">Ainda abertas: ' +
+      pr.pendentes.map(id => esc((C.SECOES.find(x => x.id === id) || {}).nome || id)).join(', ') +
+      '. Concluir é organização do preenchimento — salvar o report não exige concluir todas.</span>'
+      : ' <span class="hint">Todas as seções visíveis concluídas.</span>');
+}
+function atualizarEstadosSecoes() {
+  document.querySelectorAll('#tab-montar [data-secao]').forEach(pintarSecao);
+  pintarProgresso();
+}
+function concluirSecao(id) {
+  const st = estadoSecao(id);
+  if (!st.valida) return toast('Para concluir falta: ' + st.faltando.join('; '));
+  draft.secoesConcluidas = draft.secoesConcluidas || {};
+  draft.secoesConcluidas[id] = true;
+  db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[id] = true;
+  persistDraft();
+  const card = document.querySelector('[data-secao="' + id + '"]');
+  if (card) { const body = card.querySelector('.sec-body'); if (body) body.hidden = true;
+    const b = card.querySelector('[data-min-secao]');
+    if (b) { b.textContent = '▸'; b.setAttribute('aria-expanded', 'false'); b.title = 'Expandir'; } }
+  atualizarEstadosSecoes();
+  toast('Seção concluída e minimizada. Toque nela para conferir ou editar.');
 }
 function renderMontar() {
   const a = area(), p = planta(), s = posto(), vis = visAtual();
@@ -104,7 +170,7 @@ function renderMontar() {
     : '';
   el.innerHTML =
   secaoCard('onde', num(), 'Onde você está?',
-  '<p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado por planta/posto em Cadastros.</p>' +
+  '<p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos. Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado por planta/posto em Cadastros.</p>' +
   '<div class="grid">' +
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
   '<label>Planta<select id="f-planta">' + opts(a.plantas, p.id) + '</select></label>' +
@@ -161,7 +227,7 @@ function renderMontar() {
   '<div class="photos" style="margin-top:8px">' + draft.fotos.map((f, i) =>
     '<span><img src="' + f + '" alt="foto ' + (i + 1) + '"><br><button class="danger" data-delfoto="' + i + '">remover</button></span>').join('') + '</div>') : '') +
 
-  secaoCard('salvar', num(), 'Salvar e enviar', '<div id="erros"></div>' +
+  secaoCard('salvar', num(), 'Salvar e enviar', '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
   '<div class="row"><button class="act" id="btn-salvar">Salvar report</button>' +
   '<button class="alt" id="btn-email">Copiar e-mail</button>' +
   '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button>' +
@@ -222,22 +288,41 @@ function bindMontar() {
     b.setAttribute('aria-expanded', String(!body.hidden));
     b.title = body.hidden ? 'Expandir' : 'Minimizar';
     db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[id] = body.hidden; save();
+    pintarSecao(card);
   }));
+  document.querySelectorAll('[data-concluir-secao]').forEach(b => b.addEventListener('click', () => concluirSecao(b.dataset.concluirSecao)));
+  document.querySelectorAll('[data-desfazer-secao]').forEach(b => b.addEventListener('click', () => {
+    tocarSecao(b.dataset.desfazerSecao); atualizarEstadosSecoes(); toast('Conclusão desfeita: seção aberta para editar.');
+  }));
+  /* tocar no título/resumo de seção minimizada expande para conferir/editar */
+  document.querySelectorAll('#tab-montar [data-secao]').forEach(card => {
+    const expandir = () => { const body = card.querySelector('.sec-body'); if (!body || !body.hidden) return;
+      body.hidden = false; const b = card.querySelector('[data-min-secao]');
+      if (b) { b.textContent = '▾'; b.setAttribute('aria-expanded', 'true'); b.title = 'Minimizar'; }
+      db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[card.dataset.secao] = false; save();
+      pintarSecao(card); };
+    const tit = card.querySelector('[data-sec-titulo]'); if (tit) tit.addEventListener('click', expandir);
+    const res = card.querySelector('[data-sec-resumo]'); if (res) res.addEventListener('click', expandir);
+    /* qualquer edição dentro da seção concluída reabre o estado (exige concluir de novo) */
+    card.addEventListener('input', () => { tocarSecao(card.dataset.secao); atualizarEstadosSecoes(); });
+    card.addEventListener('change', e => { if (e.target.closest && e.target.closest('input,select,textarea')) {
+      tocarSecao(card.dataset.secao); atualizarEstadosSecoes(); } });
+  });
   document.querySelectorAll('[data-hide-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.hideSecao, false)));
   document.querySelectorAll('[data-show-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.showSecao, true)));
-  on('#f-area', 'change', e => { draft.areaId = e.target.value; draft.plantaId = area().plantas[0].id; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
-  on('#f-planta', 'change', e => { draft.plantaId = e.target.value; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
-  on('#f-posto', 'change', e => { draft.postoId = e.target.value; refresh(); });
+  on('#f-area', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.areaId = e.target.value; draft.plantaId = area().plantas[0].id; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
+  on('#f-planta', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.plantaId = e.target.value; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
+  on('#f-posto', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.postoId = e.target.value; refresh(); });
   on('#add-posto', 'click', () => {
     const nome = prompt('Nome do posto/atividade nesta planta (ex.: Pós Jato I):'); if (!nome) return;
     const tipo = confirm('Este posto é de recebimento de matéria-prima/insumos? OK = recebimento, Cancelar = tubos.') ? 'recebimento' : 'tubos';
     const novo = { id: C.slug(nome) + '-' + uid().slice(0, 4), nome: nome.trim(), itens: [], semTubos: false, tipo };
-    planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo. Agora adicione as inspeções do checklist.');
+    tocarSecao('onde'); tocarSecao('tubos'); planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo. Agora adicione as inspeções do checklist.');
   });
   on('#add-item', 'click', () => {
     const nome = prompt('Nome da inspeção/item do checklist:'); if (!nome) return;
     const unidade = prompt('Unidade (deixe vazio se for visual/qualitativo):', '') || '';
-    posto().itens.push({ nome: nome.trim(), unidade: unidade.trim() }); refresh(); toast('Inspeção salva no posto.');
+    tocarSecao('tubos'); posto().itens.push({ nome: nome.trim(), unidade: unidade.trim() }); refresh(); toast('Inspeção salva no posto.');
   });
   [['#f-verificador','verificador'],['#f-data','data'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
    ['#f-sl','shiftLeader'],['#f-projeto','projeto'],['#f-cliente','cliente'],['#f-dimensoes','dimensoes'],
@@ -254,13 +339,13 @@ function bindMontar() {
     persistDraft();
   });
   on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
-    draft.materiasPrimas.push({ tipo, lote: $('#mp-lote').value.trim(), fabricante: $('#mp-fab').value.trim(),
+    tocarSecao('materiaPrima'); draft.materiasPrimas.push({ tipo, lote: $('#mp-lote').value.trim(), fabricante: $('#mp-fab').value.trim(),
       escopo: $('#mp-escopo').value, obs: $('#mp-obs').value.trim() }); refresh(); });
   on('#insp-add', 'click', () => { const nome = $('#insp-nome').value.trim(); if (!nome) return toast('Informe o nome do inspetor.');
-    const insp = { nome, matricula: $('#insp-mat').value.trim() }; draft.inspetores.push(insp);
+    tocarSecao('inspetores'); const insp = { nome, matricula: $('#insp-mat').value.trim() }; draft.inspetores.push(insp);
     if (!db.inspetores.some(i => i.nome === nome)) db.inspetores.push(insp); refresh(); });
   on('#inst-add', 'click', () => { const nome = $('#inst-nome').value.trim(); if (!nome) return toast('Informe o instrumento.');
-    const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
+    tocarSecao('instrumentos'); const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
     draft.instrumentos.push(inst); if (!db.instrumentos.some(i => i.nome === nome && i.codigo === inst.codigo)) db.instrumentos.push(inst); refresh(); });
   // checklist segmentado
   const estado = {};
@@ -279,7 +364,7 @@ function bindMontar() {
     if (!numero) return toast('Informe o número do tubo.');
     if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
     const s = posto();
-    draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
+    tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
       checklist: s.itens.map((it, i) => ({ nome: it.nome, unidade: it.unidade, status: estado[i] || '',
         valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '' })) });
     refresh(); toast('Tubo ' + numero + ' adicionado (' + draft.tubos.length + ' no report).');
@@ -289,7 +374,7 @@ function bindMontar() {
     const produto = $('#r-produto').value.trim(), resultado = $('#r-resultado').value, motivo = ($('#r-motivo') || {}).value || '';
     if (!produto) return toast('Informe o produto/insumo.');
     if (resultado === 'Bloqueado' && !motivo.trim()) return toast('Motivo é obrigatório para bloqueio.');
-    draft.recebimentos.push({ produto, fornecedor: $('#r-forn').value.trim(), lote: $('#r-lote').value.trim(),
+    tocarSecao('tubos'); draft.recebimentos.push({ produto, fornecedor: $('#r-forn').value.trim(), lote: $('#r-lote').value.trim(),
       quantidade: $('#r-qtd').value.trim(), certificado: $('#r-cert').value.trim(), resultado, motivo: motivo.trim() });
     refresh(); toast('Recebimento adicionado.');
   });
@@ -299,19 +384,21 @@ function bindMontar() {
       img.onload = () => { const cv = document.createElement('canvas'), sc = Math.min(1, 1024 / img.width);
         cv.width = img.width * sc; cv.height = img.height * sc;
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-        draft.fotos.push(cv.toDataURL('image/jpeg', 0.72)); URL.revokeObjectURL(url); refresh(); };
+        tocarSecao('fotos'); draft.fotos.push(cv.toDataURL('image/jpeg', 0.72)); URL.revokeObjectURL(url); refresh(); };
       img.src = url; });
   });
   document.querySelectorAll('[data-delmp],[data-delinsp],[data-delinst],[data-deltubo],[data-delrec],[data-delfoto]')
     .forEach(b => b.addEventListener('click', () => {
       const map = { delmp: 'materiasPrimas', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'recebimentos', delfoto: 'fotos' };
-      for (const k in map) if (b.dataset[k] !== undefined) draft[map[k]].splice(+b.dataset[k], 1);
+      const secMap = { delmp: 'materiaPrima', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'tubos', delfoto: 'fotos' };
+      for (const k in map) if (b.dataset[k] !== undefined) { tocarSecao(secMap[k]); draft[map[k]].splice(+b.dataset[k], 1); }
       refresh();
     }));
   on('#btn-salvar', 'click', salvarReport);
   on('#btn-email', 'click', () => copiar(C.reportText(reportDoDraft(), false), 'E-mail copiado. Cole no Outlook/Gmail.'));
   on('#btn-whats', 'click', () => copiar(C.reportText(reportDoDraft(), true), 'Texto do WhatsApp copiado.'));
   on('#btn-pdf', 'click', () => imprimir(reportDoDraft()));
+  atualizarEstadosSecoes();
   on('#btn-novo', 'click', () => { if (confirm('Começar um report novo? O rascunho atual é descartado (reports salvos ficam no Histórico).')) { draft = novoDraft(); refresh(); } });
 }
 function refresh() { persistDraft(); renderMontar(); }
@@ -511,6 +598,7 @@ function entrar(user) {
   try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
   db = load(); draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
   draft.turno = ''; /* rascunho novo/antigo em andamento passa a usar só horário */
+  draft.secoesConcluidas = draft.secoesConcluidas || {};
   if (!draft.verificador) draft.verificador = user.nome;
   mostrarApp(true); renderAll();
   toast('Bem-vindo, ' + user.nome + '.');
