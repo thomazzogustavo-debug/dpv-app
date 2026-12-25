@@ -342,11 +342,11 @@
   }
 
   /* ---------- Dados brutos: separação local, sem IA externa ----------
-     Regras transparentes: rótulos (Resumo:, Parada:...) têm prioridade; número de tubo
-     vira tubo com situação por palavra-chave; item do checklist citado com NOK vira
-     item não conforme; demais frases vão por palavra-chave para segurança/paradas/
-     pendências/ocorrências, e o restante para a descrição (UIM). Nada é aplicado
-     sem revisão: quem chama mostra e aplica seção a seção. */
+     Definições (Gustavo): Resumo = síntese de tudo (não cópia nem fragmento);
+     Descrição do posto = objetivamente tudo que foi visto/feito no posto;
+     Ocorrências = tudo de relevante/não normal do turno; Pendências = o que
+     não teve fechamento (tubo que retorna, análise fora da planta, discussão
+     com a supervisão). Rótulos têm prioridade; nada é aplicado sem revisão. */
   const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const ROTULOS_BRUTOS = [
     ['resumo', /^(resumo|resumo do turno)\s*[:\-]\s*/i],
@@ -363,24 +363,58 @@
     ['Não acompanhado', /(nao acompanhad|sem acompanhamento)/],
     ['Sucateado', /(sucatead|sucata)/],
     ['Reprovado', /(reprovad|nao conforme|nok|fora do criterio|fora de especificacao)/],
-    ['Pendente', /(pendente|aguardando|on hold|retido|segurado)/],
+    ['Pendente', /(pendente|aguardando|on hold|retido|segurado|em analise)/],
     ['Liberado', /(liberad|aprovad|\bok\b|conforme)/]
   ];
+  const RE_PENDENCIA = /(pendencia|pendente|em analise|aguardando|nao resolv|sem fechamento|retornar|retorno|proximo turno|passagem|discutir|discussao|supervisao|aprovacao|decisao|definir|definicao|on hold|retido|segurado|falta |faltando)/;
+  const RE_OCORRENCIA = /(ocorrencia|problema|falha|defeito|dano|avaria|nao conformidade|\bnc\b|vazamento|alarme|desvio|anormal|fora do criterio|fora de especificacao|puxando|soltando|descolando|trinca|amassad|risco no tubo|contaminacao|reprovad|sucatead)/;
+  /* Quebra em frases sem partir abreviações (Rev. 06, nº, S.P.A.), decimais
+     nem horários (11:20h às 12:20h); fragmentos e continuações são reunidos. */
+  function frasesBrutas(texto) {
+    const PH = '\u0001';
+    const proteger = s => s
+      .replace(/(?:\b[A-ZÀ-Ú]\.){2,}/g, m => m.replace(/\./g, PH))
+      .replace(/\b(Rev|Fáb|Fab|Sr|Sra|Dr|Dra|Prof|Eng|nº|n|p|ex|etc|aprox|obs|pág|pag|fl|vol|un|kg|mm|cm)\./gi, '$1' + PH)
+      .replace(/\b([A-ZÀ-Ú])\./g, '$1' + PH)
+      .replace(/(\d)\.(\d)/g, '$1' + PH + '$2');
+    const brutas = [];
+    String(texto || '').split(/\r?\n/).forEach(linha => {
+      proteger(linha).split(/(?<=[.;])\s+(?=[A-ZÀ-Ú0-9(])/)
+        .forEach(p => { const f = p.split(PH).join('.').replace(/^[-•*\s]+/, '').trim(); if (f) brutas.push(f); });
+    });
+    const frases = [];
+    brutas.forEach(f => {
+      const ant = frases[frases.length - 1];
+      const fragmento = ant && (/^(rev|fab|fáb|nº|sr|dr)\.?$/i.test(ant) || ant.length <= 3);
+      const continuacao = ant && !/[.!?:;]$/.test(ant) && /^[a-zà-ú(]/.test(f) &&
+        !ROTULOS_BRUTOS.some(([, re]) => re.test(semAcento(f)));
+      if (fragmento || continuacao) frases[frases.length - 1] = ant.replace(/[.\s]+$/, '') + '. ' + f;
+      else frases.push(f);
+    });
+    return frases;
+  }
   function parseRawNotes(texto, opts) {
     opts = opts || {};
     const itensPosto = opts.itens || [];
     const out = { resumo: '', descricao: '', impactos: '', ocorrencias: '', paradas: '',
       seguranca: '', pendencias: '', tubos: [], naoClassificado: [] };
-    const juntar = (campo, frase) => { out[campo] = out[campo] ? out[campo] + '\n' + frase : frase; };
-    const frases = String(texto || '').split(/\r?\n|(?<=[.;])\s+(?=[A-ZÀ-Ú0-9])/)
-      .map(f => f.replace(/^[-•*\s]+/, '').trim()).filter(Boolean);
-    frases.forEach(frase => {
+    let resumoRotulado = '';
+    const juntar = (campo, frase) => {
+      const f = String(frase || '').trim(); if (!f) return;
+      const ja = out[campo].split('\n').some(x => semAcento(x) === semAcento(f));
+      if (!ja) out[campo] = out[campo] ? out[campo] + '\n' + f : f;
+    };
+    frasesBrutas(texto).forEach(frase => {
       const limpa = semAcento(frase);
       for (const [campo, re] of ROTULOS_BRUTOS) {
         const m = limpa.match(re);
-        if (m) { juntar(campo, frase.slice(m[0].length).trim() || frase); return; }
+        if (m) {
+          const resto = frase.slice(m[0].length).trim() || frase;
+          if (campo === 'resumo') resumoRotulado = resumoRotulado ? resumoRotulado + ' ' + resto : resto;
+          else juntar(campo, resto);
+          return;
+        }
       }
-      /* tubos: "26 4 18276", "26 4 0001-0005" não; vários números na mesma frase geram vários tubos */
       const numeros = [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
         .map(m => (m[1] || m[0]).replace(/^tubo\s+/i, '').trim());
       if (numeros.length) {
@@ -398,21 +432,73 @@
           if (!out.tubos.some(t => t.numero === numero))
             out.tubos.push({ numero, situacao, motivo, itensNok });
         });
+        /* fato relevante junto ao tubo não se perde: vai p/ ocorrência/pendência */
+        if (frase.length > 45 && RE_PENDENCIA.test(limpa)) juntar('pendencias', frase);
+        else if (frase.length > 45 && RE_OCORRENCIA.test(limpa)) juntar('ocorrencias', frase);
         return;
       }
-      if (/(seguranca|acidente|quase acidente|\bepi\b|risco|trabalho em altura|area isolada)/.test(limpa)) return juntar('seguranca', frase);
-      if (/(parada|parou|linha parada|manutencao|quebra|quebrou|downtime|aguardando manutencao|sem producao)/.test(limpa)) return juntar('paradas', frase);
-      if (/(pendencia|pendente|proximo turno|passagem|aguardando retorno|aguardando liberacao|falta |faltando)/.test(limpa)) return juntar('pendencias', frase);
-      if (/(ocorrencia|problema|falha|defeito|dano|avaria|nao conformidade|\bnc\b|vazamento|alarme|desvio|impacto)/.test(limpa))
-        return juntar(/(impacto|atraso|perda de producao)/.test(limpa) ? 'impactos' : 'ocorrencias', frase);
+      const ehSeg = /(seguranca|acidente|quase acidente|\bepi\b|risco de|trabalho em altura|area isolada)/.test(limpa);
+      const ehParada = /(parada|parou|linha parada|manutencao|quebra|quebrou|downtime|sem producao)/.test(limpa) &&
+        !/(almoco|intervalo|refeicao)/.test(limpa);
+      const ehPend = RE_PENDENCIA.test(limpa);
+      const ehOcor = RE_OCORRENCIA.test(limpa);
+      const ehImpacto = /(impacto|atraso|perda de producao|afetou|comprometeu)/.test(limpa);
+      if (ehSeg) return juntar('seguranca', frase);
+      if (ehParada) { juntar('paradas', frase); if (ehPend) juntar('pendencias', frase); return; }
+      if (ehImpacto && !ehOcor) return juntar('impactos', frase);
+      if (ehPend || ehOcor) {
+        if (ehOcor) juntar('ocorrencias', frase);
+        if (ehPend) juntar('pendencias', frase);
+        if (ehImpacto) juntar('impactos', frase);
+        return;
+      }
       juntar('descricao', frase);
     });
-    /* resumo sugerido a partir do que foi separado (editável na revisão) */
-    if (!out.resumo && out.tubos.length) {
-      const por = {}; out.tubos.forEach(t => por[t.situacao] = (por[t.situacao] || 0) + 1);
-      out.resumo = plural(out.tubos.length, 'tubo lançado', 'tubos lançados') + ': ' +
-        Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.';
+    /* ---- Descrição do posto: tudo que foi visto/feito, objetivo ---- */
+    const linhasDesc = out.descricao ? out.descricao.split('\n') : [];
+    if (out.tubos.length) {
+      const por = {}; out.tubos.forEach(t => (por[t.situacao] = por[t.situacao] || []).push(t.numero));
+      linhasDesc.push('Verificação de ' + plural(out.tubos.length, 'tubo', 'tubos') + ': ' +
+        Object.entries(por).map(([sit, nums]) => nums.length + ' ' + (nums.length > 1 ? sit.toLowerCase().replace(/o$/, 'os').replace(/ão$/, 'ões') : sit.toLowerCase()) +
+          ' (' + nums.join(', ') + ')').join('; ') + '.');
     }
+    ['ocorrencias', 'pendencias', 'paradas', 'seguranca', 'impactos'].forEach(campo => {
+      (out[campo] ? out[campo].split('\n') : []).forEach(f => {
+        if (!linhasDesc.some(x => semAcento(x) === semAcento(f))) linhasDesc.push(f);
+      });
+    });
+    out.descricao = linhasDesc.join('\n');
+    /* ---- Resumo: síntese de tudo, frase objetiva, sem cópia/fragmento ---- */
+    const encurtar = (s, max) => {
+      let t = String(s || '').replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim();
+      if (t.length > max) t = t.slice(0, max).replace(/\s+\S*$/, '') + '…';
+      return t;
+    };
+    const partes = [];
+    const contexto = [opts.planta, opts.posto].filter(Boolean).join(' — ');
+    const linhasAtiv = out.descricao.split('\n').filter(l => !/^verifica/i.test(l));
+    let atividade = linhasAtiv[0] || '';
+    if (atividade.length < 40 && linhasAtiv[1]) atividade = atividade.replace(/[.]$/, '') + ' — ' + linhasAtiv[1].replace(/[.]$/, '');
+    if (resumoRotulado && resumoRotulado.length > 12) partes.push(encurtar(resumoRotulado, 140));
+    else if (atividade && !/^verifica/i.test(atividade)) partes.push(encurtar(atividade, 110));
+    else if (contexto) partes.push('Verificação em ' + contexto);
+    if (out.tubos.length) {
+      const por = {}; out.tubos.forEach(t => por[t.situacao] = (por[t.situacao] || 0) + 1);
+      const contagem = plural(out.tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +
+        Object.entries(por).map(([k, v]) => v + ' ' + (v > 1 ? k.toLowerCase().replace(/o$/, 'os').replace(/ão$/, 'ões') : k.toLowerCase())).join(', ');
+      if (!partes.some(p => semAcento(p).includes('tubo'))) partes.push(contagem);
+    }
+    const fato = ['pendencias', 'ocorrencias', 'paradas', 'seguranca', 'impactos']
+      .map(c => (out[c] || '').split('\n')[0]).find(Boolean);
+    if (fato && !partes.some(p => semAcento(p).includes(semAcento(fato).slice(0, 30)))) {
+      const mPpt = fato.match(/(PPT\s*\d+).*?em an[áa]lise.*?devido\s+(?:tema\s+d[aoe]\s+)?(.+?)\)?\.?$/i);
+      const mAg = fato.match(/aguardando\s+(.+)/i);
+      partes.push(mPpt ? mPpt[1] + ' em análise: ' + encurtar(mPpt[2], 80)
+        : mAg ? 'Aguardando ' + encurtar(mAg[1], 90) : encurtar(fato, 130));
+    }
+    out.resumo = partes.filter(Boolean).join('; ');
+    if (out.resumo) out.resumo = out.resumo.charAt(0).toUpperCase() + out.resumo.slice(1) +
+      (/[.!?…]$/.test(out.resumo) ? '' : '.');
     return out;
   }
   /* ---------- Não conformidade: documento padrão p/ adiantar o UIM ----------
@@ -473,7 +559,7 @@
   function resumoFrase(r) {
     r = r || {};
     const escrito = txt(r.resumo).replace(/\s+/g, ' ');
-    if (escrito) { const m = escrito.match(/^.*?[.!?](?=\s|$)/); return m ? m[0] : escrito; }
+    if (escrito) { const protegido = escrito.replace(/\b(Rev|Fáb|Fab|Sr|Dr|nº|etc)\./gi, '$1\u0001'); const m = protegido.match(/^.*?[.!?](?=\s|$)/); return m ? m[0].split('\u0001').join('.') : escrito; }
     const tubos = r.tubos || [], recs = r.recebimentos || [], partes = [];
     if (tubos.length) { const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
       partes.push(plural(tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +

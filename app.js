@@ -517,7 +517,7 @@ function bindMontar() {
     draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
     const st = posto();
-    rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [] });
+    rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [], area: area().nome, planta: planta().nome, posto: st ? st.nome : '' });
     renderMontar();
     const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
     toast('Anotações separadas para revisão.');
