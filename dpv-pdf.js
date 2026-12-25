@@ -329,6 +329,18 @@
             v.itens.map(i => ({ rotulo:i.abrev, w:wItem, centro:true }))),
             linhasMatriz, { headerCor: CORES.teal, headerSize: 8.2 });
         }
+        if (v.tipo === 'parametros' && v.parametros && v.parametros.length) {
+          tabela([
+            { rotulo:'Parâmetro', w:250 }, { rotulo:'Valor', w:90 },
+            { rotulo:'Unidade', w:80 }, { rotulo:'Status', w:CW - 420 }
+          ], v.parametros.map(c => ({ celulas: [
+            c.nome, c.valor, c.unidade,
+            { texto:c.statusLabel || '', bold:!!c.status,
+              color: c.status === 'conforme' ? CORES.verdeEscuro
+                : c.status === 'nao_conforme' ? CORES.vermelho
+                : c.status === 'pendente' ? CORES.marrom : CORES.cinza } ] })),
+            { headerCor: CORES.teal });
+        }
         if (v.recebimentos.length) {
           tabela([
             { rotulo:'Produto / insumo', w:150 }, { rotulo:'Fornecedor', w:105 },
@@ -348,7 +360,7 @@
             MX, y + 2, 'bold', 11.5, CORES.navy);
           y += 22;
           tabela([
-            { rotulo:'Tubo', w:105 }, { rotulo:'Item', w:130 },
+            { rotulo:(v.tipo === 'parametros' ? 'Posto' : 'Tubo'), w:105 }, { rotulo:'Item', w:130 },
             { rotulo:'Status', w:95 }, { rotulo:'Disposição / motivo / observação', w:CW - 330 }
           ], v.detalhe.map(d => ({ celulas: [
             d.tubo, d.item,

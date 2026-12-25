@@ -79,10 +79,33 @@
   /* Migração dos dados já salvos: tira postos/inspeções pré-cadastrados de
      Recebimento/COFI somente se estiverem intactos (não editados).
      Cadastros manuais, postos editados e reports são preservados. */
+  /* Tipo do posto: 'tubos' (padrão), 'parametros' (medições do turno, sem tubo,
+     ex.: Extrusora) ou 'recebimento'. semTubos antigo e a Extrusora do Rev. 06
+     migram p/ parâmetros; tipo salvo manualmente é respeitado. */
+  const TIPOS_POSTO = [
+    { id: 'tubos', nome: 'Tubos' },
+    { id: 'parametros', nome: 'Parâmetros' },
+    { id: 'recebimento', nome: 'Recebimento' }
+  ];
+  function tipoPosto(x) {
+    if (!x) return 'tubos';
+    if (x.tipo === 'parametros' || x.tipo === 'recebimento' || x.tipo === 'tubos') return x.tipo;
+    if (x.semTubos) return 'parametros';
+    return 'tubos';
+  }
+  const ehParametros = x => tipoPosto(x) === 'parametros';
+  const parametrosDe = r => (r && r.parametros) || [];
+  const paramPreenchido = c => !!(txt(c && c.status) || txt(c && c.valor));
   function migrarEstrutura(estrutura) {
     (estrutura || []).forEach(ar => {
       if (!ar) return;
       ar.plantas = ar.plantas || [];
+      ar.plantas.forEach(pl => (pl.postos || []).forEach(st => {
+        if (st.semTubos || (ar.id === 'revestimento' && pl.id === 'rev-06' &&
+            st.nome === 'Extrusora' && !st.tipoEditado)) st.tipo = 'parametros';
+        else st.tipo = tipoPosto(st);
+        st.semTubos = st.tipo === 'parametros';
+      }));
       if (ar.id !== 'recebimento' && ar.id !== 'cofi') return;
       ar.rotuloPlanta = ROTULOS_PLANTA[ar.id]; ar.plantaManual = true;
       ar.plantas = ar.plantas.filter(pl => {
@@ -117,7 +140,7 @@
         { id: 'scon-2', nome: 'SCON 2', postos: [] },
         { id: 'solda-conectores', nome: 'Solda de Conectores', postos: [] } ] },
       { id: 'revestimento', nome: 'Revestimento', supervisor: 'Carlos H. Monteiro', plantas: [
-        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', postos: Object.keys(REV06).map(p => station(p, REV06[p], { semTubos: p === 'Extrusora' })) },
+        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', postos: Object.keys(REV06).map(p => station(p, REV06[p], p === 'Extrusora' ? { semTubos: true, tipo: 'parametros' } : {})) },
         { id: 'pps', nome: 'Revestimento Térmico (PPS)', postos: [] },
         { id: 'rev-10', nome: 'Revestimento Interno (Rev. 10)', postos: [] },
         { id: 'cwc', nome: 'Revestimento Concreto (CWC)', postos: [] },
@@ -135,7 +158,7 @@
     { id: 'materiaPrima', nome: 'Matéria-prima' },
     { id: 'inspetores', nome: 'Inspetores do posto' },
     { id: 'instrumentos', nome: 'Instrumentos do posto' },
-    { id: 'tubos', nome: 'Tubos / recebimentos' },
+    { id: 'tubos', nome: 'Tubos / parâmetros / recebimentos' },
     { id: 'resumo', nome: 'Resumo e descrição' },
     { id: 'uim', nome: 'Registro no UIM' },
     { id: 'fotos', nome: 'Fotos' },
@@ -257,8 +280,20 @@
         (nc ? ' · ' + plural(nc, 'não conforme', 'não conformes') : ' · todos conformes') + ': ' +
         lista.map(m => txt(m.nome) + (m.codigo ? ' ' + txt(m.codigo) : '')).filter(Boolean).join(', ') : '';
     } else if (id === 'tubos') {
-      const tubos = r.tubos || [], recs = r.recebimentos || [];
+      const tubos = r.tubos || [], recs = r.recebimentos || [], params = parametrosDe(r);
       const recebimento = ctx.tipo === 'recebimento' || r.tipo === 'recebimento';
+      const parametros = ctx.tipo === 'parametros' || ehParametros(r);
+      if (parametros) {
+        if (!params.length) faltando.push('adicionar inspeções/parâmetros ao checklist do posto');
+        else if (!params.some(paramPreenchido))
+          faltando.push('preencher ao menos um parâmetro (valor e/ou Conforme/Não conforme/Pendente/Não aplicável)');
+        const feitos = params.filter(paramPreenchido);
+        const nokP = feitos.filter(c => c.status === 'nao_conforme').length;
+        const pendP = feitos.filter(c => c.status === 'pendente').length;
+        resumo = params.length ? plural(feitos.length, 'parâmetro preenchido', 'parâmetros preenchidos') +
+          ' de ' + params.length + (nokP ? ' · ' + plural(nokP, 'não conforme', 'não conformes') : '') +
+          (pendP ? ' · ' + plural(pendP, 'pendente', 'pendentes') : '') : '';
+      } else
       if (recebimento) {
         if (!recs.length) faltando.push('adicionar ao menos um recebimento');
         recs.forEach((x, i) => { if (!txt(x.produto)) faltando.push('recebimento ' + (i + 1) + ': informar o produto/insumo');
@@ -308,7 +343,7 @@
   function validateReport(r) {
     const erros = [];
     if (!r || !r.area || !r.planta || !r.posto) erros.push('Selecione área, ' + rotuloPlanta(r).toLowerCase() + ' e posto.');
-    (sectionVisible(r, 'tubos') ? (r.tubos || []) : []).forEach((t, i) => {
+    (sectionVisible(r, 'tubos') && !ehParametros(r) ? (r.tubos || []) : []).forEach((t, i) => {
       if (!String(t.numero || '').trim()) erros.push('Tubo ' + (i + 1) + ': informe o número.');
       if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !String(t.motivo || '').trim())
         erros.push('Tubo ' + (t.numero || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório.');
@@ -322,14 +357,19 @@
     return erros;
   }
   function summarize(reports) {
-    const s = { reports: reports.length, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, porUIM: {}, uimRegistrados: 0, pendencias: 0, recebimentos: 0 };
+    const s = { reports: reports.length, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, porUIM: {}, uimRegistrados: 0, pendencias: 0, recebimentos: 0, parametros: 0, porParametro: {}, parametrosNaoConformes: 0 };
     reports.forEach(r => {
       s.porArea[r.area] = (s.porArea[r.area] || 0) + 1;
       s.porPlanta[r.planta] = (s.porPlanta[r.planta] || 0) + 1;
       const uim = registroUIMInfo(r);
       s.porUIM[uim.categoria] = (s.porUIM[uim.categoria] || 0) + 1;
       if (uim.categoria === 'Registrado') s.uimRegistrados++;
-      (r.tubos || []).forEach(t => { s.tubos++; s.porSituacao[t.situacao || 'Sem situação'] = (s.porSituacao[t.situacao || 'Sem situação'] || 0) + 1; if (t.situacao === 'Pendente') s.pendencias++; });
+      if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c => { s.parametros++;
+        const k = c.status ? labelStatus(c.status) : 'Com valor';
+        s.porParametro[k] = (s.porParametro[k] || 0) + 1;
+        if (c.status === 'nao_conforme') s.parametrosNaoConformes++;
+        if (c.status === 'pendente') s.pendencias++; });
+      else (r.tubos || []).forEach(t => { s.tubos++; s.porSituacao[t.situacao || 'Sem situação'] = (s.porSituacao[t.situacao || 'Sem situação'] || 0) + 1; if (t.situacao === 'Pendente') s.pendencias++; });
       s.recebimentos += (r.recebimentos || []).length;
     });
     return s;
@@ -383,7 +423,7 @@
   /* Descrição do posto enxuta p/ UIM, a partir do que foi imputado no report.
      Sem repetir planta/posto/matérias-primas/projeto. Editável depois de gerar. */
   function gerarDescricaoPosto(r, ncs) {
-    r = r || {}; const L = [], tubos = r.tubos || [], recs = r.recebimentos || [];
+    r = r || {}; const L = [], tubos = ehParametros(r) ? [] : (r.tubos || []), recs = r.recebimentos || [], params = ehParametros(r) ? parametrosDe(r).filter(paramPreenchido) : [];
     const ordem = ['Liberado','Pendente','Não acompanhado','Reprovado','Sucateado','Corte de Compressão','Tubo retrabalhado'];
     const porSit = {};
     tubos.forEach(t => { const k = txt(t.situacao) || 'Sem situação'; (porSit[k] = porSit[k] || []).push(t); });
@@ -406,6 +446,9 @@
       [txt(nc.tubo), txt(nc.item) || txt(nc.descricao)].filter(Boolean).join(' — ') +
       (txt(nc.numeroUIM) ? ' (UIM ' + txt(nc.numeroUIM) + ')' : ' (a lançar no UIM)')).join('; ') + '.');
     else if (nok.length) L.push('Não conformidades a lançar no UIM: ' + nok.join('; ') + '.');
+    if (params.length) L.push('Parâmetros do posto: ' + params.map(c => txt(c.nome) +
+      (txt(c.valor) ? ' ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+      (c.status ? ' (' + labelStatus(c.status).toLowerCase() + ')' : '')).join('; ') + '.');
     if (recs.length) {
       const por = {}; recs.forEach(x => por[txt(x.resultado) || 'Sem resultado'] = (por[txt(x.resultado) || 'Sem resultado'] || 0) + 1);
       L.push('Recebimentos: ' + Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.');
@@ -431,7 +474,12 @@
     if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length) L.push(b + 'Instrumentos:' + b + ' ' + r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') + (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
     const sec = (titulo, texto) => { if (String(texto || '').trim()) L.push('', b + titulo + b, String(texto).trim()); };
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
-    if (sectionVisible(r, 'tubos') && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
+    if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosDe(r).filter(paramPreenchido).length) {
+      L.push('', b + 'Parâmetros do posto' + b);
+      parametrosDe(r).filter(paramPreenchido).forEach(c => L.push('- ' + txt(c.nome) +
+        (txt(c.valor) ? ': ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+        (c.status ? ' — ' + labelStatus(c.status) : ''))); }
+    if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
       SITUACOES.concat([...new Set(r.tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
         .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
           if (lista.length) { L.push(b + sit + ' (' + lista.length + '):' + b); lista.forEach(t => L.push('- ' + tubeLine(t))); } }); }
@@ -449,9 +497,12 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','verificador','projeto','cliente','dimensoes','registro_uim','numero_uim','observacao_uim','tubo','situacao','motivo']];
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','numero_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro']];
     reports.forEach(r => { const uim = registroUIMInfo(r);
-      (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.numero, uim.observacao, t.numero, t.situacao, t.motivo])); });
+      const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.numero, uim.observacao];
+      if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
+        rows.push(base.concat(['', '', '', c.nome, c.valor || '', c.unidade || '', c.status ? labelStatus(c.status) : ''])));
+      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '']))); });
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
@@ -529,7 +580,7 @@
           return;
         }
       }
-      const numeros = [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
+      const numeros = opts.tipo === 'parametros' ? [] : [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
         .map(m => (m[1] || m[0]).replace(/^tubo\s+/i, '').trim());
       if (numeros.length) {
         let situacao = 'Liberado';
@@ -596,6 +647,8 @@
     if (resumoRotulado && resumoRotulado.length > 12) partes.push(encurtar(resumoRotulado, 140));
     else if (atividade && !/^verifica/i.test(atividade)) partes.push(encurtar(atividade, 110));
     else if (contexto) partes.push('Verificação em ' + contexto);
+    if (opts.tipo === 'parametros' && !partes.some(p => semAcento(p).includes('parametro')))
+      partes.push('Parâmetros do posto verificados no turno');
     if (out.tubos.length) {
       const por = {}; out.tubos.forEach(t => por[t.situacao] = (por[t.situacao] || 0) + 1);
       const contagem = plural(out.tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +
@@ -620,12 +673,14 @@
      lançar no UIM e guarda a referência local (rascunho / nº lançado). */
   function ncFromReport(r, tubo, item) {
     r = r || {}; tubo = tubo || {};
-    const nok = (tubo.checklist || []).filter(c => c.status === 'nao_conforme' || c.status === 'pendente');
+    const nok = ehParametros(r)
+      ? parametrosDe(r).filter(c => c.status === 'nao_conforme' || c.status === 'pendente')
+      : (tubo.checklist || []).filter(c => c.status === 'nao_conforme' || c.status === 'pendente');
     const escolhido = item || nok[0] || {};
     return {
       id: '', numeroUIM: '', status: 'Rascunho para lançamento no UIM',
       data: r.data || '', turno: turnoLabel(r), area: r.area || '', planta: r.planta || '', plantaLabel: rotuloPlanta(r),
-      posto: r.posto || '', supervisor: r.supervisor || '', verificador: r.verificador || '',
+      posto: r.posto || '', tipoPosto: tipoPosto(r), supervisor: r.supervisor || '', verificador: r.verificador || '',
       projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
       tubo: tubo.numero || '', situacaoTubo: tubo.situacao || '',
       item: escolhido.nome || '', valor: escolhido.valor || '', unidade: escolhido.unidade || '',
@@ -638,7 +693,7 @@
   }
   function validateNC(nc) {
     const erros = [];
-    if (!nc || !txt(nc.tubo)) erros.push('Informe o número do tubo.');
+    if ((!nc || !txt(nc.tubo)) && !(nc && nc.tipoPosto === 'parametros')) erros.push('Informe o número do tubo.');
     if (!txt(nc && nc.item) && !txt(nc && nc.descricao)) erros.push('Informe o item não conforme ou descreva a não conformidade.');
     if (!txt(nc && nc.criterioDocumento)) erros.push('Informe o critério/documento (PIE, QCP, IR, EPS ou procedimento).');
     if (!txt(nc && nc.disposicao)) erros.push('Informe a disposição (retrabalho, reparo, sucata, uso como está mediante aprovação etc.).');
@@ -652,7 +707,8 @@
     L.push(b + 'Área/' + rotuloPlanta(nc) + '/Posto:' + b + ' ' + [nc.area, nc.planta, nc.posto].filter(Boolean).join(' / '));
     if (nc.projeto || nc.cliente || nc.dimensoes)
       L.push(b + 'Projeto:' + b + ' ' + (nc.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (nc.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (nc.dimensoes || ''));
-    L.push(b + 'Tubo:' + b + ' ' + (nc.tubo || '') + (nc.situacaoTubo ? ' — ' + nc.situacaoTubo : ''));
+    if (nc.tipoPosto === 'parametros') L.push(b + 'Posto de parâmetros:' + b + ' ' + (nc.posto || '') + ' (sem tubo)');
+    else L.push(b + 'Tubo:' + b + ' ' + (nc.tubo || '') + (nc.situacaoTubo ? ' — ' + nc.situacaoTubo : ''));
     if (nc.item) L.push(b + 'Item não conforme:' + b + ' ' + nc.item +
       (nc.valor ? ' — valor encontrado: ' + nc.valor + (nc.unidade ? ' ' + nc.unidade : '') : '') +
       (nc.resultadoItem ? ' (' + nc.resultadoItem + ')' : ''));
@@ -674,14 +730,17 @@
     r = r || {};
     const escrito = txt(r.resumo).replace(/\s+/g, ' ');
     if (escrito) { const protegido = escrito.replace(/\b(Rev|Fáb|Fab|Sr|Dr|nº|etc)\./gi, '$1\u0001'); const m = protegido.match(/^.*?[.!?](?=\s|$)/); return m ? m[0].split('\u0001').join('.') : escrito; }
-    const tubos = r.tubos || [], recs = r.recebimentos || [], partes = [];
+    const tubos = ehParametros(r) ? [] : (r.tubos || []), recs = r.recebimentos || [], partes = [];
+    const params = ehParametros(r) ? parametrosDe(r).filter(paramPreenchido) : [];
+    if (params.length) { const porP = {}; params.forEach(c => { const k = c.status ? labelStatus(c.status).toLowerCase() : 'com valor'; porP[k] = (porP[k] || 0) + 1; });
+      partes.push(plural(params.length, 'parâmetro verificado', 'parâmetros verificados') + ': ' + Object.entries(porP).map(([k, v]) => v + ' ' + k).join(', ')); }
     if (tubos.length) { const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
       partes.push(plural(tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +
         Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ')); }
     if (recs.length) { const por = {}; recs.forEach(x => por[x.resultado || 'Sem resultado'] = (por[x.resultado || 'Sem resultado'] || 0) + 1);
       partes.push(plural(recs.length, 'recebimento', 'recebimentos') + ': ' +
         Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ')); }
-    return partes.length ? partes.join('; ') + '.' : 'Sem tubos ou recebimentos lançados neste report.';
+    return partes.length ? partes.join('; ') + '.' : (ehParametros(r) ? 'Sem parâmetros lançados neste report.' : 'Sem tubos ou recebimentos lançados neste report.');
   }
   function tubosPorSituacao(r) {
     const tubos = (r && r.tubos) || [], grupos = [];
@@ -737,7 +796,11 @@
       if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length)
         linha('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
           (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
-      if (sectionVisible(r, 'tubos') && (r.tubos || []).length) {
+      if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosDe(r).filter(paramPreenchido).length)
+        linha('Parâmetros do posto', parametrosDe(r).filter(paramPreenchido).map(c => txt(c.nome) +
+          (txt(c.valor) ? ': ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+          (c.status ? ' — ' + labelStatus(c.status) : '')).join('\n'));
+      if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) {
         H.push('<p style="margin:10px 0 0"><b>Tubos (' + r.tubos.length + ')</b></p>');
         tubosPorSituacao(r).forEach(g => H.push('<p style="margin:6px 0 0"><b>' + escHtml(g.situacao) +
           ' (' + g.tubos.length + '):</b><br>' + g.tubos.map(t => escHtml(tubeLine(t))).join('<br>') + '</p>'));
@@ -850,11 +913,12 @@
     }
     campo('Horário da verificação:', r.horarioVerificacao ||
       ([r.verificacaoInicio, r.verificacaoFim].filter(Boolean).join('–')));
-    const tubos = vis('tubos') ? (r.tubos || []) : [];
+    const parametros = vis('tubos') && ehParametros(r) ? parametrosDe(r) : [];
+    const tubos = vis('tubos') && !ehParametros(r) ? (r.tubos || []) : [];
     const recs = vis('tubos') ? (r.recebimentos || []) : [];
     const pendentesTubos = tubos.filter(t => t.situacao === 'Pendente');
     const comOcorrencia = vis('resumo') && !ehSemRegistro(r.ocorrencias);
-    const comPendencia = pendentesTubos.length > 0 ||
+    const comPendencia = pendentesTubos.length > 0 || parametros.some(c => c.status === 'pendente') ||
       (vis('resumo') && !ehSemRegistro(r.pendencias));
     const uim = registroUIMInfo(r, ncs);
     /* verificações: matriz tubo x item, como no flash report */
@@ -897,6 +961,9 @@
           : t.situacao === 'Pendente' ? 'Aguardando retorno ou definição.' : '—')
       });
     });
+    parametros.filter(c => c.status === 'nao_conforme' || c.status === 'pendente')
+      .forEach(c => detalhe.push({ tubo: '—', item: txt(c.nome), status: labelStatus(c.status),
+        disposicao: txt(c.valor) ? 'Valor encontrado: ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '—' }));
     const contagem = lista => {
       const por = {};
       lista.forEach(x => por[x] = (por[x] || 0) + 1);
@@ -910,7 +977,7 @@
       const jaMencionada = ocorrencias.some(o => txt(nc.tubo) && o.includes(txt(nc.tubo)));
       if (jaMencionada && !txt(nc.numeroUIM)) return;
       ocorrencias.push('Não conformidade' +
-      (txt(nc.tubo) ? ' — tubo ' + txt(nc.tubo) : '') +
+      (txt(nc.tubo) ? ' — tubo ' + txt(nc.tubo) : nc.tipoPosto === 'parametros' ? ' — parâmetro do posto' : '') +
       (txt(nc.item) ? ' — ' + txt(nc.item) : '') +
       (txt(nc.disposicao) ? ': ' + txt(nc.disposicao) : '') +
       (txt(nc.numeroUIM) ? ' (UIM nº ' + txt(nc.numeroUIM) + ')' : ' (a lançar no UIM)') + '.');
@@ -953,8 +1020,17 @@
         dataSistema: txt(m.dataSistema || m.data)
       })) : [],
       verificacoes: vis('tubos') ? {
-        posto: txt(r.posto), itens, grupos, detalhe,
-        linha: tubos.length
+        posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
+        parametros: parametros.map(c => ({ nome: txt(c.nome), valor: txt(c.valor),
+          unidade: txt(c.unidade), status: c.status || '',
+          statusLabel: c.status ? labelStatus(c.status) : '' })),
+        linha: ehParametros(r)
+          ? (parametros.filter(paramPreenchido).length
+            ? plural(parametros.filter(paramPreenchido).length, 'parâmetro verificado', 'parâmetros verificados') +
+              ' de ' + parametros.length + ': ' +
+              contagem(parametros.filter(paramPreenchido).map(c => c.status ? labelStatus(c.status) : 'Com valor')) + '.'
+            : 'Nenhum parâmetro lançado neste report.')
+          : tubos.length
           ? plural(tubos.length, 'tubo registrado', 'tubos registrados') + ': ' +
             contagem(tubos.map(t => t.situacao || 'Sem situação')) + '.'
           : recs.length
@@ -1074,5 +1150,5 @@
     });
     return linhas;
   }
-  return { seedStructure, migrarEstrutura, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha };
+  return { seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha };
 });
