@@ -25,7 +25,7 @@ function normalizarDb(d) {
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
   d.ncs = d.ncs || [];
-  d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {};
+  d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {}; d.prefixoTubo = d.prefixoTubo || '';
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
@@ -39,7 +39,7 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
 let db = null, draft = null, rawReview = null, ncDraft = null;
 function save() {
@@ -251,14 +251,16 @@ function tubosCard(s) {
   const itens = s.itens;
   return '' +
   '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
-  '<div class="grid"><label>Número do tubo<input id="t-numero" placeholder="Ex.: 26 4 18276"></label>' +
+  '<div class="tubo-numero"><label>Prefixo<input id="t-prefixo" placeholder="Ex.: 26 4" value="' + esc(db.prefixoTubo || '') + '"></label>' +
+  '<label>Número do tubo<input id="t-numero" placeholder="Ex.: 18276"></label></div>' +
+  '<div class="grid">' +
   '<label>Situação<select id="t-situacao">' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
   '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"></label></div>' +
   '<div id="t-check">' + itens.map((it, i) =>
-    '<div class="check"><span>' + esc(it.nome) + (it.unidade ? ' <small>(' + esc(it.unidade) + ')</small>' : '') + '</span>' +
-    '<span class="val"><input data-val="' + i + '" placeholder="valor" inputmode="decimal">' +
+    '<div class="check"><div class="check-titulo">' + esc(it.nome) + (it.unidade ? ' <small>(' + esc(it.unidade) + ')</small>' : '') + '</div>' +
+    '<span class="val"><input data-val="' + i + '" placeholder="valor' + (it.unidade ? ' (' + esc(it.unidade) + ')' : '') + '" inputmode="decimal" aria-label="Valor de ' + esc(it.nome) + '"></span>' +
     '<span class="seg" data-seg="' + i + '">' + ['conforme','nao_conforme','pendente','nao_aplicavel'].map(st =>
-      '<button type="button" data-st="' + st + '">' + C.labelStatus(st) + '</button>').join('') + '</span></span></div>').join('') + '</div>' +
+      '<button type="button" data-st="' + st + '">' + C.labelStatus(st) + '</button>').join('') + '</span></div>').join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos">Marcar todos conforme</button>' +
   '<button class="ghost" id="nc-nova">+ Nova não conformidade (NC p/ UIM)</button>' +
   '<button class="act" id="t-add">Adicionar tubo</button></div>' +
@@ -362,10 +364,13 @@ function bindMontar() {
     estado[seg.dataset.seg] = 'conforme';
     seg.querySelectorAll('button').forEach(x => x.className = x.dataset.st === 'conforme' ? 'on-conforme' : '');
   }));
+  on('#t-prefixo', 'input', e => { db.prefixoTubo = e.target.value; save(); });
   on('#t-situacao', 'change', e => { $('#t-motivo-wrap').hidden = !['Reprovado','Sucateado'].includes(e.target.value); });
   on('#t-add', 'click', () => {
-    const numero = $('#t-numero').value.trim(), situacao = $('#t-situacao').value, motivo = ($('#t-motivo') || {}).value || '';
-    if (!numero) return toast('Informe o número do tubo.');
+    const prefixo = ($('#t-prefixo') || {}).value || '';
+    db.prefixoTubo = prefixo.trim(); save();
+    const numero = C.numeroCompleto(prefixo, $('#t-numero').value), situacao = $('#t-situacao').value, motivo = ($('#t-motivo') || {}).value || '';
+    if (!$('#t-numero').value.trim()) return toast('Informe o número do tubo.');
     if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
     const s = posto();
     tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),

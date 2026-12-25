@@ -193,6 +193,14 @@
       .map(c => c.nome + ': ' + labelStatus(c.status) + (c.valor ? ' (' + c.valor + (c.unidade ? ' ' + c.unidade : '') + ')' : ''));
     return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (nok.length ? ' — ' + nok.join('; ') : '');
   }
+  /* Prefixo do tubo (ex.: "26 4"): número completo sem duplicar se já vier completo. */
+  function numeroCompleto(prefixo, numero) {
+    const pre = txt(prefixo).replace(/\s+/g, ' '), num = txt(numero).replace(/\s+/g, ' ');
+    if (!num) return pre;
+    if (!pre) return num;
+    if (num === pre || num.startsWith(pre + ' ')) return num;
+    return pre + ' ' + num;
+  }
   function labelStatus(s) { return { conforme: 'Conforme', nao_conforme: 'Não conforme', pendente: 'Pendente', nao_aplicavel: 'Não aplicável' }[s] || s; }
   /* Turno novo é só horário; letra só aparece em reports antigos que a têm. */
   function turnoLabel(r) {
@@ -378,5 +386,5 @@
     return L.join('\n');
   }
 
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, REV06 };
 });
