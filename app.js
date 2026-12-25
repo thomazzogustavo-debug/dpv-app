@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v33 · 25/12/2026';
+const APP_VERSION = 'v34 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -24,6 +24,12 @@ const dbKey = () => KEY + ':' + (sessionUser ? sessionUser.id : 'sem-login');
 function normalizarDb(d) {
   if (!d) return d;
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
+  /* v34: Registro no UIM sem número/código — normaliza reports/rascunho
+     antigos preservando situação, observação e descrição. */
+  d.reports.forEach(r => { r.registroUIM = C.normalizarRegistroUIM(r);
+    delete r.numeroUIM; delete r.uimNumero; delete r.uimCodigo; });
+  if (d.rascunho) { d.rascunho.registroUIM = C.normalizarRegistroUIM(d.rascunho);
+    delete d.rascunho.numeroUIM; delete d.rascunho.uimNumero; delete d.rascunho.uimCodigo; }
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
   d.ncs = (d.ncs || []).map(nc => C.normalizeNC(nc));
   /* NC antiga sem número ganha NC-AAAA-NNN na ordem da data, sem apagar nada */
@@ -229,7 +235,7 @@ function novoDraft() {
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
-    registroUIM: { status: '', numero: '', observacao: '', descricao: '' },
+    registroUIM: { status: '', observacao: '', descricao: '' },
     dadosBrutos: '', tubos: [], recebimentos: [], parametros: [],
     materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, consolidarIds: null, salvoEm: null, sync: 'pendente' };
 }
@@ -701,10 +707,10 @@ function registroUIMCard() {
   '<label>Situação<select id="f-uim-status"><option value="">Selecionar…</option>' +
     C.REGISTRO_UIM_OPCOES.map(o => '<option value="' + o.id + '"' +
       (reg.status === o.id ? ' selected' : '') + '>' + o.nome + '</option>').join('') + '</select></label>' +
-  '<label>Número / código do registro<input id="f-uim-numero" value="' + esc(reg.numero) +
-    '" placeholder="Ex.: nº lançado no UIM"></label>' +
   '<label>Observação (opcional)<input id="f-uim-observacao" value="' + esc(reg.observacao) +
-    '" placeholder="Algo relevante sobre o registro"></label></div>' +
+    '" placeholder="' + (reg.status === 'nao_registrado'
+      ? 'Por que não foi registrado no UIM?'
+      : 'Algo relevante sobre o registro') + '"></label></div>' +
   '<label>Descrição p/ UIM<span class="campo-desc">Texto pronto para lançar no UIM, gerado a partir da descrição do posto. Dá para editar depois.</span>' +
   '<textarea id="f-uim-descricao" placeholder="Toque em gerar ou escreva aqui">' + esc(reg.descricao) + '</textarea></label>' +
   '<div class="row"><button type="button" class="preset-sem" id="btn-gerar-descricao-uim">Gerar descrição p/ UIM</button>' +
@@ -982,11 +988,17 @@ function bindMontar() {
     if (achado.dimensoes) { draft.dimensoes = achado.dimensoes; const d = $('#f-dimensoes'); if (d) d.value = achado.dimensoes; }
     persistDraft();
   });
-  [['#f-uim-status','status'],['#f-uim-numero','numero'],
+  [['#f-uim-status','status'],
    ['#f-uim-observacao','observacao'],['#f-uim-descricao','descricao']]
    .forEach(([id, k]) => on(id, k === 'status' ? 'change' : 'input', e => {
      draft.registroUIM = C.normalizarRegistroUIM(draft);
      draft.registroUIM[k] = e.target.value; persistDraft();
+     if (k === 'status') {
+       const obs = $('#f-uim-observacao');
+       if (obs) obs.placeholder = e.target.value === 'nao_registrado'
+         ? 'Por que não foi registrado no UIM?'
+         : 'Algo relevante sobre o registro';
+     }
    }));
   on('#btn-gerar-descricao-uim', 'click', e => {
     e.preventDefault();
@@ -2024,6 +2036,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v31</b> — Não conformidade na estrutura completa: classificação Minor/NC, Severidade/Ocorrência/Detecção, tubos afetados com PQL, fotos próprias e PDF padrão.</li>' +
     '<li><b>25/12/2026 · v32</b> — Fotos em armazenamento maior com medidor de espaço, pacote de estrutura oficial compartilhável e senhas com reset/recuperação.</li>' +
     '<li><b>25/12/2026 · v33</b> — Botões e alvos de toque maiores para uso com luva e sol forte, navegação mais visível no celular e este registro de marcos.</li>' +
+    '<li><b>25/12/2026 · v34</b> — Registro no UIM sem número/código: situação, observação e descrição p/ UIM.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +

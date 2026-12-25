@@ -236,9 +236,9 @@
   const txt = v => String(v == null ? '' : v).trim();
   const trunc = (v, n) => { const t = txt(v).replace(/\s+/g, ' '); return t.length > (n || 90) ? t.slice(0, (n || 90) - 1) + '…' : t; };
   const plural = (n, um, muitos) => n + ' ' + (n === 1 ? um : muitos);
-  /* Registro no UIM do report (não confundir com o nº de uma NC isolada).
-     Reports antigos sem o campo continuam válidos: status vazio cai no
-     comportamento anterior (NC lançada/rascunho/não informado). */
+  /* Registro no UIM do report: situação, observação e descrição p/ UIM.
+     Sem número/código (decisão do Gustavo); dados antigos com número são
+     normalizados sem exibir esse número, preservando observação/descrição. */
   const REGISTRO_UIM_OPCOES = [
     { id: 'registrado', nome: 'Registrado' },
     { id: 'nao_registrado', nome: 'Não registrado' },
@@ -258,19 +258,17 @@
     else status = '';
     return {
       status,
-      numero: txt(o.numero || o.codigo || o.numeroUIM || r.numeroUIM || r.uimNumero || r.uimCodigo),
       observacao: txt(o.observacao || o.obs || r.uimObservacao),
       descricao: txt(o.descricao || o.descricaoUIM || r.descricaoUIM)
     };
   }
   function registroUIMInfo(r, ncs) {
     const reg = normalizarRegistroUIM(r);
-    const numero = reg.numero;
     const obs = reg.observacao ? ' Observação: ' + reg.observacao.replace(/[.\s]+$/, '') + '.' : '';
     let info;
     if (reg.status === 'registrado') info = {
-      texto: numero ? 'Registrado nº ' + numero : 'Registrado', tom: 'verde', categoria: 'Registrado',
-      detalhe: 'Registro no UIM: realizado' + (numero ? ' nº ' + numero : '') + '.' + obs };
+      texto: 'Registrado', tom: 'verde', categoria: 'Registrado',
+      detalhe: 'Registro no UIM: realizado.' + obs };
     else if (reg.status === 'nao_registrado') info = {
       texto: 'Não registrado', tom: 'marrom', categoria: 'Não registrado',
       detalhe: 'Registro no UIM: não registrado neste report.' + obs };
@@ -280,7 +278,7 @@
     else info = {
       texto: 'Não informado', tom: 'marrom', categoria: 'Não informado',
       detalhe: 'Registro no UIM: não informado neste report.' + obs };
-    return Object.assign({}, reg, info, { numero: numero || reg.numero });
+    return Object.assign({}, reg, info);
   }
   function sectionState(r, id, ctx) {
     r = r || {}; ctx = ctx || {};
@@ -358,8 +356,6 @@
     } else if (id === 'uim') {
       const reg = normalizarRegistroUIM(r);
       if (!reg.status) faltando.push('selecionar Registrado, Não registrado ou Não aplicável');
-      if (reg.status === 'registrado' && !reg.numero)
-        faltando.push('informar o número/código do registro no UIM');
       resumo = reg.status ? registroUIMInfo(r).texto +
         (reg.observacao ? ' — ' + trunc(reg.observacao, 60) : '') : '';
     } else if (id === 'fotos') {
@@ -536,9 +532,9 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','numero_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro']];
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro']];
     reports.forEach(r => { const uim = registroUIMInfo(r);
-      const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.numero, uim.observacao];
+      const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.observacao];
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
         rows.push(base.concat(['', '', '', c.nome, c.valor || '', c.unidade || '', c.status ? labelStatus(c.status) : ''])));
       else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '']))); });
