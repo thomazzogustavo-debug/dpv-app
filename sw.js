@@ -1,5 +1,5 @@
 /* DPV service worker — network-first: online sempre busca a versão nova; cache só p/ offline. */
-const CACHE = 'dpv-app-v35';
+const CACHE = 'dpv-app-v36';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'dpv-core.js', 'dpv-auth.js',
   'sync-adapter.js', 'dpv-pdf.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon.svg'];
 self.addEventListener('install', e => {

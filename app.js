@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v35 · 25/12/2026';
+const APP_VERSION = 'v36 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -12,6 +12,8 @@ function loadAuth() {
 }
 let authStore = loadAuth(), sessionUser = null;
 function saveAuth() { try { localStorage.setItem(AUTH_KEY, JSON.stringify(authStore)); } catch (e) {} }
+/* v36: pendentes antigos entram como Verificador; admin inicial preservado. */
+if (A.liberarPendentes(authStore)) saveAuth();
 async function sha256(texto) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -2142,11 +2144,12 @@ function renderSobre() {
     '<li><b>25/12/2026 · v33</b> — Botões e alvos de toque maiores para uso com luva e sol forte, navegação mais visível no celular e este registro de marcos.</li>' +
     '<li><b>25/12/2026 · v34</b> — Registro no UIM sem número/código: situação, observação e descrição p/ UIM.</li>' +
     '<li><b>25/12/2026 · v35</b> — Rápidos da auditoria: data local do turno, último posto lembrado, aviso de calibração, filtros na Consulta, lixeira recuperável e backup datado com lembrete.</li>' +
+    '<li><b>25/12/2026 · v36</b> — Acesso direto nesta fase: cadastro novo entra como Verificador, sem aprovação pendente; administradores existentes e gestão de usuários preservados.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
     'É proibida a cópia, distribuição, modificação ou uso deste aplicativo, no todo ou em parte, sem autorização prévia e expressa do autor. ' +
-    'O acesso é pessoal e concedido mediante aprovação.</p></div>';
+    'Nesta fase, verificadores entram com cadastro direto como Verificador; quando o DPV estiver no sistema da fábrica, o acesso poderá ser revisto.</p></div>';
 }
 /* ---------- boot ---------- */
 function renderAll() { renderMontar(); renderHistorico(); renderNC(); renderConsulta(); renderCadastros(); renderSync(); renderUsuarios(); renderSobre(); }
@@ -2201,7 +2204,10 @@ function renderAuth(modo, msg) {
   if (primeiro && modo !== 'troca-obrigatoria') modo = 'admin';
   const areas = C.seedStructure().map(a => a.nome);
   let html = '<div class="card auth"><h2>DPV — acesso</h2>' +
-    '<p class="hint">Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>. Acesso pessoal, mediante aprovação.</p>';
+    '<p class="hint">Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>.</p>' +
+    '<p><b>Fase atual:</b> todos os verificadores podem se cadastrar e entrar ' +
+    'direto, com perfil <b>Verificador</b> e sem aprovação pendente. Quando o ' +
+    'aplicativo estiver no sistema da fábrica, o acesso poderá ser revisto.</p>';
   if (msg) html += '<div class="' + (msg.ok ? 'ok' : 'err') + '">' + esc(msg.texto) + '</div>';
   if (modo === 'admin') {
     html += '<p>Primeiro acesso neste aparelho: <b>' + esc(A.ADMIN_INICIAL) + '</b>, administrador inicial, ' +
@@ -2212,16 +2218,15 @@ function renderAuth(modo, msg) {
       '<label>Confirmar senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
       '<div class="row"><button class="act" id="a-criar-admin">Criar administrador e entrar</button></div>';
   } else if (modo === 'cadastro') {
-    html += '<p>Solicite seu cadastro. Ele fica <b>pendente</b>, sem acesso às telas de trabalho, até ' +
-      'Gustavo ou o supervisor da sua área aprovar.</p><div class="grid">' +
+    html += '<p>Crie seu cadastro e entre direto como <b>Verificador</b>, ' +
+      'sem aprovação pendente nesta fase.</p><div class="grid">' +
       '<label>Nome completo<input id="a-nome" autocomplete="name"></label>' +
       '<label>Usuário (login)<input id="a-login" autocomplete="username"></label>' +
       '<label>Matrícula<input id="a-matricula"></label>' +
       '<label>Área<select id="a-area">' + areas.map(n => '<option>' + esc(n) + '</option>').join('') + '</select></label>' +
-      '<label>Classificação<select id="a-role">' + A.ROLES.map(r => '<option>' + r + '</option>').join('') + '</select></label>' +
       '<label>Senha (mín. 8 caracteres)<input type="password" id="a-senha" autocomplete="new-password"></label>' +
       '<label>Confirmar senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
-      '<div class="row"><button class="act" id="a-cadastrar">Solicitar cadastro</button>' +
+      '<div class="row"><button class="act" id="a-cadastrar">Criar cadastro e entrar</button>' +
       '<button class="ghost" id="a-ir-login">Já tenho acesso</button></div>';
   } else if (modo === 'recuperar') {
     html += '<p>Recupere o acesso com seu <b>código de recuperação pessoal</b> ' +
@@ -2244,9 +2249,9 @@ function renderAuth(modo, msg) {
     html += '<div class="grid"><label>Usuário<input id="a-login" autocomplete="username"></label>' +
       '<label>Senha<input type="password" id="a-senha" autocomplete="current-password"></label></div>' +
       '<div class="row"><button class="act" id="a-entrar">Entrar</button>' +
-      '<button class="ghost" id="a-ir-cadastro">Solicitar cadastro</button>' +
+      '<button class="ghost" id="a-ir-cadastro">Criar cadastro</button>' +
       '<button class="ghost" id="a-ir-recuperar">Esqueci minha senha</button></div>' +
-      '<p class="hint">Depois de aprovado e logado uma vez, o aplicativo funciona offline neste aparelho.</p>';
+      '<p class="hint">Depois de entrar uma vez, o aplicativo funciona offline neste aparelho.</p>';
   }
   html += '<p class="direitos">© Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
     'Cópia, distribuição ou uso sem autorização do autor são proibidos.</p></div>';
@@ -2289,12 +2294,12 @@ function renderAuth(modo, msg) {
   on('#a-cadastrar', async () => {
     const senha = val('#a-senha');
     const r = A.register(authStore, { nome: val('#a-nome'), login: val('#a-login'),
-      matricula: val('#a-matricula'), area: val('#a-area'), role: val('#a-role'),
+      matricula: val('#a-matricula'), area: val('#a-area'),
       senha, confirmacao: val('#a-conf') }, () => '');
     if (!r.ok) return renderAuth('cadastro', { ok: false, texto: r.erro });
     const u = A.findByLogin(authStore, val('#a-login'));
     u.senhaHash = await sha256(u.salt + '|' + senha); saveAuth();
-    renderAuth('login', { ok: true, texto: 'Cadastro solicitado e pendente de aprovação. Avise Gustavo ou o supervisor da sua área; depois de aprovado, faça login aqui.' });
+    entrar(r.user);
   });
   on('#a-entrar', async () => {
     const u = A.findByLogin(authStore, val('#a-login'));
@@ -2338,11 +2343,11 @@ function renderUsuarios() {
           '<p class="hint">Informe a senha temporária à pessoa pessoalmente; ' +
           'no próximo acesso ela define uma senha só dela.</p>'
         : '')) + '</div>';
-  el.innerHTML = '<div class="card"><h2>Usuários e aprovações</h2>' +
-    '<p class="hint">Cadastro novo fica pendente e sem acesso até Gustavo (administrador) ou um supervisor (gestor) aprovar. ' +
+  el.innerHTML = '<div class="card"><h2>Usuários</h2>' +
+    '<p class="hint">Nesta fase, cadastro novo entra direto como Verificador, sem aprovação pendente. ' +
+    'O administrador pode promover, desativar/reativar e redefinir senhas aqui. ' +
     'Classificações: Verificador, Gestor e Administrador — só o administrador concede Administrador.</p>' +
-    '<h3>Aguardando aprovação (' + pend.length + ')</h3>' +
-    (pend.map(linha).join('') || '<p class="hint">Nenhuma solicitação pendente neste aparelho.</p>') +
+    (pend.length ? '<h3>Aguardando aprovação (' + pend.length + ')</h3>' + pend.map(linha).join('') : '') +
     '<h3>Usuários</h3>' + outros.map(linha).join('') + '</div>';
   const agir = r => { if (!r.ok) return toast(r.erro); saveAuth(); renderUsuarios(); toast('Atualizado.'); };
   el.querySelectorAll('[data-aprovar]').forEach(b => b.onclick = () =>

@@ -1,4 +1,4 @@
-/* DPV — autenticação local (login, cadastro pendente e aprovação).
+/* DPV — autenticação local (login e cadastro direto como Verificador nesta fase).
    Sem senha padrão: o administrador inicial define a senha no primeiro acesso.
    Senhas nunca são guardadas em texto puro: guarda-se salt + hash SHA-256.
    Limitação honesta: isto é uma trava de acesso no aparelho; a proteção real
@@ -50,17 +50,34 @@
     const nome = String(dados.nome || '').trim(), login = String(dados.login || '').trim();
     if (!nome) return { ok: false, erro: 'Informe seu nome completo.' };
     if (!login) return { ok: false, erro: 'Informe um usuário (login).' };
-    if (findByLogin(store, login)) return { ok: false, erro: 'Este usuário já está cadastrado. Faça login ou aguarde aprovação.' };
-    if (!ROLES.includes(dados.role)) return { ok: false, erro: 'Escolha a classificação: Verificador, Gestor ou Administrador.' };
+    if (findByLogin(store, login)) return { ok: false, erro: 'Este usuário já está cadastrado. Faça login.' };
     const erro = validateSenha(dados.senha, dados.confirmacao);
     if (erro) return { ok: false, erro };
     const s = salt();
+    /* Fase atual (v36): todo cadastro novo entra direto como Verificador,
+       sem aprovação pendente. Gestor/Administrador só por promoção do
+       administrador na gestão de usuários; quando o DPV entrar no sistema
+       da fábrica, o acesso poderá ser revisto. */
+    const agora = new Date().toISOString();
     const user = { id: uid(), nome, login, matricula: String(dados.matricula || '').trim(),
-      area: String(dados.area || '').trim(), role: dados.role, status: 'pendente', inicial: false,
-      salt: s, senhaHash: hashFn(dados.senha, s), criadoEm: new Date().toISOString(),
-      aprovadoPor: null, aprovadoEm: null };
+      area: String(dados.area || '').trim(), role: 'Verificador', status: 'aprovado', inicial: false,
+      salt: s, senhaHash: hashFn(dados.senha, s), criadoEm: agora,
+      aprovadoPor: 'cadastro direto (fase atual)', aprovadoEm: agora };
     store.users.push(user);
     return { ok: true, user: publicUser(user) };
+  }
+  /* Migração v36: cadastros antigos ainda pendentes são liberados como
+     Verificador. Administradores/gestores existentes, rejeitados e
+     desativados não são tocados. Retorna quantos foram liberados. */
+  function liberarPendentes(store) {
+    let n = 0;
+    (store.users || []).forEach(u => {
+      if (u.status !== 'pendente') return;
+      u.role = 'Verificador'; u.status = 'aprovado';
+      u.aprovadoPor = 'cadastro direto (fase atual)';
+      u.aprovadoEm = new Date().toISOString(); n++;
+    });
+    return n;
   }
   function login(store, loginNome, senha, hashFn) {
     const u = findByLogin(store, loginNome);
@@ -180,5 +197,5 @@
     return { ok: true, user: publicUser(u) };
   }
   return { ROLES, ADMIN_INICIAL, emptyStore, hasAdmin, findByLogin, publicUser,
-           createAdmin, register, login, canApprove, approve, reject, setRole, setStatus, resetSenhaAdmin, trocarSenha, definirCodigoRecuperacao, recuperarComCodigo };
+           createAdmin, register, liberarPendentes, login, canApprove, approve, reject, setRole, setStatus, resetSenhaAdmin, trocarSenha, definirCodigoRecuperacao, recuperarComCodigo };
 });
