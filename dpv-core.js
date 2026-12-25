@@ -12,7 +12,13 @@
     'Dimensional': [['Luminosidade','lux'],['Visual do Revestimento',''],['Espessura do Adesivo Híbrido','µm'],['Sobreposição do Adesivo','mm'],['Espessura do Primer','µm'],['Espessura Total do Revestimento','mm'],['Visual do Rough Coat',''],['Rugosidade do Rough Coat','µm'],['Temperatura Após Resfriamento','°C']],
     'Holiday': [['Visual do Revestimento',''],['Ensaio de Holiday','kV'],['Magnetismo Residual','G']],
     'Saída de Fábrica': [['Luminosidade','lux'],['Visual do Cutback',''],['FBE Tail','mm'],['FBE Tail + Aço Escovado','mm'],['Ângulo do Chanfro','°'],['Ângulo do Bisel','°'],['Limpeza Interna',''],['Chapelona Interna',''],['End Seal Tape','mm'],['Marcação Externa',''],['Tipagem',''],['Etiquetas','']],
-    'Ensaios de Linha': [['Aderência a Temperatura Ambiente',''],['Aderência a Temperatura Elevada',''],['Impacto',''],['V-Cut',''],['X-Cut','']],
+    /* Ensaios do Rev. 06: postos próprios, checklist vazio p/ cadastrar depois */
+    'Aderência': [],
+    'Aderência Metro a Metro': [],
+    'Aderência Pulloff': [],
+    'Impacto': [],
+    'V-Cut': [],
+    'X-Cut': [],
     'Extrusora': [['Velocidade de Avanço do Tubo','m/min'],['Visual da Aplicação',''],['Tensão do Forno de Indução I','V'],['Tensão do Forno de Indução II','V'],['Temperatura do Primer','°C'],['Temperatura do Adesivo','°C'],['Temperatura do PE/PP','°C'],['Qtd de Pistolas do Primer','un'],['Intercoat Time','s']]
   };
   const item = a => ({ nome: a[0], unidade: a[1] || '' });
@@ -60,6 +66,8 @@
      com posto/inspeções — cada equipe cadastra do seu jeito. */
   const COFI_ITEMS_PRESET = [['Corpo do tubo / danos',''],['Cutback','mm'],['Bisel',''],['Marcações internas',''],['Marcações externas',''],['Etiquetas',''],['Tampões',''],['Sujeira / limpeza','']];
   const RECEB_ITEMS_PRESET = [['Certificado / documentos',''],['Identificação e lote',''],['Quantidade conferida',''],['Integridade da embalagem',''],['Validade (quando aplicável)',''],['Inspeção visual','']];
+  const ENSAIOS_LINHA_PRESET = [['Aderência a Temperatura Ambiente',''],['Aderência a Temperatura Elevada',''],['Impacto',''],['V-Cut',''],['X-Cut','']];
+  const ENSAIOS_REV06 = ['Aderência','Aderência Metro a Metro','Aderência Pulloff','Impacto','V-Cut','X-Cut'];
   const ROTULOS_PLANTA = { recebimento: 'Local de recebimento', cofi: 'Pátio / Berço / PQL' };
   /* Rótulo do nível "planta" por área/report: COFI trabalha em pátio/berço/PQL,
      Recebimento em local cadastrado pela equipe, demais em planta. */
@@ -106,6 +114,23 @@
         else st.tipo = tipoPosto(st);
         st.semTubos = st.tipo === 'parametros';
       }));
+      /* v29: Rev. 06 sem 'Ensaios de Linha' preset — entram os ensaios como
+         postos próprios de checklist vazio. Uma vez só (ensaiosV29): posto
+         editado/manual fica, e excluir um ensaio depois não o traz de volta. */
+      if (ar.id === 'revestimento') ar.plantas.forEach(pl => {
+        if (!pl || pl.ensaiosV29) return;
+        if (!(pl.id === 'rev-06' || /rev\.?\s*06/i.test(pl.nome || ''))) return;
+        pl.postos = pl.postos || [];
+        const idx = pl.postos.findIndex(st => postoPreset(st, ['Ensaios de Linha'], ENSAIOS_LINHA_PRESET, 'tubos') && !st.tipoEditado);
+        let pos = idx >= 0 ? idx : pl.postos.findIndex(st => st && st.nome === 'Extrusora');
+        if (idx >= 0) pl.postos.splice(idx, 1);
+        if (pos < 0) pos = pl.postos.length;
+        const existentes = new Set(pl.postos.map(st => chaveTexto(st && st.nome)));
+        const novos = ENSAIOS_REV06.filter(nome => !existentes.has(chaveTexto(nome)))
+          .map(nome => station(nome, []));
+        pl.postos.splice(pos, 0, ...novos);
+        pl.ensaiosV29 = true;
+      });
       if (ar.id !== 'recebimento' && ar.id !== 'cofi') return;
       ar.rotuloPlanta = ROTULOS_PLANTA[ar.id]; ar.plantaManual = true;
       ar.plantas = ar.plantas.filter(pl => {
@@ -140,7 +165,7 @@
         { id: 'scon-2', nome: 'SCON 2', postos: [] },
         { id: 'solda-conectores', nome: 'Solda de Conectores', postos: [] } ] },
       { id: 'revestimento', nome: 'Revestimento', supervisor: 'Carlos H. Monteiro', plantas: [
-        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', postos: Object.keys(REV06).map(p => station(p, REV06[p], p === 'Extrusora' ? { semTubos: true, tipo: 'parametros' } : {})) },
+        { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', ensaiosV29: true, postos: Object.keys(REV06).map(p => station(p, REV06[p], p === 'Extrusora' ? { semTubos: true, tipo: 'parametros' } : {})) },
         { id: 'pps', nome: 'Revestimento Térmico (PPS)', postos: [] },
         { id: 'rev-10', nome: 'Revestimento Interno (Rev. 10)', postos: [] },
         { id: 'cwc', nome: 'Revestimento Concreto (CWC)', postos: [] },

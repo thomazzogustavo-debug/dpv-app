@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v28 · 25/12/2026';
+const APP_VERSION = 'v29 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
