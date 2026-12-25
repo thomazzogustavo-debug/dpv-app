@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v24 · 25/12/2026';
+const APP_VERSION = 'v25 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -57,7 +57,9 @@ function novoDraft() {
   return { id: uid(), areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica',
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
-    ocorrencias: '', paradas: '', seguranca: '', pendencias: '', dadosBrutos: '', tubos: [], recebimentos: [],
+    ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
+    registroUIM: { status: '', numero: '', observacao: '', descricao: '' },
+    dadosBrutos: '', tubos: [], recebimentos: [],
     materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, consolidarIds: null, salvoEm: null, sync: 'pendente' };
 }
 function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
@@ -267,8 +269,12 @@ function relatorioHtml(r, completo) {
   h += secaoFlash('6', 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
   h += secaoFlash('7', 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
     bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
-  h += secaoFlash('8', 'REGISTRO NO UIM', '#000099',
-    '<p class="flash-uim"><span class="flash-icone i-pendente">!</span> ' + esc(m.uimDetalhe) + '</p>');
+  if (m.uimDetalhe) h += secaoFlash('8', 'REGISTRO NO UIM', '#000099',
+    '<p class="flash-uim" style="color:' + TOM_CSS[m.uimTom] + '"><span class="flash-icone ' +
+    (m.uimStatus === 'registrado' ? 'i-conforme' : m.uimStatus === 'nao_aplicavel' ? 'i-nao_aplicavel' : 'i-pendente') + '">' +
+    (m.uimStatus === 'registrado' ? '✓' : m.uimStatus === 'nao_aplicavel' ? '—' : '!') + '</span> ' +
+    esc(m.uimDetalhe) + '</p>' +
+    (m.uimDescricao ? '<p class="flash-justificado">' + esc(m.uimDescricao).replace(/\n/g, '<br>') + '</p>' : ''));
   if (m.fotos.length) h += secaoFlash('9', 'FOTOS', '#cc0066',
     '<div class="flash-fotos">' + m.fotos.map(f =>
       '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
@@ -371,10 +377,31 @@ function renderMontar() {
   campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
   campo('pendencias', 'Pendências (passagem de turno)') + '</div>') : '') +
 
+  (vis.uim ? secaoCard('uim', num(), 'Registro no UIM', registroUIMCard()) : '') +
+
   (vis.fotos ? secaoCard('fotos', num(), 'Evidências — Fotos (até 12)', fotosCard()) : '') +
 
   secaoCard('salvar', num(), 'Salvar e enviar', secaoFinalHtml());
   bindMontar();
+}
+
+/* Registro no UIM: seção própria e discreta, antes das evidências. */
+function registroUIMCard() {
+  draft.registroUIM = C.normalizarRegistroUIM(draft);
+  const reg = draft.registroUIM;
+  return '<p class="hint">Informe se este report já foi lançado no UIM. Isso alimenta o cartão e a seção 8 do relatório.</p>' +
+  '<div class="grid">' +
+  '<label>Situação<select id="f-uim-status"><option value="">Selecionar…</option>' +
+    C.REGISTRO_UIM_OPCOES.map(o => '<option value="' + o.id + '"' +
+      (reg.status === o.id ? ' selected' : '') + '>' + o.nome + '</option>').join('') + '</select></label>' +
+  '<label>Número / código do registro<input id="f-uim-numero" value="' + esc(reg.numero) +
+    '" placeholder="Ex.: nº lançado no UIM"></label>' +
+  '<label>Observação (opcional)<input id="f-uim-observacao" value="' + esc(reg.observacao) +
+    '" placeholder="Algo relevante sobre o registro"></label></div>' +
+  '<label>Descrição p/ UIM<span class="campo-desc">Texto pronto para lançar no UIM, gerado a partir da descrição do posto. Dá para editar depois.</span>' +
+  '<textarea id="f-uim-descricao" placeholder="Toque em gerar ou escreva aqui">' + esc(reg.descricao) + '</textarea></label>' +
+  '<div class="row"><button type="button" class="preset-sem" id="btn-gerar-descricao-uim">Gerar descrição p/ UIM</button>' +
+  '<button type="button" class="ghost" id="btn-copiar-descricao-uim">Copiar descrição p/ UIM</button></div>';
 }
 
 /* Evidências: um botão só abre o seletor nativo do iPhone (Fototeca/Tirar Foto/Escolher Arquivos),
@@ -552,6 +579,32 @@ function bindMontar() {
     if (achado.cliente) { draft.cliente = achado.cliente; const c = $('#f-cliente'); if (c) c.value = achado.cliente; }
     if (achado.dimensoes) { draft.dimensoes = achado.dimensoes; const d = $('#f-dimensoes'); if (d) d.value = achado.dimensoes; }
     persistDraft();
+  });
+  [['#f-uim-status','status'],['#f-uim-numero','numero'],
+   ['#f-uim-observacao','observacao'],['#f-uim-descricao','descricao']]
+   .forEach(([id, k]) => on(id, k === 'status' ? 'change' : 'input', e => {
+     draft.registroUIM = C.normalizarRegistroUIM(draft);
+     draft.registroUIM[k] = e.target.value; persistDraft();
+   }));
+  on('#btn-gerar-descricao-uim', 'click', e => {
+    e.preventDefault();
+    const ta = $('#f-uim-descricao'); if (!ta) return;
+    const r = reportDoDraft();
+    const ncs = (db.ncs || []).filter(nc => nc.data === r.data && nc.posto === r.posto && nc.planta === r.planta);
+    const gerada = String(draft.descricao || '').trim() || C.gerarDescricaoPosto(r, ncs);
+    if (!gerada) return toast('Preencha a descrição do posto ou lance tubos primeiro.');
+    const atual = ta.value.trim();
+    if (atual && atual !== gerada && !confirm('Substituir a descrição p/ UIM atual pela descrição do posto? O texto manual será apagado.')) return;
+    draft.registroUIM = C.normalizarRegistroUIM(draft);
+    ta.value = gerada; draft.registroUIM.descricao = gerada; persistDraft();
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.focus(); toast('Descrição p/ UIM gerada.');
+  });
+  on('#btn-copiar-descricao-uim', 'click', e => {
+    e.preventDefault();
+    const texto = ($('#f-uim-descricao') || {}).value || '';
+    if (!texto.trim()) return toast('Gere ou escreva a descrição p/ UIM primeiro.');
+    copiar(texto, 'Descrição p/ UIM copiada.');
   });
   on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
     tocarSecao('materiaPrima'); draft.materiasPrimas.push({ tipo, lote: $('#mp-lote').value.trim(), fabricante: $('#mp-fab').value.trim(),
@@ -959,8 +1012,10 @@ function imprimirNC(nc) {
 
 /* ---------- Histórico / Consulta ---------- */
 function reportCard(r) {
+  const uim = C.registroUIMInfo(r, ncsDoReport(r));
   return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) + ' — ' + esc(r.planta) + ' / ' + esc(r.posto) +
-    ' <span class="hint">(' + (r.tubos || []).length + ' tubos · ' + esc(r.verificador || '') + ' · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
+    ' <span class="hint">(' + (r.tubos || []).length + ' tubos · ' + esc(r.verificador || '') +
+    ' · UIM: ' + esc(uim.texto) + ' · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
     '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
     '<div class="row"><button class="ghost" data-pdf-leve="' + r.id + '">PDF leve</button>' +
     '<button class="ghost" data-pdf="' + r.id + '">PDF completo</button>' +
@@ -997,15 +1052,17 @@ function renderConsulta() {
   el.innerHTML = '<div class="card"><h2>Consulta e Análise</h2>' +
     '<div class="grid"><label>Área<select id="c-area"><option value="">Todas</option>' +
     db.estrutura.map(a => '<option' + (a.nome === areaF ? ' selected' : '') + '>' + esc(a.nome) + '</option>').join('') + '</select></label>' +
-    '<label>Buscar (tubo, projeto, verificador…)<input id="c-busca" value="' + esc(el.dataset.busca || '') + '"></label></div>' +
+    '<label>Buscar (tubo, projeto, verificador, UIM…)<input id="c-busca" value="' + esc(el.dataset.busca || '') + '"></label></div>' +
     '<div class="kpis" style="margin-top:14px">' +
     [['Reports', s.reports], ['Tubos', s.tubos], ['Liberados', s.porSituacao['Liberado'] || 0],
      ['Pendentes', s.porSituacao['Pendente'] || 0], ['Reprovados', s.porSituacao['Reprovado'] || 0],
-     ['Sucateados', s.porSituacao['Sucateado'] || 0], ['Recebimentos', s.recebimentos]]
+     ['Sucateados', s.porSituacao['Sucateado'] || 0], ['Recebimentos', s.recebimentos],
+     ['UIM registrados', s.uimRegistrados || 0]]
      .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
     '<h3>Tubos por situação</h3>' + barras(s.porSituacao) +
     '<h3>Reports por área</h3>' + barras(s.porArea) +
     '<h3>Reports por planta</h3>' + barras(s.porPlanta) +
+    '<h3>Reports por Registro no UIM</h3>' + barras(s.porUIM) +
     '<div class="row"><button class="ghost" id="c-csv">Baixar CSV de tubos</button></div></div>' +
     '<div class="card"><h2>Reports</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
   $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
@@ -1134,6 +1191,7 @@ function entrar(user) {
   db = load(); draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
   draft.turno = ''; /* rascunho novo/antigo em andamento passa a usar só horário */
   draft.secoesConcluidas = draft.secoesConcluidas || {};
+  draft.registroUIM = C.normalizarRegistroUIM(draft);
   if (!draft.verificador) draft.verificador = user.nome;
   mostrarApp(true); renderAll();
   toast('Bem-vindo, ' + user.nome + '.');

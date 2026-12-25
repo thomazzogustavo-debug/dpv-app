@@ -381,12 +381,20 @@
       bullets(m.seguranca, CORES.verdeEscuro);
       secao('7', 'PENDÊNCIAS / PASSAGEM DE TURNO', CORES.roxo);
       bullets(m.pendencias.length ? m.pendencias : ['Sem pendências.'], CORES.roxo);
-      secao('8', 'REGISTRO NO UIM', CORES.azul);
-      ensure(30);
-      op({ t:'circle', x:MX + 8, y:y + 8, r:8, fill:CORES.laranja });
-      texto('!', MX + 8 - measure('!', 'bold', 11) / 2, y + 2.5, 'bold', 11, CORES.branco);
-      texto(m.uimDetalhe, MX + 24, y + 2, 'bold', 10.5, CORES.marrom);
-      y += 34;
+      if (m.uimDetalhe) {
+        secao('8', 'REGISTRO NO UIM', CORES.azul);
+        const corUIM = tomCor(m.uimTom);
+        const simboloUIM = m.uimStatus === 'registrado' ? '✓'
+          : m.uimStatus === 'nao_aplicavel' ? '—' : '!';
+        ensure(30);
+        op({ t:'circle', x:MX + 8, y:y + 8, r:8,
+          fill: m.uimStatus === 'nao_aplicavel' ? '#e2e8f0' : corUIM });
+        texto(simboloUIM, MX + 8 - measure(simboloUIM, 'bold', 11) / 2, y + 2.5,
+          'bold', 11, m.uimStatus === 'nao_aplicavel' ? CORES.cinzaAzul : CORES.branco);
+        paragrafo(m.uimDetalhe, { x:MX + 24, font:'bold', color:corUIM, after:4 });
+        if (m.uimDescricao) paragrafo(m.uimDescricao, { justify:true, after:6 });
+        y += 8;
+      }
       if (m.fotos.length) {
         secao('9', 'FOTOS', CORES.magenta, 215 + (m.assinatura && m.fotos.length <= 2 ? 80 : 0));
         const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;

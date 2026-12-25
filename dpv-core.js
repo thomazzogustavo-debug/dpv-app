@@ -93,6 +93,7 @@
     { id: 'instrumentos', nome: 'Instrumentos do posto' },
     { id: 'tubos', nome: 'Tubos / recebimentos' },
     { id: 'resumo', nome: 'Resumo e descrição' },
+    { id: 'uim', nome: 'Registro no UIM' },
     { id: 'fotos', nome: 'Fotos' },
     { id: 'salvar', nome: 'Salvar e enviar', essencial: true }
   ];
@@ -122,6 +123,59 @@
   const txt = v => String(v == null ? '' : v).trim();
   const trunc = (v, n) => { const t = txt(v).replace(/\s+/g, ' '); return t.length > (n || 90) ? t.slice(0, (n || 90) - 1) + '…' : t; };
   const plural = (n, um, muitos) => n + ' ' + (n === 1 ? um : muitos);
+  /* Registro no UIM do report (não confundir com o nº de uma NC isolada).
+     Reports antigos sem o campo continuam válidos: status vazio cai no
+     comportamento anterior (NC lançada/rascunho/não informado). */
+  const REGISTRO_UIM_OPCOES = [
+    { id: 'registrado', nome: 'Registrado' },
+    { id: 'nao_registrado', nome: 'Não registrado' },
+    { id: 'nao_aplicavel', nome: 'Não aplicável' }
+  ];
+  const chaveUIM = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim().toLowerCase().replace(/[\s-]+/g, '_');
+  function normalizarRegistroUIM(r) {
+    r = r || {};
+    const bruto = r.registroUIM;
+    const o = bruto && typeof bruto === 'object' ? bruto : {};
+    let status = chaveUIM(o.status || o.situacao || (typeof bruto === 'string' ? bruto : '') ||
+      r.registroUIMStatus || r.uimStatus || '');
+    if (['registrado','realizado','lancado','sim'].includes(status)) status = 'registrado';
+    else if (['nao_registrado','nao_realizado','nao_lancado','pendente','nao'].includes(status)) status = 'nao_registrado';
+    else if (['nao_aplicavel','na','n_a'].includes(status)) status = 'nao_aplicavel';
+    else status = '';
+    return {
+      status,
+      numero: txt(o.numero || o.codigo || o.numeroUIM || r.numeroUIM || r.uimNumero || r.uimCodigo),
+      observacao: txt(o.observacao || o.obs || r.uimObservacao),
+      descricao: txt(o.descricao || o.descricaoUIM || r.descricaoUIM)
+    };
+  }
+  function registroUIMInfo(r, ncs) {
+    const reg = normalizarRegistroUIM(r);
+    const numerosNC = [...new Set((ncs || []).map(nc => txt(nc && nc.numeroUIM)).filter(Boolean))];
+    const numero = reg.numero || (reg.status === 'registrado' ? numerosNC.join(', ') : '');
+    const obs = reg.observacao ? ' Observação: ' + reg.observacao.replace(/[.\s]+$/, '') + '.' : '';
+    let info;
+    if (reg.status === 'registrado') info = {
+      texto: numero ? 'Registrado nº ' + numero : 'Registrado', tom: 'verde', categoria: 'Registrado',
+      detalhe: 'Registro no UIM: realizado' + (numero ? ' nº ' + numero : '') + '.' + obs };
+    else if (reg.status === 'nao_registrado') info = {
+      texto: 'Não registrado', tom: 'marrom', categoria: 'Não registrado',
+      detalhe: 'Registro no UIM: não registrado neste report.' + obs };
+    else if (reg.status === 'nao_aplicavel') info = {
+      texto: 'Não aplicável', tom: 'cinza', categoria: 'Não aplicável',
+      detalhe: 'Registro no UIM: não aplicável a este report.' + obs };
+    else if (numerosNC.length) info = {
+      texto: 'Registrado nº ' + numerosNC.join(', '), tom: 'verde', categoria: 'Registrado',
+      detalhe: 'Registro no UIM: realizado nº ' + numerosNC.join(', ') + '.' + obs };
+    else if ((ncs || []).length) info = {
+      texto: 'Rascunho p/ UIM', tom: 'marrom', categoria: 'Rascunho p/ UIM',
+      detalhe: 'Registro no UIM: rascunho de não conformidade preparado para lançamento.' + obs };
+    else info = {
+      texto: 'Não informado', tom: 'marrom', categoria: 'Não informado',
+      detalhe: 'Registro no UIM: não informado neste report.' + obs };
+    return Object.assign({}, reg, info, { numero: numero || reg.numero });
+  }
   function sectionState(r, id, ctx) {
     r = r || {}; ctx = ctx || {};
     const faltando = []; let resumo = '';
@@ -183,6 +237,13 @@
         ['ocorrências', r.ocorrencias], ['paradas', r.paradas], ['segurança', r.seguranca], ['pendências', r.pendencias]]
         .filter(([, v]) => txt(v)).map(([k]) => k);
       resumo = partes.length ? partes.join(', ') + (txt(r.resumo) ? ' — ' + trunc(r.resumo, 80) : '') : '';
+    } else if (id === 'uim') {
+      const reg = normalizarRegistroUIM(r);
+      if (!reg.status) faltando.push('selecionar Registrado, Não registrado ou Não aplicável');
+      if (reg.status === 'registrado' && !reg.numero)
+        faltando.push('informar o número/código do registro no UIM');
+      resumo = reg.status ? registroUIMInfo(r).texto +
+        (reg.observacao ? ' — ' + trunc(reg.observacao, 60) : '') : '';
     } else if (id === 'fotos') {
       const fotos = r.fotos || [];
       if (!fotos.length) faltando.push('adicionar ao menos uma foto (ou oculte a seção se não for usar)');
@@ -217,10 +278,13 @@
     return erros;
   }
   function summarize(reports) {
-    const s = { reports: reports.length, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, pendencias: 0, recebimentos: 0 };
+    const s = { reports: reports.length, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, porUIM: {}, uimRegistrados: 0, pendencias: 0, recebimentos: 0 };
     reports.forEach(r => {
       s.porArea[r.area] = (s.porArea[r.area] || 0) + 1;
       s.porPlanta[r.planta] = (s.porPlanta[r.planta] || 0) + 1;
+      const uim = registroUIMInfo(r);
+      s.porUIM[uim.categoria] = (s.porUIM[uim.categoria] || 0) + 1;
+      if (uim.categoria === 'Registrado') s.uimRegistrados++;
       (r.tubos || []).forEach(t => { s.tubos++; s.porSituacao[t.situacao || 'Sem situação'] = (s.porSituacao[t.situacao || 'Sem situação'] || 0) + 1; if (t.situacao === 'Pendente') s.pendencias++; });
       s.recebimentos += (r.recebimentos || []).length;
     });
@@ -330,14 +394,20 @@
     if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
     if (sectionVisible(r, 'resumo')) { sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
+    if (sectionVisible(r, 'uim')) {
+      const uim = registroUIMInfo(r);
+      sec('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
+      if (uim.descricao) sec('Descrição p/ UIM', uim.descricao);
+    }
     if (sectionVisible(r, 'fotos') && (r.fotos || []).length) L.push('', b + 'Fotos:' + b + ' ' + r.fotos.length + ' foto(s) no PDF completo.');
     L.push('', 'DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia.');
     return L.join('\n');
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','posto','verificador','projeto','cliente','dimensoes','tubo','situacao','motivo']];
-    reports.forEach(r => (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', t.numero, t.situacao, t.motivo])));
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','posto','verificador','projeto','cliente','dimensoes','registro_uim','numero_uim','observacao_uim','tubo','situacao','motivo']];
+    reports.forEach(r => { const uim = registroUIMInfo(r);
+      (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.numero, uim.observacao, t.numero, t.situacao, t.motivo])); });
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
@@ -633,6 +703,11 @@
           (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
       if (sectionVisible(r, 'resumo')) { linha('Impactos', r.impactos); linha('Ocorrências', r.ocorrencias);
         linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
+      if (sectionVisible(r, 'uim')) {
+        const uim = registroUIMInfo(r);
+        linha('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
+        if (uim.descricao) linha('Descrição p/ UIM', uim.descricao);
+      }
       if (sectionVisible(r, 'fotos') && (r.fotos || []).length)
         H.push('<p style="margin:10px 0 0"><b>Fotos:</b> ' + r.fotos.length + ' foto(s) no PDF completo.</p>');
       H.push('<p style="margin:14px 0 0;color:#666;font-size:12px">DPV — desenvolvido por Gustavo Thomazzo Garcia.</p></div>');
@@ -737,15 +812,7 @@
     const comOcorrencia = vis('resumo') && !ehSemRegistro(r.ocorrencias);
     const comPendencia = pendentesTubos.length > 0 ||
       (vis('resumo') && !ehSemRegistro(r.pendencias));
-    const ncLancadas = ncs.filter(nc => txt(nc.numeroUIM));
-    const uim = ncLancadas.length
-      ? { texto: 'Registrado nº ' + ncLancadas.map(nc => txt(nc.numeroUIM)).join(', '), tom: 'verde',
-          detalhe: 'Registro no UIM: realizado nº ' + ncLancadas.map(nc => txt(nc.numeroUIM)).join(', ') + '.' }
-      : ncs.length
-        ? { texto: 'Rascunho p/ UIM', tom: 'marrom',
-            detalhe: 'Registro no UIM: rascunho de não conformidade preparado para lançamento.' }
-        : { texto: 'Não informado', tom: 'marrom',
-            detalhe: 'Registro no UIM: não informado neste report.' };
+    const uim = registroUIMInfo(r, ncs);
     /* verificações: matriz tubo x item, como no flash report */
     const itensNomes = [];
     tubos.forEach(t => (t.checklist || []).forEach(c => {
@@ -826,13 +893,15 @@
     return {
       titulo: 'FLASH REPORT', subtitulo: 'Verificação e Controle',
       data, turno, campos,
-      status: vis('resumo') ? [
-        { rotulo: 'OCORRÊNCIAS', valor: comOcorrencia ? 'Com ocorrência' : 'Sem ocorrências',
-          tom: comOcorrencia ? 'vermelho' : 'verde' },
-        { rotulo: 'PENDÊNCIAS', valor: comPendencia ? 'Com pendências' : 'Sem pendências',
-          tom: comPendencia ? 'marrom' : 'verde' },
-        { rotulo: 'REGISTRO NO UIM', valor: uim.texto, tom: uim.tom }
-      ] : [],
+      status: [
+        ...(vis('resumo') ? [
+          { rotulo: 'OCORRÊNCIAS', valor: comOcorrencia ? 'Com ocorrência' : 'Sem ocorrências',
+            tom: comOcorrencia ? 'vermelho' : 'verde' },
+          { rotulo: 'PENDÊNCIAS', valor: comPendencia ? 'Com pendências' : 'Sem pendências',
+            tom: comPendencia ? 'marrom' : 'verde' }
+        ] : []),
+        ...(vis('uim') ? [{ rotulo: 'REGISTRO NO UIM', valor: uim.texto, tom: uim.tom }] : [])
+      ],
       resumo: vis('resumo') ? (txt(r.resumo) || resumoFrase(r)) : '',
       materiaPrima: vis('materiaPrima') ? (r.materiasPrimas || []).map(m => ({
         tipo: txt(m.tipo), lote: txt(m.lote), fabricante: txt(m.fabricante),
@@ -863,10 +932,11 @@
       descricao: vis('resumo') ? bullets(r.descricao) : [],
       ocorrencias, paradasImpactos,
       seguranca: vis('resumo') ? bullets(r.seguranca) : [],
-      pendencias, uimDetalhe: uim.detalhe,
+      pendencias, registroUIM: uim, uimDetalhe: vis('uim') ? uim.detalhe : '',
+      uimDescricao: vis('uim') ? uim.descricao : '', uimTom: uim.tom, uimStatus: uim.status,
       assinatura: txt(r.verificador), fotos,
       fotosTotal: vis('fotos') ? (r.fotos || []).length : 0, completo
     };
   }
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06 };
 });
