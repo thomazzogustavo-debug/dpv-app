@@ -752,7 +752,9 @@
     const fotos = (Array.isArray(raw.fotos) ? raw.fotos : []).slice(0, 12).map(f =>
       typeof f === 'string' ? { src: f, legenda: '', associacao: '' }
         : { src: (f && (f.src || f.dataUrl)) || '', legenda: txt(f && f.legenda),
-            associacao: txt(f && f.associacao) }).filter(f => f.src);
+            associacao: txt(f && f.associacao),
+            ...(f && f.fotoId ? { fotoId: String(f.fotoId) } : {}) })
+      .filter(f => f.src || f.fotoId);
     Object.assign(nc, {
       id: raw.id || '', numero: /^NC-\d{4}-\d+$/.test(txt(raw.numero)) ? txt(raw.numero) : '',
       classificacao: NC_CLASSIFICACOES[raw.classificacao] ? raw.classificacao : 'nao_resolvida_nc',
@@ -1376,5 +1378,226 @@
     });
     return linhas;
   }
-  return { seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha };
+  /* ---------- Fotos fora do JSON (IndexedDB) ----------
+     Em memória a foto continua {fotoId, src(data URL), legenda}: relatório,
+     PDF e backup não mudam. Ao persistir, o src das fotos já confirmadas no
+     IndexedDB sai do JSON do localStorage (fica só a referência fotoId);
+     na abertura, hidratarFotos devolve o src. Sem IndexedDB, nada é
+     extraído e tudo continua como antes (fallback localStorage). */
+  const cloneJson = x => JSON.parse(JSON.stringify(x == null ? null : x));
+  function recipientesFotos(db) {
+    if (!db || typeof db !== 'object') return [];
+    return [db.rascunho].concat(db.reports || [], db.ncs || [], [db.ncRascunho])
+      .filter(r => r && Array.isArray(r.fotos));
+  }
+  function fotoComoObjeto(f) {
+    if (typeof f === 'string') return { src: f, legenda: '' };
+    const o = { src: (f && (f.src || f.dataUrl)) || '', legenda: txt(f && f.legenda) };
+    if (f && f.fotoId) o.fotoId = String(f.fotoId);
+    if (f && f.associacao) o.associacao = txt(f.associacao);
+    return o;
+  }
+  /* Garante fotoId em toda foto com src e devolve as únicas {id, src} p/ gravar. */
+  function registrarFotos(db, gerarId) {
+    const unicas = new Map();
+    recipientesFotos(db).forEach(r => {
+      r.fotos = r.fotos.map(f0 => {
+        const f = fotoComoObjeto(f0);
+        if (f.src && !f.fotoId && gerarId) f.fotoId = String(gerarId());
+        if (f.fotoId && f.src && !unicas.has(f.fotoId)) unicas.set(f.fotoId, f.src);
+        return f;
+      }).filter(f => f.src || f.fotoId);
+    });
+    return [...unicas.entries()].map(([id, src]) => ({ id, src }));
+  }
+  function coletarIdsFotos(db) {
+    const ids = new Set();
+    recipientesFotos(db).forEach(r => r.fotos.forEach(f0 => {
+      const f = fotoComoObjeto(f0); if (f.fotoId) ids.add(f.fotoId);
+    }));
+    return [...ids];
+  }
+  /* Cópia p/ persistir: src removido só das fotos confirmadas fora do JSON.
+     Foto ainda não confirmada continua inline — nunca se perde evidência. */
+  function extrairFotosParaPersistir(db, idsConfirmados) {
+    const copia = cloneJson(db) || {};
+    const ok = idsConfirmados instanceof Set ? idsConfirmados : new Set(idsConfirmados || []);
+    recipientesFotos(copia).forEach(r => {
+      r.fotos = r.fotos.map(f0 => {
+        const f = fotoComoObjeto(f0);
+        if (f.fotoId && ok.has(f.fotoId)) f.src = '';
+        return f;
+      });
+    });
+    return copia;
+  }
+  function hidratarFotos(db, mapa) {
+    let hidratadas = 0; const faltando = [];
+    recipientesFotos(db).forEach(r => {
+      r.fotos = r.fotos.map(f0 => {
+        const f = fotoComoObjeto(f0);
+        if (!f.src && f.fotoId) {
+          if (mapa && mapa[f.fotoId]) { f.src = mapa[f.fotoId]; hidratadas++; }
+          else if (!faltando.includes(f.fotoId)) faltando.push(f.fotoId);
+        }
+        return f;
+      });
+    });
+    return { hidratadas, faltando };
+  }
+  const bytesDataUrl = src => Math.round(String(src || '').length * 0.75);
+  function estimarEspaco(o) {
+    o = o || {};
+    const jsonBytes = +o.jsonBytes || 0, fotosBytes = +o.fotosBytes || 0;
+    const total = jsonBytes + fotosBytes;
+    const quota = +o.quota || 0, uso = +o.uso || 0;
+    let percentual = null, nivel = 'ok';
+    if (quota > 0) {
+      percentual = Math.min(100, Math.round(100 * Math.max(uso, total) / quota));
+      nivel = percentual >= 90 ? 'critico' : percentual >= 75 ? 'atencao' : 'ok';
+    }
+    /* O JSON continua no localStorage (~5 MB): mesmo com fotos fora,
+       ele sozinho não pode encostar no teto. */
+    if (jsonBytes >= 4 * 1024 * 1024) nivel = 'critico';
+    else if (jsonBytes >= 3 * 1024 * 1024 && nivel === 'ok') nivel = 'atencao';
+    if (o.modoFotos !== 'indexeddb' && total >= 4 * 1024 * 1024) nivel = 'critico';
+    else if (o.modoFotos !== 'indexeddb' && total >= 3 * 1024 * 1024 && nivel === 'ok') nivel = 'atencao';
+    return { jsonBytes, fotosBytes, total, quota, percentual, nivel,
+      aviso: nivel === 'critico'
+        ? 'Espaço quase cheio neste aparelho: exporte o backup e apague reports antigos com fotos.'
+        : nivel === 'atencao'
+          ? 'Espaço enchendo neste aparelho: vale exportar o backup em breve.'
+          : '' };
+  }
+
+  /* ---------- Pacote de estrutura oficial ----------
+     Áreas/plantas/postos/checklists/tipos/seções p/ distribuir a estrutura
+     oficial entre aparelhos. NUNCA leva reports, NCs nem usuários. */
+  const PACOTE_ESTRUTURA_TIPO = 'dpv-estrutura-oficial';
+  function sanitizarEstrutura(estrutura) {
+    return (Array.isArray(estrutura) ? estrutura : []).filter(ar => ar && txt(ar.nome)).map(ar => ({
+      id: txt(ar.id) || slug(ar.nome), nome: txt(ar.nome), supervisor: txt(ar.supervisor),
+      ...(ar.rotuloPlanta ? { rotuloPlanta: txt(ar.rotuloPlanta) } : {}),
+      ...(ar.plantaManual ? { plantaManual: true } : {}),
+      plantas: (ar.plantas || []).filter(pl => pl && txt(pl.nome)).map(pl => ({
+        id: txt(pl.id) || slug(pl.nome), nome: txt(pl.nome),
+        ...(pl.vernizV30 ? { vernizV30: true } : {}),
+        postos: (pl.postos || []).filter(st => st && txt(st.nome)).map(st => ({
+          id: txt(st.id) || slug(st.nome), nome: txt(st.nome),
+          tipo: tipoPosto(st), semTubos: tipoPosto(st) === 'parametros', tipoEditado: true,
+          itens: (st.itens || []).filter(it => it && txt(it.nome))
+            .map(it => ({ nome: txt(it.nome), unidade: txt(it.unidade) }))
+        }))
+      }))
+    }));
+  }
+  function pacoteEstrutura(db, meta) {
+    meta = meta || {};
+    return { tipo: PACOTE_ESTRUTURA_TIPO, versaoPacote: 1,
+      exportadoEm: meta.exportadoEm || new Date().toISOString(),
+      exportadoPor: txt(meta.exportadoPor), appVersao: txt(meta.appVersao),
+      estrutura: sanitizarEstrutura(db && db.estrutura),
+      secoesConfig: cloneJson((db && db.secoesConfig) || {}) };
+  }
+  function validarPacoteEstrutura(p) {
+    if (!p || typeof p !== 'object') return { ok: false, erro: 'Arquivo inválido.' };
+    if (p.tipo !== PACOTE_ESTRUTURA_TIPO)
+      return { ok: false, erro: 'Este arquivo não é um pacote de estrutura do DPV.' };
+    if (!Array.isArray(p.estrutura) || !p.estrutura.length)
+      return { ok: false, erro: 'Pacote sem estrutura.' };
+    return { ok: true };
+  }
+  const chaveNome = s => slug(s);
+  const acharPorIdOuNome = (lista, ref) => (lista || []).find(x => x.id === ref.id) ||
+    (lista || []).find(x => chaveNome(x.nome) === chaveNome(ref.nome)) || null;
+  function analisarPacoteEstrutura(estruturaAtual, pacote, secoesAtual) {
+    const v = validarPacoteEstrutura(pacote);
+    if (!v.ok) return v;
+    const atual = sanitizarEstrutura(estruturaAtual);
+    const r = { ok: true, novasAreas: 0, novasPlantas: 0, novosPostos: 0, novosItens: 0,
+      areasExistentes: 0, postosExistentes: 0, conflitos: [], secoesNovas: 0,
+      totalAreas: 0, totalPlantas: 0, totalPostos: 0, totalItens: 0 };
+    sanitizarEstrutura(pacote.estrutura).forEach(arP => {
+      r.totalAreas++;
+      const ar = acharPorIdOuNome(atual, arP);
+      if (!ar) r.novasAreas++; else {
+        r.areasExistentes++;
+        if (arP.supervisor && ar.supervisor && arP.supervisor !== ar.supervisor)
+          r.conflitos.push('Supervisor de ' + ar.nome + ': aparelho “' + ar.supervisor +
+            '”, pacote “' + arP.supervisor + '” (mantido o do aparelho).');
+      }
+      arP.plantas.forEach(plP => {
+        r.totalPlantas++;
+        const pl = ar ? acharPorIdOuNome(ar.plantas, plP) : null;
+        if (!pl) r.novasPlantas++;
+        plP.postos.forEach(stP => {
+          r.totalPostos++; r.totalItens += stP.itens.length;
+          const st = pl ? acharPorIdOuNome(pl.postos, stP) : null;
+          if (!st) { r.novosPostos++; r.novosItens += stP.itens.length; return; }
+          r.postosExistentes++;
+          if (tipoPosto(st) !== stP.tipo)
+            r.conflitos.push('Tipo de ' + stP.nome + ': aparelho “' + tipoPosto(st) +
+              '”, pacote “' + stP.tipo + '” (mantido o do aparelho).');
+          const vistos = new Set(st.itens.map(it => chaveNome(it.nome)));
+          stP.itens.forEach(it => { if (!vistos.has(chaveNome(it.nome))) r.novosItens++; });
+        });
+      });
+    });
+    const secAtual = secoesAtual || {};
+    Object.entries(pacote.secoesConfig || {}).forEach(([k, o]) => {
+      if (!o || typeof o !== 'object') return;
+      Object.keys(o).forEach(id => {
+        if (!secAtual[k] || typeof secAtual[k][id] !== 'boolean') r.secoesNovas++;
+      });
+    });
+    return r;
+  }
+  /* Mescla sem duplicar e sem apagar nada do aparelho: o que já existe
+     prevalece (nome, supervisor, tipo, itens); o pacote só acrescenta. */
+  function mesclarPacoteEstrutura(estruturaAtual, pacote, secoesAtual) {
+    const analise = analisarPacoteEstrutura(estruturaAtual, pacote, secoesAtual);
+    if (!analise.ok) return analise;
+    const estrutura = sanitizarEstrutura(estruturaAtual);
+    const idUnico = (lista, base) => {
+      let id = base || 'item', n = 2;
+      while (lista.some(x => x.id === id)) id = base + '-' + (n++);
+      return id;
+    };
+    sanitizarEstrutura(pacote.estrutura).forEach(arP => {
+      let ar = acharPorIdOuNome(estrutura, arP);
+      if (!ar) {
+        ar = { id: idUnico(estrutura, arP.id), nome: arP.nome, supervisor: arP.supervisor, plantas: [] };
+        if (arP.rotuloPlanta) ar.rotuloPlanta = arP.rotuloPlanta;
+        if (arP.plantaManual) ar.plantaManual = true;
+        estrutura.push(ar);
+      } else if (!ar.supervisor && arP.supervisor) ar.supervisor = arP.supervisor;
+      ar.plantas = ar.plantas || [];
+      arP.plantas.forEach(plP => {
+        let pl = acharPorIdOuNome(ar.plantas, plP);
+        if (!pl) { pl = { id: idUnico(ar.plantas, plP.id), nome: plP.nome, postos: [] };
+          if (plP.vernizV30) pl.vernizV30 = true; ar.plantas.push(pl); }
+        pl.postos = pl.postos || [];
+        plP.postos.forEach(stP => {
+          let st = acharPorIdOuNome(pl.postos, stP);
+          if (!st) {
+            st = { id: idUnico(pl.postos, stP.id), nome: stP.nome, tipo: stP.tipo,
+              semTubos: stP.tipo === 'parametros', tipoEditado: true, itens: [] };
+            pl.postos.push(st);
+          }
+          st.itens = mergeChecklist(st.itens, stP.itens).itens;
+        });
+      });
+    });
+    const secoesConfig = cloneJson(secoesAtual || {});
+    Object.entries(pacote.secoesConfig || {}).forEach(([k, o]) => {
+      if (!o || typeof o !== 'object') return;
+      secoesConfig[k] = secoesConfig[k] || {};
+      Object.entries(o).forEach(([id, val]) => {
+        if (typeof val === 'boolean' && typeof secoesConfig[k][id] !== 'boolean')
+          secoesConfig[k][id] = val;
+      });
+    });
+    return { ok: true, estrutura, secoesConfig, analise };
+  }
+  return { seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura };
 });

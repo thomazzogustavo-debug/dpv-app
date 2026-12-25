@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v31 · 25/12/2026';
+const APP_VERSION = 'v32 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -50,10 +50,172 @@ function load() {
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
 let db = null, draft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
-    checklistDestino = null, checklistTexto = '';
+    checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null;
+
+/* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
+   Em memória tudo continua igual (src em data URL). Ao salvar, foto já
+   confirmada no IndexedDB sai do JSON do localStorage e fica só a
+   referência; foto ainda não confirmada continua inline — evidência nunca
+   some. Sem IndexedDB (navegador antigo/erro), fallback: tudo no
+   localStorage, como antes. */
+let fotosConfirmadas = new Set(), fotosBytesPorId = new Map(), modoFotos = 'local',
+    filaFotos = Promise.resolve(), espacoAtual = null, avisoEspacoNivel = '', ultimoMedidor = 0;
+const gerarFotoId = () => (sessionUser ? sessionUser.id : 'sem-login') + ':' + uid() +
+  Math.random().toString(36).slice(2, 8);
+function idbAbrir() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('sem IndexedDB'));
+    const req = indexedDB.open('dpv-fotos-v1', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('fotos', { keyPath: 'id' });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbOperacao(modo, fn) {
+  const idb = await idbAbrir();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = idb.transaction('fotos', modo);
+      const store = tx.objectStore('fotos');
+      let resultado;
+      try { resultado = fn(store); } catch (e) { return reject(e); }
+      tx.oncomplete = () => resolve(resultado && resultado._valor !== undefined ? resultado._valor : resultado);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transação abortada'));
+    });
+  } finally { idb.close(); }
+}
+const idbGravar = lista => idbOperacao('readwrite', store => {
+  lista.forEach(f => store.put({ id: f.id, src: f.src }));
+});
+function idbLer(ids) {
+  if (!ids.length) return Promise.resolve({});
+  return idbOperacao('readonly', store => {
+    const caixa = { _valor: {} };
+    ids.forEach(id => {
+      const req = store.get(id);
+      req.onsuccess = () => { if (req.result && req.result.src) caixa._valor[id] = req.result.src; };
+    });
+    return caixa;
+  });
+}
+const idbChaves = () => idbOperacao('readonly', store => {
+  const caixa = { _valor: [] };
+  const req = store.getAllKeys();
+  req.onsuccess = () => { caixa._valor = req.result || []; };
+  return caixa;
+});
+const idbApagar = ids => idbOperacao('readwrite', store => ids.forEach(id => store.delete(id)));
+/* Grava e relê: só marca confirmada a foto que voltou idêntica do IndexedDB. */
+async function gravarEConfirmarFotos(lista) {
+  const pendentes = lista.filter(f => !fotosConfirmadas.has(f.id));
+  if (!pendentes.length) return true;
+  try {
+    await idbGravar(pendentes);
+    const mapa = await idbLer(pendentes.map(f => f.id));
+    let todas = true;
+    pendentes.forEach(f => {
+      if (mapa[f.id] === f.src) {
+        fotosConfirmadas.add(f.id);
+        fotosBytesPorId.set(f.id, C.bytesDataUrl(f.src));
+      } else todas = false;
+    });
+    if (fotosConfirmadas.size) modoFotos = 'indexeddb';
+    return todas;
+  } catch (e) { modoFotos = 'local'; return false; }
+}
+function persistirJson() {
+  if (!db) return;
+  try {
+    const json = JSON.stringify(C.extrairFotosParaPersistir(db, fotosConfirmadas));
+    localStorage.setItem(dbKey(), json);
+    atualizarEspaco(json.length);
+  } catch (e) {
+    toast('Aparelho cheio: exporte o backup e apague reports antigos com fotos.');
+    atualizarEspaco();
+  }
+}
 function save() {
-  try { localStorage.setItem(dbKey(), JSON.stringify(db)); }
-  catch (e) { toast('Aparelho cheio: exporte o backup.'); }
+  if (!db) return;
+  const novas = C.registrarFotos(db, gerarFotoId)
+    .filter(f => !fotosConfirmadas.has(f.id));
+  persistirJson();
+  if (novas.length && window.indexedDB) {
+    filaFotos = filaFotos.then(async () => {
+      if (await gravarEConfirmarFotos(novas)) persistirJson();
+    }).catch(() => {});
+  }
+}
+/* Abertura: hidrata fotos referenciadas, migra as inline antigas p/ o
+   IndexedDB, confirma relendo, e só então enxuga o JSON. Limpa órfãs do
+   próprio usuário. Qualquer falha mantém o comportamento anterior. */
+async function prepararFotosDoDb() {
+  fotosConfirmadas = new Set(); fotosBytesPorId = new Map(); modoFotos = 'local';
+  if (!db || !window.indexedDB) return;
+  try {
+    const ids = C.coletarIdsFotos(db);
+    const mapa = await idbLer(ids);
+    const { faltando } = C.hidratarFotos(db, mapa);
+    Object.entries(mapa).forEach(([id, src]) => {
+      fotosConfirmadas.add(id); fotosBytesPorId.set(id, C.bytesDataUrl(src));
+    });
+    if (fotosConfirmadas.size) modoFotos = 'indexeddb';
+    if (faltando.length) toast(faltando.length + ' foto(s) não encontradas neste aparelho.');
+    const inline = C.registrarFotos(db, gerarFotoId);
+    if (await gravarEConfirmarFotos(inline)) persistirJson();
+    /* órfãs: fotos deste usuário que nenhum report/NC/rascunho referencia */
+    const referenciadas = new Set(C.coletarIdsFotos(db));
+    const prefixo = (sessionUser ? sessionUser.id : 'sem-login') + ':';
+    const orfas = (await idbChaves()).filter(id =>
+      String(id).startsWith(prefixo) && !referenciadas.has(id));
+    if (orfas.length) { await idbApagar(orfas); orfas.forEach(id => fotosBytesPorId.delete(id)); }
+  } catch (e) { modoFotos = 'local'; }
+  atualizarEspaco();
+}
+const fmtMB = bytes => (bytes / 1048576).toFixed(bytes >= 10485760 ? 0 : 1).replace('.', ',') + ' MB';
+async function atualizarEspaco(jsonBytesConhecido) {
+  /* medidor no máximo a cada 2 s: salvar rascunho a cada tecla não pode pesar */
+  const agora = Date.now();
+  if (jsonBytesConhecido !== undefined && agora - ultimoMedidor < 2000 && espacoAtual) return espacoAtual;
+  ultimoMedidor = agora;
+  let jsonBytes = jsonBytesConhecido;
+  if (jsonBytes === undefined) {
+    try { jsonBytes = (localStorage.getItem(dbKey()) || '').length; } catch (e) { jsonBytes = 0; }
+  }
+  const referenciadas = db ? C.coletarIdsFotos(db) : [];
+  const fotosBytes = referenciadas.reduce((soma, id) => soma + (fotosBytesPorId.get(id) || 0), 0);
+  let quota = 0, uso = 0;
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const est = await navigator.storage.estimate();
+      quota = est.quota || 0; uso = est.usage || 0;
+    }
+  } catch (e) {}
+  espacoAtual = C.estimarEspaco({ jsonBytes, fotosBytes, quota, uso, modoFotos });
+  espacoAtual.qtdFotos = referenciadas.length;
+  const el = document.querySelector('#medidor-espaco');
+  if (el) el.innerHTML = medidorEspacoHtml();
+  if (espacoAtual.nivel !== 'ok' && espacoAtual.nivel !== avisoEspacoNivel) {
+    avisoEspacoNivel = espacoAtual.nivel;
+    toast(espacoAtual.aviso);
+  } else if (espacoAtual.nivel === 'ok') avisoEspacoNivel = '';
+  return espacoAtual;
+}
+function medidorEspacoHtml() {
+  const e = espacoAtual;
+  if (!e) return '<p class="hint">Medindo espaço…</p>';
+  const pct = e.percentual !== null ? e.percentual
+    : Math.min(100, Math.round(100 * e.jsonBytes / (5 * 1048576)));
+  const cor = e.nivel === 'critico' ? '#c1270b' : e.nivel === 'atencao' ? '#b26a00' : '#006633';
+  return '<div class="medidor" role="img" aria-label="Espaço usado: ' + pct + '%">' +
+    '<span style="width:' + Math.max(2, pct) + '%;background:' + cor + '"></span></div>' +
+    '<p class="hint"><b>' + fmtMB(e.total) + '</b> neste aparelho — dados ' + fmtMB(e.jsonBytes) +
+    ' · fotos ' + fmtMB(e.fotosBytes) + ' (' + (e.qtdFotos || 0) + ' foto(s) referenciada(s))' +
+    (e.quota ? ' · limite estimado do navegador ' + fmtMB(e.quota) + ' (' + pct + '%)' : '') +
+    '.<br>' + (modoFotos === 'indexeddb'
+      ? 'Fotos guardadas no IndexedDB, fora do limite pequeno do cadastro local.'
+      : 'IndexedDB indisponível aqui: fotos continuam no armazenamento local (limite pequeno).') +
+    (e.aviso ? '<br><b>' + esc(e.aviso) + '</b>' : '') + '</p>';
 }
 let toastTimer = null;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.title = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200); }
@@ -913,7 +1075,8 @@ function bindMontar() {
   document.querySelectorAll('[data-foto-legenda]').forEach(inp =>
     inp.addEventListener('input', () => {
       const i = +inp.dataset.fotoLegenda, atual = draft.fotos[i];
-      draft.fotos[i] = { src: fotoSrc(atual), legenda: inp.value };
+      draft.fotos[i] = { src: fotoSrc(atual), legenda: inp.value,
+        ...(atual && atual.fotoId ? { fotoId: atual.fotoId } : {}) };
       tocarSecao('fotos'); persistDraft();
     }));
   document.querySelectorAll('[data-delmp],[data-delinsp],[data-delinst],[data-deltubo],[data-delrec],[data-delfoto]')
@@ -1450,7 +1613,8 @@ function bindNC() {
     i.addEventListener('input', () => {
       const f = ncDraft.fotos[+i.dataset.ncFotoLegenda];
       ncDraft.fotos[+i.dataset.ncFotoLegenda] =
-        { src: fotoSrc(f), legenda: i.value, associacao: (f && f.associacao) || ncDraft.item || '' };
+        { src: fotoSrc(f), legenda: i.value, associacao: (f && f.associacao) || ncDraft.item || '',
+          ...(f && f.fotoId ? { fotoId: f.fotoId } : {}) };
       persistNcDraft();
     }));
   document.querySelectorAll('[data-nc-foto-remover]').forEach(b => b.onclick = () => {
@@ -1669,6 +1833,15 @@ function renderCadastros() {
           : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')
         : '<p class="hint">sem ' + esc(C.rotuloPlanta(ar).toLowerCase()) +
           ' e sem postos pré-cadastrados — a equipe cadastra manualmente ao montar o primeiro report</p>')).join('') + '</div>' +
+    '<div class="card"><h2>Estrutura oficial (compartilhar entre aparelhos)</h2>' +
+    '<p class="hint">Exporte áreas, plantas/locais, postos, checklists, tipos e seções ' +
+    'num arquivo JSON e importe nos outros aparelhos: todo mundo trabalha com a mesma ' +
+    'estrutura. O pacote <b>não leva reports, NCs nem usuários</b>. Importar mostra uma ' +
+    'prévia e mescla sem duplicar e sem apagar nada deste aparelho.</p>' +
+    '<div class="row"><button class="ghost" id="est-export">Exportar estrutura oficial (JSON)</button>' +
+    '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar estrutura' +
+    '<input type="file" id="est-import" accept=".json,application/json" hidden></label></div>' +
+    '<div id="est-preview">' + estruturaPreviewHtml() + '</div></div>' +
     '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
     (db.inspetores.map(i => esc(i.nome) + (i.matricula ? ' (' + esc(i.matricula) + ')' : '')).join(', ') || '—') + '</p>' +
     '<p><b>Instrumentos:</b> ' + (db.instrumentos.map(i => esc(i.nome) + (i.codigo ? ' ' + esc(i.codigo) : '')).join(', ') || '—') + '</p>' +
@@ -1701,6 +1874,69 @@ function renderCadastros() {
     if (db.secoesConfig) delete db.secoesConfig[cfgKey(el.dataset.escopo || 'area')];
     save(); renderMontar(); renderCadastros(); toast('Ajuste limpo neste nível.');
   };
+  const estExport = $('#est-export');
+  if (estExport) estExport.onclick = () => {
+    const pacote = C.pacoteEstrutura(db, { exportadoPor: sessionUser ? sessionUser.nome : '',
+      appVersao: APP_VERSION });
+    baixar('dpv-estrutura-oficial.json', JSON.stringify(pacote, null, 2), 'application/json');
+    toast('Estrutura oficial exportada.');
+  };
+  const estImport = $('#est-import');
+  if (estImport) estImport.onchange = e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    f.text().then(t => {
+      let pacote;
+      try { pacote = JSON.parse(t); } catch (err) { return toast('Arquivo inválido.'); }
+      const v = C.validarPacoteEstrutura(pacote);
+      if (!v.ok) return toast(v.erro);
+      pacoteEstruturaPendente = pacote;
+      renderCadastros();
+      const prev = $('#est-preview');
+      if (prev) prev.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }).catch(() => toast('Não consegui ler o arquivo.'));
+  };
+  const estConfirmar = $('#est-confirmar');
+  if (estConfirmar) estConfirmar.onclick = () => {
+    const r = C.mesclarPacoteEstrutura(db.estrutura, pacoteEstruturaPendente, db.secoesConfig);
+    if (!r.ok) return toast(r.erro);
+    db.estrutura = r.estrutura; db.secoesConfig = r.secoesConfig;
+    pacoteEstruturaPendente = null;
+    /* contexto do rascunho continua válido? senão volta p/ a primeira área */
+    if (!db.estrutura.some(a => a.id === draft.areaId)) {
+      draft.areaId = db.estrutura[0].id;
+      draft.plantaId = db.estrutura[0].plantas[0] ? db.estrutura[0].plantas[0].id : '';
+      draft.postoId = '';
+    }
+    save(); renderAll();
+    toast('Estrutura mesclada: ' + r.analise.novosPostos + ' posto(s) e ' +
+      r.analise.novosItens + ' item(ns) novos.');
+  };
+  const estCancelar = $('#est-cancelar');
+  if (estCancelar) estCancelar.onclick = () => {
+    pacoteEstruturaPendente = null; renderCadastros(); toast('Importação cancelada.');
+  };
+}
+function estruturaPreviewHtml() {
+  if (!pacoteEstruturaPendente) return '';
+  const a = C.analisarPacoteEstrutura(db.estrutura, pacoteEstruturaPendente, db.secoesConfig);
+  if (!a.ok) return '<div class="err">' + esc(a.erro) + '</div>';
+  const p = pacoteEstruturaPendente;
+  return '<div class="estrutura-previa"><h3>Prévia da importação</h3>' +
+    '<p class="hint">Pacote de ' + esc(p.exportadoPor || '—') +
+    (p.exportadoEm ? ' · ' + esc(String(p.exportadoEm).slice(0, 10).split('-').reverse().join('/')) : '') +
+    (p.appVersao ? ' · ' + esc(p.appVersao) : '') + '. ' +
+    'Total no pacote: ' + a.totalAreas + ' área(s), ' + a.totalPlantas + ' planta(s)/local(is), ' +
+    a.totalPostos + ' posto(s), ' + a.totalItens + ' item(ns) de checklist.</p>' +
+    '<p><b>Entra de novo:</b> ' + a.novasAreas + ' área(s), ' + a.novasPlantas +
+    ' planta(s)/local(is), ' + a.novosPostos + ' posto(s), ' + a.novosItens +
+    ' item(ns) e ' + a.secoesNovas + ' ajuste(s) de seção. ' +
+    'Já existem aqui: ' + a.postosExistentes + ' posto(s) (itens novos são acrescentados, sem duplicar).</p>' +
+    (a.conflitos.length ? '<p class="hint"><b>Conflitos (mantido o deste aparelho):</b><br>' +
+      a.conflitos.map(esc).join('<br>') + '</p>' : '') +
+    '<p class="hint">Nada é apagado e reports/usuários não são tocados.</p>' +
+    '<div class="row"><button class="act" id="est-confirmar">Confirmar mescla</button>' +
+    '<button class="ghost" id="est-cancelar">Cancelar</button></div></div>';
 }
 /* ---------- Sincronização / backup ---------- */
 function renderSync() {
@@ -1714,6 +1950,19 @@ function renderSync() {
     '<div class="card"><h2>Backup deste aparelho</h2><p class="hint">Exporte para guardar ou levar para outro aparelho; importe para restaurar (substitui os dados locais).</p>' +
     '<div class="row"><button class="ghost" id="s-export">Exportar backup (JSON)</button>' +
     '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar backup<input type="file" id="s-import" accept=".json" hidden></label></div></div>' +
+    '<div class="card"><h2>Espaço neste aparelho</h2><div id="medidor-espaco">' +
+    medidorEspacoHtml() + '</div></div>' +
+    '<div class="card"><h2>Minha senha</h2>' +
+    '<p class="hint">Troque sua senha e gere um código de recuperação pessoal ' +
+    '(mostrado uma única vez, vale uma vez). Esqueceu a senha sem código? ' +
+    'O administrador redefine neste aparelho e você troca no próximo acesso. ' +
+    'Nenhuma senha é exibida ou guardada em texto puro.</p>' +
+    '<div class="grid"><label>Senha atual<input type="password" id="ms-atual" autocomplete="current-password"></label>' +
+    '<label>Nova senha (mín. 8)<input type="password" id="ms-nova" autocomplete="new-password"></label>' +
+    '<label>Confirmar nova senha<input type="password" id="ms-conf" autocomplete="new-password"></label></div>' +
+    '<div class="row"><button class="act" id="ms-trocar">Trocar minha senha</button>' +
+    '<button class="ghost" id="ms-codigo">Gerar código de recuperação</button></div>' +
+    '<div id="ms-msg"></div></div>' +
     '<div class="card"><h2>Instalar no celular/tablet</h2><p class="hint">Android/Chrome: menu ⋮ → “Instalar aplicativo” ou “Adicionar à tela inicial”. ' +
     'iPhone/iPad (Safari): Compartilhar → “Adicionar à Tela de Início”. Depois de instalado, funciona offline nos postos e no pátio.</p></div>';
   $('#s-sync').onclick = () => window.DPVSync.adapter.push(db.reports.filter(r => r.sync !== 'sincronizado'))
@@ -1722,8 +1971,38 @@ function renderSync() {
   $('#s-export').onclick = () => baixar('dpv-backup.json', JSON.stringify(db, null, 2), 'application/json');
   $('#s-import').onchange = e => { const f = e.target.files[0]; if (!f) return;
     f.text().then(t => { try { const d = JSON.parse(t); if (!d.estrutura) throw 0;
-      if (confirm('Importar substitui os dados locais. Continuar?')) { db = normalizarDb(d); draft = db.rascunho || novoDraft(); draft.turno = ''; save(); renderAll(); toast('Backup importado.'); } }
+      if (confirm('Importar substitui os dados locais. Continuar?')) { db = normalizarDb(d); draft = db.rascunho || novoDraft(); draft.turno = ''; fotosConfirmadas = new Set(); save(); renderAll(); toast('Backup importado.'); } }
       catch (err) { toast('Arquivo de backup inválido.'); } }); };
+  atualizarEspaco();
+  const msVal = id => { const e = $(id); return e ? e.value : ''; };
+  const msMsg = (ok, texto) => { const e = $('#ms-msg');
+    if (e) e.innerHTML = '<div class="' + (ok ? 'ok' : 'err') + '">' + texto + '</div>'; };
+  $('#ms-trocar').onclick = async () => {
+    const u = authStore.users.find(x => x.id === sessionUser.id);
+    if (u) await prepararHash(msVal('#ms-atual'), u.salt);
+    const r = A.trocarSenha(authStore, sessionUser.id, msVal('#ms-atual'),
+      msVal('#ms-nova'), msVal('#ms-conf'), hashFn);
+    if (!r.ok) return msMsg(false, esc(r.erro));
+    u.senhaHash = await sha256(u.salt + '|' + msVal('#ms-nova'));
+    saveAuth(); msMsg(true, 'Senha trocada.'); toast('Senha trocada.');
+  };
+  $('#ms-codigo').onclick = async () => {
+    const codigo = gerarCodigoRecuperacao();
+    const r = A.definirCodigoRecuperacao(authStore, sessionUser.id, codigo, () => '');
+    if (!r.ok) return msMsg(false, esc(r.erro));
+    const u = authStore.users.find(x => x.id === sessionUser.id);
+    u.recuperacaoHash = await sha256(u.recuperacaoSalt + '|' + codigo);
+    saveAuth();
+    msMsg(true, 'Seu código de recuperação (anote agora, ele não aparece de novo): ' +
+      '<b style="font-size:1.15em;letter-spacing:.06em">' + esc(codigo) + '</b>');
+  };
+}
+function gerarCodigoRecuperacao() {
+  const alfabeto = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const chars = [...bytes].map(b => alfabeto[b % alfabeto.length]).join('');
+  return chars.replace(/(.{4})(?=.)/g, '$1-');
 }
 /* ---------- Sobre o DPV ---------- */
 function renderSobre() {
@@ -1763,11 +2042,14 @@ function mostrarApp(logado) {
   if (logado) { badge.textContent = sessionUser.nome + ' · ' + sessionUser.role; badge.title = badge.textContent; }
   $('#tabbtn-usuarios').hidden = !(logado && A.canApprove(sessionUser));
 }
-function entrar(user) {
+async function entrar(user) {
   rawReview = null; /* revisão de dados brutos nunca é reutilizada ao reabrir */
   sessionUser = user;
+  if (user.trocaObrigatoria) { mostrarApp(false); renderAuth('troca-obrigatoria'); return; }
   try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
-  db = load(); draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
+  db = load();
+  await prepararFotosDoDb();
+  draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
   ncDraft = db.ncRascunho || null; /* rascunho de NC preservado, sem abrir sozinho */
   draft.turno = ''; /* rascunho novo/antigo em andamento passa a usar só horário */
   draft.secoesConcluidas = draft.secoesConcluidas || {};
@@ -1781,12 +2063,13 @@ function sair() {
   if (db && draft) persistDraft();
   if (db) persistNcDraft();
   sessionUser = null; db = null; draft = null; ncDraft = null;
+  fotosConfirmadas = new Set(); fotosBytesPorId = new Map(); pacoteEstruturaPendente = null;
   try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
   mostrarApp(false); renderAuth('login');
 }
 function renderAuth(modo, msg) {
   const el = $('#auth'), primeiro = !A.hasAdmin(authStore);
-  if (primeiro) modo = 'admin';
+  if (primeiro && modo !== 'troca-obrigatoria') modo = 'admin';
   const areas = C.seedStructure().map(a => a.nome);
   let html = '<div class="card auth"><h2>DPV — acesso</h2>' +
     '<p class="hint">Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>. Acesso pessoal, mediante aprovação.</p>';
@@ -1811,11 +2094,29 @@ function renderAuth(modo, msg) {
       '<label>Confirmar senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
       '<div class="row"><button class="act" id="a-cadastrar">Solicitar cadastro</button>' +
       '<button class="ghost" id="a-ir-login">Já tenho acesso</button></div>';
+  } else if (modo === 'recuperar') {
+    html += '<p>Recupere o acesso com seu <b>código de recuperação pessoal</b> ' +
+      '(gerado em “Minha senha”, vale uma vez). Sem código, peça ao administrador ' +
+      'para redefinir sua senha neste aparelho — nenhuma senha é exibida.</p><div class="grid">' +
+      '<label>Usuário<input id="a-login" autocomplete="username"></label>' +
+      '<label>Código de recuperação<input id="a-codigo" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX"></label>' +
+      '<label>Nova senha (mín. 8 caracteres)<input type="password" id="a-senha" autocomplete="new-password"></label>' +
+      '<label>Confirmar nova senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
+      '<div class="row"><button class="act" id="a-recuperar">Recuperar acesso</button>' +
+      '<button class="ghost" id="a-ir-login">Voltar ao login</button></div>';
+  } else if (modo === 'troca-obrigatoria') {
+    html += '<p>Sua senha foi redefinida pelo administrador. ' +
+      '<b>Defina agora uma senha só sua</b> para continuar.</p><div class="grid">' +
+      '<label>Senha temporária<input type="password" id="a-atual" autocomplete="current-password"></label>' +
+      '<label>Nova senha (mín. 8 caracteres)<input type="password" id="a-senha" autocomplete="new-password"></label>' +
+      '<label>Confirmar nova senha<input type="password" id="a-conf" autocomplete="new-password"></label></div>' +
+      '<div class="row"><button class="act" id="a-trocar-obrigatoria">Definir minha senha e entrar</button></div>';
   } else {
     html += '<div class="grid"><label>Usuário<input id="a-login" autocomplete="username"></label>' +
       '<label>Senha<input type="password" id="a-senha" autocomplete="current-password"></label></div>' +
       '<div class="row"><button class="act" id="a-entrar">Entrar</button>' +
-      '<button class="ghost" id="a-ir-cadastro">Solicitar cadastro</button></div>' +
+      '<button class="ghost" id="a-ir-cadastro">Solicitar cadastro</button>' +
+      '<button class="ghost" id="a-ir-recuperar">Esqueci minha senha</button></div>' +
       '<p class="hint">Depois de aprovado e logado uma vez, o aplicativo funciona offline neste aparelho.</p>';
   }
   html += '<p class="direitos">© Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
@@ -1825,6 +2126,28 @@ function renderAuth(modo, msg) {
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   on('#a-ir-cadastro', () => renderAuth('cadastro'));
   on('#a-ir-login', () => renderAuth('login'));
+  on('#a-ir-recuperar', () => renderAuth('recuperar'));
+  on('#a-recuperar', async () => {
+    const u = A.findByLogin(authStore, val('#a-login'));
+    if (u && u.recuperacaoSalt)
+      await prepararHash(val('#a-codigo').trim().toUpperCase(), u.recuperacaoSalt);
+    const r = A.recuperarComCodigo(authStore, val('#a-login'), val('#a-codigo'),
+      val('#a-senha'), val('#a-conf'), hashFn);
+    if (!r.ok) return renderAuth('recuperar', { ok: false, texto: r.erro });
+    u.senhaHash = await sha256(u.salt + '|' + val('#a-senha'));
+    saveAuth();
+    renderAuth('login', { ok: true, texto: 'Acesso recuperado. Faça login com a nova senha e gere um novo código em “Minha senha”.' });
+  });
+  on('#a-trocar-obrigatoria', async () => {
+    if (!sessionUser) return renderAuth('login');
+    const u = authStore.users.find(x => x.id === sessionUser.id);
+    if (u) await prepararHash(val('#a-atual'), u.salt);
+    const r = A.trocarSenha(authStore, sessionUser.id, val('#a-atual'),
+      val('#a-senha'), val('#a-conf'), hashFn);
+    if (!r.ok) return renderAuth('troca-obrigatoria', { ok: false, texto: r.erro });
+    u.senhaHash = await sha256(u.salt + '|' + val('#a-senha'));
+    saveAuth(); entrar(r.user);
+  });
   on('#a-criar-admin', async () => {
     const senha = val('#a-senha');
     /* o núcleo gera o salt; pré-calculamos hashes possíveis via novo salt conhecido */
@@ -1858,26 +2181,37 @@ function renderUsuarios() {
   if (!sessionUser || !A.canApprove(sessionUser)) { el.innerHTML = ''; return; }
   const pend = authStore.users.filter(u => u.status === 'pendente');
   const outros = authStore.users.filter(u => u.status !== 'pendente');
+  const souAdmin = sessionUser.role === 'Administrador';
+  const papeisAprovacao = souAdmin ? A.ROLES : A.ROLES.filter(r => r !== 'Administrador');
   const linha = u => '<div class="tube"><b>' + esc(u.nome) + '</b> <span class="hint">@' + esc(u.login) +
     (u.matricula ? ' · matrícula ' + esc(u.matricula) : '') + (u.area ? ' · ' + esc(u.area) : '') +
     ' · ' + esc(u.role) + ' · ' + esc(u.status) +
     (u.aprovadoPor ? ' · por ' + esc(u.aprovadoPor) : '') + '</span>' +
     (u.status === 'pendente'
       ? '<div class="row"><label>Classificação ao aprovar<select id="role-' + u.id + '">' +
-        A.ROLES.map(r => '<option' + (r === u.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></label>' +
+        papeisAprovacao.map(r => '<option' + (r === u.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></label>' +
         '<button class="act" data-aprovar="' + u.id + '">Aprovar</button>' +
-        '<button class="danger" data-rejeitar="' + u.id + '">Não aprovar</button></div>'
+        '<button class="danger" data-rejeitar="' + u.id + '">Não aprovar</button></div>' +
+        (u.role === 'Administrador' && !souAdmin
+          ? '<p class="hint">Pediu Administrador: só o administrador concede essa classificação.</p>' : '')
       : (!u.inicial && sessionUser.role === 'Administrador'
         ? '<div class="row"><label>Classificação<select id="role-' + u.id + '">' +
           A.ROLES.map(r => '<option' + (r === u.role ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></label>' +
           '<button class="ghost" data-role="' + u.id + '">Salvar classificação</button>' +
           (u.status === 'aprovado'
             ? '<button class="danger" data-desativar="' + u.id + '">Desativar acesso</button>'
-            : '<button class="ghost" data-ativar="' + u.id + '">Reativar acesso</button>') + '</div>'
+            : '<button class="ghost" data-ativar="' + u.id + '">Reativar acesso</button>') + '</div>' +
+          '<div class="row"><label>Senha temporária<input type="password" id="reset-senha-' + u.id +
+          '" autocomplete="new-password" placeholder="mín. 8 caracteres"></label>' +
+          '<label>Confirmar<input type="password" id="reset-conf-' + u.id +
+          '" autocomplete="new-password"></label>' +
+          '<button class="ghost" data-reset-senha="' + u.id + '">Redefinir senha</button></div>' +
+          '<p class="hint">Informe a senha temporária à pessoa pessoalmente; ' +
+          'no próximo acesso ela define uma senha só dela.</p>'
         : '')) + '</div>';
   el.innerHTML = '<div class="card"><h2>Usuários e aprovações</h2>' +
     '<p class="hint">Cadastro novo fica pendente e sem acesso até Gustavo (administrador) ou um supervisor (gestor) aprovar. ' +
-    'Classificações: Verificador, Gestor e Administrador.</p>' +
+    'Classificações: Verificador, Gestor e Administrador — só o administrador concede Administrador.</p>' +
     '<h3>Aguardando aprovação (' + pend.length + ')</h3>' +
     (pend.map(linha).join('') || '<p class="hint">Nenhuma solicitação pendente neste aparelho.</p>') +
     '<h3>Usuários</h3>' + outros.map(linha).join('') + '</div>';
@@ -1892,6 +2226,16 @@ function renderUsuarios() {
     agir(A.setStatus(authStore, sessionUser, b.dataset.desativar, 'desativado')));
   el.querySelectorAll('[data-ativar]').forEach(b => b.onclick = () =>
     agir(A.setStatus(authStore, sessionUser, b.dataset.ativar, 'aprovado')));
+  el.querySelectorAll('[data-reset-senha]').forEach(b => b.onclick = async () => {
+    const senha = ($('#reset-senha-' + b.dataset.resetSenha) || {}).value || '';
+    const conf = ($('#reset-conf-' + b.dataset.resetSenha) || {}).value || '';
+    const r = A.resetSenhaAdmin(authStore, sessionUser, b.dataset.resetSenha, senha, conf, () => '');
+    if (!r.ok) return toast(r.erro);
+    const u = authStore.users.find(x => x.id === b.dataset.resetSenha);
+    u.senhaHash = await sha256(u.salt + '|' + senha);
+    saveAuth(); renderUsuarios();
+    toast('Senha temporária definida para ' + u.nome + '.');
+  });
 }
 function net() { const b = $('#netBadge'); b.textContent = navigator.onLine ? '● online' : '● offline'; b.title = (navigator.onLine ? 'Online' : 'Offline') + ' · salva no aparelho'; }
 addEventListener('online', net); addEventListener('offline', net); net();

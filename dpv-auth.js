@@ -22,7 +22,7 @@
   }
   function publicUser(u) {
     if (!u) return null;
-    const { senhaHash, salt: _s, ...pub } = u;
+    const { senhaHash, salt: _s, recuperacaoHash, recuperacaoSalt, ...pub } = u;
     return pub;
   }
   function validateSenha(senha, confirmacao) {
@@ -82,6 +82,11 @@
     const u = store.users.find(x => x.id === userId);
     if (!u) return { ok: false, erro: 'Usuário não encontrado.' };
     if (role !== undefined && !ROLES.includes(role)) return { ok: false, erro: 'Classificação inválida.' };
+    /* Só Administrador concede Administrador: gestor aprova como
+       Verificador/Gestor, nunca eleva ninguém a administrador. */
+    const papelFinal = role || u.role;
+    if (papelFinal === 'Administrador' && actor.role !== 'Administrador')
+      return { ok: false, erro: 'Só o administrador concede a classificação Administrador. Aprove como Verificador ou Gestor, ou peça ao administrador.' };
     if (role) u.role = role;
     u.status = 'aprovado'; u.aprovadoPor = actor.nome; u.aprovadoEm = new Date().toISOString();
     return { ok: true, user: publicUser(u) };
@@ -111,6 +116,69 @@
     u.status = status;
     return { ok: true, user: publicUser(u) };
   }
+
+  const ehAdmin = actor => !!actor && actor.role === 'Administrador' && actor.status === 'aprovado';
+  /* Nova senha: salt novo, hash novo; a senha em si nunca é guardada/exibida.
+     hashFn(senha, saltNovo) é resolvido pelo app (SHA-256) como no cadastro. */
+  function aplicarNovaSenha(u, senha, hashFn) {
+    u.salt = salt();
+    u.senhaHash = hashFn(senha, u.salt);
+  }
+  /* Reset pelo administrador: define senha temporária; no próximo login a
+     pessoa é obrigada a trocar por uma senha só dela. */
+  function resetSenhaAdmin(store, actor, userId, senha, confirmacao, hashFn) {
+    if (!ehAdmin(actor)) return { ok: false, erro: 'Só o administrador redefine senhas.' };
+    const u = store.users.find(x => x.id === userId);
+    if (!u) return { ok: false, erro: 'Usuário não encontrado.' };
+    if (u.id === actor.id) return { ok: false, erro: 'Para a sua própria senha, use “Minha senha”.' };
+    const erro = validateSenha(senha, confirmacao);
+    if (erro) return { ok: false, erro };
+    aplicarNovaSenha(u, senha, hashFn);
+    u.trocaObrigatoria = true;
+    u.senhaResetadaPor = actor.nome; u.senhaResetadaEm = new Date().toISOString();
+    return { ok: true, user: publicUser(u) };
+  }
+  /* Troca da própria senha, conferindo a atual. */
+  function trocarSenha(store, userId, atual, nova, confirmacao, hashFn) {
+    const u = store.users.find(x => x.id === userId);
+    if (!u) return { ok: false, erro: 'Usuário não encontrado.' };
+    if (hashFn(String(atual || ''), u.salt) !== u.senhaHash)
+      return { ok: false, erro: 'Senha atual incorreta.' };
+    const erro = validateSenha(nova, confirmacao);
+    if (erro) return { ok: false, erro };
+    if (nova === atual) return { ok: false, erro: 'A nova senha precisa ser diferente da atual.' };
+    aplicarNovaSenha(u, nova, hashFn);
+    u.trocaObrigatoria = false;
+    return { ok: true, user: publicUser(u) };
+  }
+  /* Código de recuperação pessoal: mostrado uma única vez ao gerar, guardado
+     só como salt + hash, vale uma vez. Recuperação local sem expor senha. */
+  function definirCodigoRecuperacao(store, userId, codigo, hashFn) {
+    const u = store.users.find(x => x.id === userId);
+    if (!u) return { ok: false, erro: 'Usuário não encontrado.' };
+    const limpo = String(codigo || '').trim().toUpperCase();
+    if (limpo.length < 10) return { ok: false, erro: 'Código de recuperação inválido.' };
+    u.recuperacaoSalt = salt();
+    u.recuperacaoHash = hashFn(limpo, u.recuperacaoSalt);
+    u.recuperacaoGeradoEm = new Date().toISOString();
+    return { ok: true, user: publicUser(u) };
+  }
+  function recuperarComCodigo(store, loginNome, codigo, nova, confirmacao, hashFn) {
+    const u = findByLogin(store, loginNome);
+    const limpo = String(codigo || '').trim().toUpperCase();
+    if (!u || !u.recuperacaoHash ||
+        hashFn(limpo, u.recuperacaoSalt) !== u.recuperacaoHash)
+      return { ok: false, erro: 'Usuário ou código de recuperação incorretos.' };
+    if (u.status !== 'aprovado')
+      return { ok: false, erro: 'Cadastro sem acesso aprovado. Procure Gustavo ou o supervisor da sua área.' };
+    const erro = validateSenha(nova, confirmacao);
+    if (erro) return { ok: false, erro };
+    aplicarNovaSenha(u, nova, hashFn);
+    u.trocaObrigatoria = false;
+    delete u.recuperacaoHash; delete u.recuperacaoSalt; /* uso único */
+    u.senhaRecuperadaEm = new Date().toISOString();
+    return { ok: true, user: publicUser(u) };
+  }
   return { ROLES, ADMIN_INICIAL, emptyStore, hasAdmin, findByLogin, publicUser,
-           createAdmin, register, login, canApprove, approve, reject, setRole, setStatus };
+           createAdmin, register, login, canApprove, approve, reject, setRole, setStatus, resetSenhaAdmin, trocarSenha, definirCodigoRecuperacao, recuperarComCodigo };
 });
