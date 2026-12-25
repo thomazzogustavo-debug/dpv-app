@@ -22,8 +22,13 @@
     impactos: 'Sem impactos no turno.',
     ocorrencias: 'Sem ocorrências no turno.',
     paradas: 'Sem paradas no turno.',
-    seguranca: 'Sem ocorrências de segurança no turno.',
-    pendencias: 'Sem pendências para o próximo turno.'
+    seguranca: 'Sem ocorrências de segurança no turno.'
+  };
+  const DESCRICOES_CAMPOS = {
+    impactos: 'O que afetou a produção, a qualidade ou a liberação dos tubos neste turno.',
+    ocorrencias: 'Fatos relevantes do turno que não são paradas nem segurança.',
+    paradas: 'Paradas da planta/posto: motivo e tempo parado.',
+    seguranca: 'Acidentes, quase acidentes, riscos e ações de segurança do turno.'
   };
   function aplicarSemNoTurno(atual, campo) {
     const frase = SEM_NO_TURNO[campo]; if (!frase) return null;
@@ -401,5 +406,5 @@
     return L.join('\n');
   }
 
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, aplicarSemNoTurno, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REV06 };
 });

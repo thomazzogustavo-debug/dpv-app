@@ -240,8 +240,9 @@ function renderMontar() {
   bindMontar();
 }
 function campo(k, label) {
-  const preset = C.SEM_NO_TURNO[k];
-  return '<label>' + label + '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
+  const preset = C.SEM_NO_TURNO[k], descricao = C.DESCRICOES_CAMPOS[k];
+  return '<label>' + label + (descricao ? '<span class="campo-desc">' + esc(descricao) + '</span>' : '') +
+    '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
     (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '">' + esc(preset) + '</button>' : '') + '</label>';
 }
 function chipsMP() { return draft.materiasPrimas.map((m, i) => '<span class="chip">' + esc(m.tipo) +
