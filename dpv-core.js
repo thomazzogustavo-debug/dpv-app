@@ -644,5 +644,232 @@
       escHtml(lista.map(r => r.posto).filter(Boolean).join(', ')) + '</p></div>' +
       lista.map(bloco).join('<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">');
   }
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, REV06 };
+  /* ---------- Modelo do relatório padrão Flash Report ----------
+     Mesma estrutura do PDF de referência do assistente de Flash Report:
+     cabeçalho, quadro inicial, cartões de status, seções numeradas com
+     quadrado colorido, tabela de matéria-prima, matriz de verificações com
+     legenda/ícones, detalhe, inspetores/instrumentos, ocorrências, paradas
+     e impactos, segurança, pendências, registro no UIM, assinatura e fotos.
+     Dados multi-planta entram nos mesmos campos; seção oculta fica fora. */
+  const dataBR = iso => {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + '/' + m[2] + '/' + m[1] : txt(iso);
+  };
+  const bullets = texto => String(texto || '').split(/\r?\n|•/)
+    .map(s => s.replace(/^[-–—\s]+/, '').trim()).filter(Boolean);
+  const ehSemRegistro = texto => {
+    const t = semAcento(texto).trim();
+    if (!t) return true;
+    return Object.values(SEM_NO_TURNO).concat(Object.values(SEM_NO_TURNO_ANTIGO),
+      ['sem pendencias', 'sem pendencias.', 'sem incidentes', 'sem incidentes.'])
+      .some(f => t === semAcento(f).trim());
+  };
+  const ABREV_CONHECIDAS = {
+    'luminosidade': 'LUM', 'visual do cutback': 'CUT', 'fbe tail': 'FBE',
+    'fbe tail + aco escovado': 'FBE+AE', 'angulo do chanfro': 'CHANF',
+    'angulo do bisel': 'BISEL', 'limpeza interna': 'LIMP',
+    'chapelona interna': 'CHAP', 'end seal tape': 'EST',
+    'marcacao externa': 'MARC', 'tipagem': 'TIP', 'etiquetas': 'ETIQ',
+    'visual da superficie': 'VSUP', 'visual do revestimento': 'VREV',
+    'visual do jateamento': 'VJAT', 'visual da aplicacao': 'VAPL',
+    'temperatura ambiente': 'TAMB', 'determinacao da ura': 'URA',
+    'ponto de orvalho': 'ORV', 'temperatura da superficie': 'TSUP',
+    'ensaio de cloreto': 'CLOR', 'ensaio de holiday': 'HOL',
+    'magnetismo residual': 'MAG', 'corpo do tubo / danos': 'CORPO',
+    'cutback': 'CUT', 'bisel': 'BISEL', 'marcacoes internas': 'MINT',
+    'marcacoes externas': 'MEXT', 'tampoes': 'TAMP', 'sujeira / limpeza': 'SUJ',
+    'certificado / documentos': 'CERT', 'identificacao e lote': 'ID',
+    'quantidade conferida': 'QTD', 'integridade da embalagem': 'EMB',
+    'validade (quando aplicavel)': 'VAL', 'inspecao visual': 'VIS'
+  };
+  function abrevItem(nome, usadas) {
+    const chave = semAcento(nome).trim();
+    let base = ABREV_CONHECIDAS[chave];
+    if (!base) {
+      const palavras = chave.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
+        .filter(p => p && !['de','da','do','das','dos','e','a','o','em','para','com'].includes(p));
+      base = (palavras.length > 1
+        ? palavras.map(p => p.slice(0, 2)).join('')
+        : (palavras[0] || 'item').slice(0, 5)).toUpperCase().slice(0, 6) || 'ITEM';
+    }
+    let abrev = base, n = 2;
+    while (usadas.has(abrev)) abrev = base.slice(0, 5) + (n++);
+    usadas.add(abrev);
+    return abrev;
+  }
+  const GRUPO_TUBOS = {
+    'Liberado': ['LIBERADOS', 'verde'], 'Pendente': ['PENDENTES', 'marrom'],
+    'Reprovado': ['REPROVADOS', 'vermelho'], 'Sucateado': ['SUCATEADOS', 'preto'],
+    'Corte de Compressão': ['CORTE DE COMPRESSÃO', 'roxo'],
+    'Não acompanhado': ['NÃO ACOMPANHADOS', 'cinza'],
+    'Tubo retrabalhado': ['TUBOS RETRABALHADOS', 'teal']
+  };
+  const ORDEM_GRUPOS = ['Liberado','Pendente','Reprovado','Sucateado','Corte de Compressão','Não acompanhado','Tubo retrabalhado'];
+  const sitPlural = (sit, n) => {
+    const mapa = { 'Liberado': 'liberado', 'Pendente': 'pendente', 'Reprovado': 'reprovado',
+      'Sucateado': 'sucateado', 'Não acompanhado': 'não acompanhado',
+      'Corte de Compressão': 'em corte de compressão', 'Tubo retrabalhado': 'retrabalhado' };
+    let s = mapa[sit] || String(sit || 'sem situação').toLowerCase();
+    if (n > 1 && !s.startsWith('em ')) s = s.replace(/o$/, 'os').replace(/e$/, 'es');
+    return s;
+  };
+  function flashModel(r, opts) {
+    r = r || {}; opts = opts || {};
+    const completo = opts.completo !== false;
+    const ncs = (opts.ncs || r.ncs || []).filter(Boolean);
+    const vis = id => sectionVisible(r, id);
+    const data = dataBR(r.data), turno = turnoLabel(r);
+    const campos = [];
+    const campo = (rotulo, valor) => { if (txt(valor)) campos.push([rotulo, txt(valor)]); };
+    if (txt(r.supervisor)) campo('Para:', r.supervisor + ' — supervisão de ' + (txt(r.area) || 'Verificação e Controle'));
+    campo('De:', (txt(r.verificador) || 'Verificador') + ' — Verificação e Controle');
+    campo('Assunto:', 'Flash Report — Verificação e Controle — ' + data + ' — ' + turno);
+    campo('Área:', r.area);
+    campo('Planta/Área:', r.planta);
+    campo('Posto:', r.posto);
+    if (vis('turnoProjeto')) {
+      campo('Projeto:', r.projeto); campo('Cliente:', r.cliente);
+      campo('Dimensões Nominais:', r.dimensoes);
+      campo('Shift Leader:', r.shiftLeader);
+    }
+    campo('Horário da verificação:', r.horarioVerificacao ||
+      ([r.verificacaoInicio, r.verificacaoFim].filter(Boolean).join('–')));
+    const tubos = vis('tubos') ? (r.tubos || []) : [];
+    const recs = vis('tubos') ? (r.recebimentos || []) : [];
+    const pendentesTubos = tubos.filter(t => t.situacao === 'Pendente');
+    const comOcorrencia = vis('resumo') && !ehSemRegistro(r.ocorrencias);
+    const comPendencia = pendentesTubos.length > 0 ||
+      (vis('resumo') && !ehSemRegistro(r.pendencias));
+    const ncLancadas = ncs.filter(nc => txt(nc.numeroUIM));
+    const uim = ncLancadas.length
+      ? { texto: 'Registrado nº ' + ncLancadas.map(nc => txt(nc.numeroUIM)).join(', '), tom: 'verde',
+          detalhe: 'Registro no UIM: realizado nº ' + ncLancadas.map(nc => txt(nc.numeroUIM)).join(', ') + '.' }
+      : ncs.length
+        ? { texto: 'Rascunho p/ UIM', tom: 'marrom',
+            detalhe: 'Registro no UIM: rascunho de não conformidade preparado para lançamento.' }
+        : { texto: 'Não informado', tom: 'marrom',
+            detalhe: 'Registro no UIM: não informado neste report.' };
+    /* verificações: matriz tubo x item, como no flash report */
+    const itensNomes = [];
+    tubos.forEach(t => (t.checklist || []).forEach(c => {
+      if (txt(c.nome) && !itensNomes.includes(txt(c.nome))) itensNomes.push(txt(c.nome));
+    }));
+    const usadas = new Set();
+    const itens = itensNomes.map(nome => ({ nome, abrev: abrevItem(nome, usadas) }));
+    const grupos = ORDEM_GRUPOS.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))]
+      .filter(x => !ORDEM_GRUPOS.includes(x)))
+      .map(sit => {
+        const lista = tubos.filter(t => (t.situacao || 'Sem situação') === sit);
+        if (!lista.length) return null;
+        const [rotulo, cor] = GRUPO_TUBOS[sit] || [String(sit).toUpperCase(), 'cinza'];
+        return { situacao: sit, rotulo, cor, tubos: lista.map(t => ({
+          numero: txt(t.numero), situacao: sit, motivo: txt(t.motivo),
+          mesclado: (sit === 'Pendente' || sit === 'Não acompanhado') ? sit.toUpperCase() : '',
+          celulas: itens.map(it => {
+            const c = (t.checklist || []).find(x => txt(x.nome) === it.nome) || {};
+            return { status: c.status || '', valor: txt(c.valor), unidade: txt(c.unidade) };
+          })
+        })) };
+      }).filter(Boolean);
+    const detalhe = [];
+    tubos.forEach(t => {
+      const excecoes = (t.checklist || []).filter(c =>
+        c.status === 'nao_conforme' || c.status === 'pendente');
+      if (excecoes.length) excecoes.forEach(c => detalhe.push({
+        tubo: txt(t.numero), item: txt(c.nome),
+        status: labelStatus(c.status),
+        disposicao: [txt(c.valor) ? 'Valor encontrado: ' + txt(c.valor) +
+          (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '', txt(t.motivo)]
+          .filter(Boolean).join(' — ') || '—'
+      }));
+      else if (t.situacao && t.situacao !== 'Liberado') detalhe.push({
+        tubo: txt(t.numero), item: '—', status: t.situacao,
+        disposicao: txt(t.motivo) ||
+          (t.situacao === 'Não acompanhado' ? 'Liberação não acompanhada, sem inspeção.'
+          : t.situacao === 'Pendente' ? 'Aguardando retorno ou definição.' : '—')
+      });
+    });
+    const contagem = lista => {
+      const por = {};
+      lista.forEach(x => por[x] = (por[x] || 0) + 1);
+      const partes = Object.entries(por).map(([k, v]) => v + ' ' + sitPlural(k, v));
+      return partes.length > 1
+        ? partes.slice(0, -1).join(', ') + ' e ' + partes[partes.length - 1]
+        : (partes[0] || '');
+    };
+    const ocorrencias = vis('resumo') ? bullets(r.ocorrencias) : [];
+    ncs.forEach(nc => {
+      const jaMencionada = ocorrencias.some(o => txt(nc.tubo) && o.includes(txt(nc.tubo)));
+      if (jaMencionada && !txt(nc.numeroUIM)) return;
+      ocorrencias.push('Não conformidade' +
+      (txt(nc.tubo) ? ' — tubo ' + txt(nc.tubo) : '') +
+      (txt(nc.item) ? ' — ' + txt(nc.item) : '') +
+      (txt(nc.disposicao) ? ': ' + txt(nc.disposicao) : '') +
+      (txt(nc.numeroUIM) ? ' (UIM nº ' + txt(nc.numeroUIM) + ')' : ' (a lançar no UIM)') + '.');
+    });
+    const paradasImpactos = [];
+    if (vis('resumo')) {
+      if (!ehSemRegistro(r.paradas)) paradasImpactos.push(...bullets(r.paradas));
+      if (!ehSemRegistro(r.impactos)) paradasImpactos.push(...bullets(r.impactos));
+      if (!paradasImpactos.length) {
+        const presets = [r.paradas, r.impactos].filter(v => txt(v) && ehSemRegistro(v));
+        paradasImpactos.push(presets.length ? presets.map(v => txt(v)).join(' ')
+          : 'Não preenchido.');
+      }
+    }
+    const pendencias = vis('resumo') ? bullets(r.pendencias) : [];
+    if (pendentesTubos.length && !pendencias.some(p =>
+        pendentesTubos.some(t => p.includes(txt(t.numero)))))
+      pendencias.push('Tubos pendentes aguardando retorno: ' +
+        pendentesTubos.map(t => txt(t.numero)).join(', ') + '.');
+    const fotos = (completo && vis('fotos') ? (r.fotos || []) : []).map((f, i) => ({
+      src: typeof f === 'string' ? f : (f.src || f.dataUrl || ''),
+      legenda: 'Foto ' + (i + 1) + ((f && f.legenda) ? ' — ' + f.legenda : '')
+    })).filter(f => f.src);
+    return {
+      titulo: 'FLASH REPORT', subtitulo: 'Verificação e Controle',
+      data, turno, campos,
+      status: vis('resumo') ? [
+        { rotulo: 'OCORRÊNCIAS', valor: comOcorrencia ? 'Com ocorrência' : 'Sem ocorrências',
+          tom: comOcorrencia ? 'vermelho' : 'verde' },
+        { rotulo: 'PENDÊNCIAS', valor: comPendencia ? 'Com pendências' : 'Sem pendências',
+          tom: comPendencia ? 'marrom' : 'verde' },
+        { rotulo: 'REGISTRO NO UIM', valor: uim.texto, tom: uim.tom }
+      ] : [],
+      resumo: vis('resumo') ? (txt(r.resumo) || resumoFrase(r)) : '',
+      materiaPrima: vis('materiaPrima') ? (r.materiasPrimas || []).map(m => ({
+        tipo: txt(m.tipo), lote: txt(m.lote), fabricante: txt(m.fabricante),
+        escopo: m.escopo === 'posto' ? 'Do posto' : 'Geral da planta', obs: txt(m.obs),
+        dataSistema: txt(m.dataSistema || m.data)
+      })) : [],
+      verificacoes: vis('tubos') ? {
+        posto: txt(r.posto), itens, grupos, detalhe,
+        linha: tubos.length
+          ? plural(tubos.length, 'tubo registrado', 'tubos registrados') + ': ' +
+            contagem(tubos.map(t => t.situacao || 'Sem situação')) + '.'
+          : recs.length
+            ? plural(recs.length, 'recebimento registrado', 'recebimentos registrados') + ': ' +
+              contagem(recs.map(x => x.resultado || 'Sem resultado')) + '.'
+            : 'Nenhum tubo ou recebimento registrado neste report.',
+        recebimentos: recs.map(x => ({
+          produto: txt(x.produto), fornecedor: txt(x.fornecedor), lote: txt(x.lote),
+          quantidade: txt(x.quantidade), certificado: txt(x.certificado),
+          resultado: txt(x.resultado), motivo: txt(x.motivo)
+        }))
+      } : null,
+      inspetores: vis('inspetores') ? (r.inspetores || []).map(i =>
+        txt(i.nome) + (txt(i.matricula) ? ' (mat. ' + txt(i.matricula) + ')' : '')).filter(Boolean) : [],
+      instrumentos: vis('instrumentos') ? (r.instrumentos || []).map(i =>
+        txt(i.nome) + (txt(i.codigo) ? ' · cód. ' + txt(i.codigo) : '') +
+        (txt(i.calibracao) ? ' · calibração ' + txt(i.calibracao) : '') +
+        (txt(i.situacao) ? ' · ' + txt(i.situacao) : '')).filter(Boolean) : [],
+      descricao: vis('resumo') ? bullets(r.descricao) : [],
+      ocorrencias, paradasImpactos,
+      seguranca: vis('resumo') ? bullets(r.seguranca) : [],
+      pendencias, uimDetalhe: uim.detalhe,
+      assinatura: txt(r.verificador), fotos,
+      fotosTotal: vis('fotos') ? (r.fotos || []).length : 0, completo
+    };
+  }
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06 };
 });

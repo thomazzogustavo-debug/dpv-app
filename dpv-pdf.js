@@ -1,0 +1,566 @@
+/* DPV — gerador de PDF do Flash Report (vetorial, sem chamadas externas).
+   Reproduz o padrão do PDF de referência do assistente de Flash Report:
+   faixa colorida, cabeçalho, quadro inicial, cartões de status, seções
+   numeradas, tabelas, matriz de verificações, assinatura, fotos, rodapé com
+   crédito discreto e "Página X de Y". Gerar o arquivo no aparelho evita a
+   URL/data que a impressão do navegador coloca no PDF. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.DPVPdf = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  /* Larguras Helvetica/Arial (métricas compatíveis), bytes cp1252 32..255. */
+  const WIDTHS = {"r":[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,750,556,750,222,556,333,1000,556,556,333,1000,667,333,1000,750,611,750,750,222,222,333,333,350,556,1000,333,1000,500,333,944,750,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,0,737,552,400,549,333,333,333,576,537,333,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,549,611,556,556,556,556,500,556,500],"b":[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,750,556,750,278,556,500,1000,556,556,333,1000,667,333,1000,750,611,750,750,278,278,500,500,350,556,1000,333,1000,556,333,944,750,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,0,737,552,400,549,333,333,333,576,556,333,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,549,611,611,611,611,611,556,611,556],"i":[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,750,556,750,222,556,333,1000,556,556,333,1000,667,333,1000,750,611,750,750,222,222,333,333,350,556,1000,333,1000,500,333,944,750,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,0,737,552,400,549,333,333,333,576,537,333,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,549,611,556,556,556,556,500,556,500],"bi":[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,750,556,750,278,556,500,1000,556,556,333,1000,667,333,1000,750,611,750,750,278,278,500,500,350,556,1000,333,1000,556,333,944,750,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,0,737,552,400,549,333,333,333,576,556,333,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,549,611,611,611,611,611,556,611,556]};
+  const CP1252 = { '€':0x80,'‚':0x82,'ƒ':0x83,'„':0x84,'…':0x85,'†':0x86,'‡':0x87,
+    'ˆ':0x88,'‰':0x89,'Š':0x8A,'‹':0x8B,'Œ':0x8C,'Ž':0x8E,'‘':0x91,'’':0x92,
+    '“':0x93,'”':0x94,'•':0x95,'–':0x96,'—':0x97,'˜':0x98,'™':0x99,'š':0x9A,
+    '›':0x9B,'œ':0x9C,'ž':0x9E,'Ÿ':0x9F,'✓':0x76,'✔':0x76,'✗':0x78,'✕':0x78 };
+  const byteOf = ch => CP1252[ch] !== undefined ? CP1252[ch]
+    : (ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) <= 255 ? ch.charCodeAt(0) : 0x3F);
+  const FONTKEY = { regular:'r', bold:'b', italic:'i', bolditalic:'bi' };
+  function measure(text, font, size) {
+    const w = WIDTHS[FONTKEY[font] || 'r'];
+    let total = 0;
+    for (const ch of String(text == null ? '' : text)) {
+      const b = byteOf(ch);
+      total += (b >= 32 ? (w[b - 32] || 556) : 278);
+    }
+    return total * size / 1000;
+  }
+  const CORES = {
+    navy:'#0b3d66', azul2:'#003366', azul:'#000099', teal:'#006b6b',
+    verde:'#009900', verdeEscuro:'#006633', magenta:'#cc0066', roxo:'#660066',
+    vermelho:'#c1270b', laranja:'#f59a00', marrom:'#8a5a00', cinza:'#666666',
+    cinzaAzul:'#52677a', preto:'#16202a', fundo:'#f2f6fa', zebra:'#eef3f8',
+    borda:'#cbd6e2', linha:'#b9c7d4', branco:'#ffffff'
+  };
+  const tomCor = tom => ({ verde:CORES.verdeEscuro, vermelho:CORES.vermelho,
+    marrom:CORES.marrom, cinza:CORES.cinzaAzul, preto:'#333333',
+    roxo:CORES.roxo, teal:CORES.teal })[tom] || CORES.navy;
+  const PW = 595.28, PH = 841.89, MX = 48, CW = PW - MX * 2;
+  const BOTTOM = 776, TOP_NEXT = 78;
+
+  function wrap(text, font, size, maxW) {
+    const linhas = [];
+    String(text == null ? '' : text).split(/\r?\n/).forEach(par => {
+      const palavras = par.split(/\s+/).filter(Boolean);
+      if (!palavras.length) { linhas.push(''); return; }
+      let atual = '';
+      palavras.forEach(palavra => {
+        let p = palavra;
+        while (measure(p, font, size) > maxW && p.length > 1) {
+          let corte = p.length - 1;
+          while (corte > 1 && measure(p.slice(0, corte), font, size) > maxW) corte--;
+          if (atual) { linhas.push(atual); atual = ''; }
+          linhas.push(p.slice(0, corte)); p = p.slice(corte);
+        }
+        const teste = atual ? atual + ' ' + p : p;
+        if (measure(teste, font, size) <= maxW || !atual) atual = teste;
+        else { linhas.push(atual); atual = p; }
+      });
+      if (atual) linhas.push(atual);
+    });
+    return linhas.length ? linhas : [''];
+  }
+
+  function layout(models) {
+    const pages = [];
+    let page = null, y = 0, modelo = null;
+    const op = o => page.ops.push(o);
+    const stripe = yy => {
+      const seg = [[CORES.verde,.30],[CORES.verdeEscuro,.15],[CORES.azul,.20],
+        [CORES.azul2,.18],[CORES.magenta,.17]];
+      let x = MX;
+      seg.forEach(([cor, frac]) => { const w = CW * frac;
+        op({ t:'rect', x, y:yy, w, h:3.2, fill:cor }); x += w; });
+    };
+    function novaPagina(primeira) {
+      page = { ops: [], modelo };
+      pages.push(page);
+      if (primeira) {
+        stripe(40);
+        op({ t:'text', x:MX, y:52, str:'FLASH REPORT', font:'bold', size:29, color:CORES.navy });
+        op({ t:'text', x:MX, y:86, str:'Verificação e Controle', font:'bold', size:15, color:CORES.teal });
+        const turno = modelo.turno || '';
+        op({ t:'text', x:MX + CW - measure(turno, 'bold', 12.5), y:60, str:turno,
+          font:'bold', size:12.5, color:CORES.verdeEscuro });
+        const data = modelo.data || '';
+        op({ t:'text', x:MX + CW - measure(data, 'regular', 12), y:80, str:data,
+          font:'regular', size:12, color:CORES.cinza });
+        op({ t:'line', x:MX, y:108, x2:MX + CW, color:CORES.linha, w:.7 });
+        y = 120;
+      } else {
+        stripe(40);
+        op({ t:'text', x:MX, y:50, str:'FLASH REPORT — Verificação e Controle',
+          font:'bold', size:10.5, color:CORES.navy });
+        const dir = [modelo.data, modelo.turno].filter(Boolean).join(' · ');
+        op({ t:'text', x:MX + CW - measure(dir, 'regular', 10), y:50, str:dir,
+          font:'regular', size:10, color:CORES.cinza });
+        y = TOP_NEXT;
+      }
+    }
+    const ensure = h => { if (y + h > BOTTOM) novaPagina(false); };
+    function texto(str, x, yy, font, size, color, tw) {
+      op({ t:'text', x, y:yy, str:String(str == null ? '' : str), font, size, color, tw: tw || 0 });
+    }
+    function paragrafo(str, opts) {
+      opts = opts || {};
+      const size = opts.size || 10.5, lh = opts.lh || 15, font = opts.font || 'regular';
+      const x = opts.x !== undefined ? opts.x : MX, w = opts.w || (CW - (x - MX));
+      const linhas = wrap(str, font, size, w);
+      linhas.forEach((linha, i) => {
+        ensure(lh);
+        let tw = 0;
+        if (opts.justify && i < linhas.length - 1 && linha.includes(' ')) {
+          const espacos = linha.split(' ').length - 1;
+          tw = Math.min(6, Math.max(0, (w - measure(linha, font, size)) / espacos));
+        }
+        texto(linha, x, y, font, size, opts.color || CORES.preto, tw);
+        y += lh;
+      });
+      y += opts.after || 0;
+    }
+    function bullets(lista, cor) {
+      (lista && lista.length ? lista : ['Não preenchido.']).forEach(item => {
+        const linhas = wrap(item, 'regular', 10.5, CW - 18);
+        linhas.forEach((linha, i) => {
+          ensure(15);
+          if (i === 0) op({ t:'circle', x:MX + 4, y:y + 7, r:3, fill:cor });
+          let tw = 0;
+          if (i < linhas.length - 1 && linha.includes(' ')) {
+            const espacos = linha.split(' ').length - 1;
+            tw = Math.min(6, Math.max(0, (CW - 18 - measure(linha, 'regular', 10.5)) / espacos));
+          }
+          texto(linha, MX + 18, y, 'regular', 10.5, CORES.preto, tw);
+          y += 15;
+        });
+        y += 3;
+      });
+      y += 5;
+    }
+    function secao(numero, titulo, cor, extra) {
+      ensure(64 + (extra || 0));
+      y += 8;
+      op({ t:'rect', x:MX, y, w:23, h:23, fill:cor });
+      texto(numero, MX + (23 - measure(numero, 'bold', 11.5)) / 2, y + 6,
+        'bold', 11.5, CORES.branco);
+      texto(titulo, MX + 32, y + 5, 'bold', 13, CORES.navy);
+      y += 29;
+      op({ t:'line', x:MX, y, x2:MX + CW, color:CORES.linha, w:.7 });
+      y += 9;
+    }
+    function tabela(colunas, linhas, opts) {
+      opts = opts || {};
+      const headerCor = opts.headerCor || CORES.teal;
+      const headerSize = opts.headerSize || 9.5;
+      const desenhaHeader = () => {
+        ensure(24);
+        let x = MX;
+        op({ t:'rect', x:MX, y, w:CW, h:23, fill:headerCor });
+        colunas.forEach(c => {
+          const tw = measure(c.rotulo, 'bold', headerSize);
+          texto(c.rotulo, c.centro ? x + (c.w - tw) / 2 : x + 7, y + 6.5,
+            'bold', headerSize, CORES.branco);
+          x += c.w;
+        });
+        y += 23;
+      };
+      desenhaHeader();
+      let zebra = 0;
+      linhas.forEach((linha, idx) => {
+        if (linha.grupo) { zebra = 0;
+          if (y + 22 > BOTTOM) { novaPagina(false); desenhaHeader(); }
+          op({ t:'rect', x:MX, y, w:CW, h:22, fill:CORES.zebra });
+          op({ t:'rect', x:MX, y, w:5, h:22, fill:tomCor(linha.cor) });
+          texto(linha.grupo, MX + 14, y + 5.5, 'bold', 10, tomCor(linha.cor));
+          y += 22;
+          return;
+        }
+        const celulas = linha.celulas.map((cel, ci) => {
+          const c = colunas[ci];
+          if (cel && typeof cel === 'object' && cel.icone) return { icone: cel.icone };
+          if (cel && typeof cel === 'object' && cel.mesclado) return { mesclado: cel.mesclado };
+          const ehObj = cel && typeof cel === 'object';
+          const textoCel = ehObj ? cel.texto : cel;
+          return { linhas: wrap(textoCel || '', (ehObj && cel.bold) ? 'bold' : 'regular',
+              9.5, c.w - 14),
+            bold: !!(ehObj && cel.bold), color: (ehObj && cel.color) || CORES.preto };
+        });
+        const mesclado = celulas.find(c => c.mesclado);
+        const nLinhas = Math.max(1, ...celulas.map(c => c.linhas ? c.linhas.length : 1));
+        const h = Math.max(20, nLinhas * 12 + 9);
+        if (y + h > BOTTOM) { novaPagina(false); desenhaHeader(); }
+        if (zebra % 2 === 1) op({ t:'rect', x:MX, y, w:CW, h, fill:CORES.zebra });
+        zebra++;
+        let x = MX;
+        colunas.forEach((c, ci) => {
+          if (!mesclado || ci <= 1) op({ t:'line', x, y, x2:x, y2:y + h, color:'#dbe4ee', w:.5 });
+          const cel = celulas[ci];
+          if (cel.icone) {
+            const cx = x + c.w / 2, cy = y + h / 2;
+            if (cel.icone === 'conforme') {
+              op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.verdeEscuro });
+              op({ t:'path', pts:[[cx-3.6,cy+.4],[cx-1.2,cy+2.8],[cx+3.8,cy-2.8]],
+                color:CORES.branco, w:1.8 });
+            } else if (cel.icone === 'nao_conforme') {
+              op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.vermelho });
+              op({ t:'path', pts:[[cx-3,cy-3],[cx+3,cy+3]], color:CORES.branco, w:1.8 });
+              op({ t:'path', pts:[[cx+3,cy-3],[cx-3,cy+3]], color:CORES.branco, w:1.8 });
+            } else if (cel.icone === 'pendente') {
+              op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.laranja });
+              texto('!', cx - measure('!', 'bold', 10) / 2, cy - 5, 'bold', 10, CORES.branco);
+            } else {
+              op({ t:'circle', x:cx, y:cy, r:7, fill:'#e2e8f0' });
+              texto('—', cx - measure('—', 'bold', 9) / 2, cy - 4.5, 'bold', 9, CORES.cinzaAzul);
+            }
+          } else if (cel.mesclado) {
+            texto(cel.mesclado, x + 7, y + (h - 12) / 2 + 1, 'bold', 9.5,
+              linha.corMesclado || CORES.marrom);
+          } else if (!mesclado || ci === 0) {
+            cel.linhas.forEach((l, li) => {
+              const tw = measure(l, cel.bold ? 'bold' : 'regular', 9.5);
+              texto(l, c.centro ? x + (c.w - tw) / 2 : x + 7, y + 5 + li * 12,
+                cel.bold ? 'bold' : 'regular', 9.5, cel.color);
+            });
+          }
+          x += c.w;
+        });
+        y += h;
+        op({ t:'line', x:MX, y, x2:MX + CW, color:'#dbe4ee', w:.5 });
+      });
+      y += 8;
+    }
+
+    models.forEach(m => {
+      modelo = m;
+      novaPagina(true);
+      /* quadro inicial */
+      const linhasQuadro = m.campos.map(([rotulo, valor]) => ({
+        rotulo, linhas: wrap(valor, 'regular', 10.5, CW - 170) }));
+      const hQuadro = linhasQuadro.reduce((s, l) => s + Math.max(15, l.linhas.length * 14), 0) + 20;
+      ensure(hQuadro);
+      op({ t:'rect', x:MX, y, w:CW, h:hQuadro, fill:CORES.fundo, stroke:CORES.borda, sw:.7 });
+      let qy = y + 11;
+      linhasQuadro.forEach(l => {
+        texto(l.rotulo, MX + 14, qy, 'bold', 10.5, CORES.navy);
+        l.linhas.forEach((linha, i) => texto(linha, MX + 158, qy + i * 14,
+          'regular', 10.5, CORES.preto));
+        qy += Math.max(15, l.linhas.length * 14);
+      });
+      y += hQuadro + 12;
+      /* cartões de status */
+      if (m.status.length) {
+        ensure(64);
+        const gap = 10, wCard = (CW - gap * (m.status.length - 1)) / m.status.length;
+        m.status.forEach((s, i) => {
+          const x = MX + i * (wCard + gap);
+          op({ t:'rect', x, y, w:wCard, h:52, fill:CORES.fundo, stroke:CORES.borda, sw:.7 });
+          op({ t:'rect', x, y, w:wCard, h:5, fill:tomCor(s.tom) });
+          texto(s.rotulo, x + 12, y + 14, 'bold', 8.5, CORES.cinza);
+          let tam = 12.5;
+          while (tam > 9.5 && measure(s.valor, 'bold', tam) > wCard - 24) tam -= .5;
+          const linhas = wrap(s.valor, 'bold', tam, wCard - 24).slice(0, 2);
+          linhas.forEach((l, li) => texto(l, x + 12, y + 28 + li * 13,
+            'bold', tam, tomCor(s.tom)));
+        });
+        y += 64;
+      }
+      if (m.resumo) {
+        secao('1', 'RESUMO', CORES.navy);
+        paragrafo(m.resumo, { justify:true, after:6 });
+      }
+      if (m.materiaPrima.length) {
+        secao('1B', 'MATÉRIA-PRIMA', CORES.teal);
+        tabela([
+          { rotulo:'Tipo', w:170 }, { rotulo:'Lote', w:105 },
+          { rotulo:'Fabricante', w:125 }, { rotulo:'Escopo', w:CW - 400 }
+        ], m.materiaPrima.map(mp => ({ celulas: [
+          mp.tipo + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.fabricante,
+          mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo ] })));
+      }
+      if (m.verificacoes) {
+        const v = m.verificacoes;
+        secao('2', 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
+          CORES.teal, v.itens.length ? 150 : 30);
+        paragrafo(v.linha, { font:'bold', after:8 });
+        if (v.itens.length) {
+          const legenda = v.itens.map(i => i.abrev + ' = ' + i.nome).join(' · ');
+          const linhasLeg = wrap(legenda, 'regular', 9, CW - 24);
+          const hLeg = 34 + linhasLeg.length * 12 + 30;
+          ensure(hLeg + 30);
+          op({ t:'rect', x:MX, y, w:CW, h:hLeg, fill:CORES.fundo, stroke:CORES.borda, sw:.7 });
+          let lx = MX + 14;
+          [['conforme','Conforme',CORES.verdeEscuro],['nao_conforme','Não conforme',CORES.vermelho],
+           ['pendente','Pendente',CORES.laranja],['nao_aplicavel','Não Aplicável',CORES.cinzaAzul]]
+          .forEach(([icone, rotulo, cor]) => {
+            const cx = lx + 7, cy = y + 17;
+            if (icone === 'conforme') { op({ t:'circle', x:cx, y:cy, r:7, fill:cor });
+              op({ t:'path', pts:[[cx-3.6,cy+.4],[cx-1.2,cy+2.8],[cx+3.8,cy-2.8]], color:CORES.branco, w:1.8 }); }
+            else if (icone === 'nao_conforme') { op({ t:'circle', x:cx, y:cy, r:7, fill:cor });
+              op({ t:'path', pts:[[cx-3,cy-3],[cx+3,cy+3]], color:CORES.branco, w:1.8 });
+              op({ t:'path', pts:[[cx+3,cy-3],[cx-3,cy+3]], color:CORES.branco, w:1.8 }); }
+            else if (icone === 'pendente') { op({ t:'circle', x:cx, y:cy, r:7, fill:cor });
+              texto('!', cx - measure('!', 'bold', 10) / 2, cy - 5, 'bold', 10, CORES.branco); }
+            else { op({ t:'circle', x:cx, y:cy, r:7, fill:'#e2e8f0' });
+              texto('—', cx - measure('—', 'bold', 9) / 2, cy - 4.5, 'bold', 9, cor); }
+            texto(rotulo, lx + 19, y + 12, 'bold', 9.5, CORES.preto);
+            lx += 19 + measure(rotulo, 'bold', 9.5) + 26;
+          });
+          let ly = y + 32;
+          linhasLeg.forEach(l => { texto(l, MX + 14, ly, 'regular', 9, CORES.cinza); ly += 12; });
+          texto('PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.',
+            MX + 14, ly + 2, 'bold', 9, CORES.marrom);
+          texto('NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.',
+            MX + 14, ly + 15, 'bold', 9, CORES.cinzaAzul);
+          y += hLeg + 10;
+          const wTubo = 94, wItem = (CW - wTubo) / v.itens.length;
+          const linhasMatriz = [];
+          v.grupos.forEach(g => {
+            linhasMatriz.push({ grupo: g.rotulo + ' (' + g.tubos.length + ')', cor: g.cor });
+            g.tubos.forEach(t => linhasMatriz.push({
+              corMesclado: tomCor(g.cor),
+              celulas: [{ texto:t.numero, bold:true }].concat(t.mesclado
+                ? [{ mesclado:t.mesclado }].concat(v.itens.slice(1).map(() => ''))
+                : t.celulas.map(c => ({ icone: c.status || 'nao_aplicavel' })))
+            }));
+          });
+          tabela([{ rotulo:'TUBO', w:wTubo }].concat(
+            v.itens.map(i => ({ rotulo:i.abrev, w:wItem, centro:true }))),
+            linhasMatriz, { headerCor: CORES.teal, headerSize: 8.2 });
+        }
+        if (v.recebimentos.length) {
+          tabela([
+            { rotulo:'Produto / insumo', w:150 }, { rotulo:'Fornecedor', w:105 },
+            { rotulo:'Lote', w:75 }, { rotulo:'Qtd.', w:55 },
+            { rotulo:'Resultado', w:64 }, { rotulo:'Motivo', w:CW - 449 }
+          ], v.recebimentos.map(x => ({ celulas: [
+            x.produto + (x.certificado ? ' — cert. ' + x.certificado : ''),
+            x.fornecedor, x.lote, x.quantidade,
+            { texto:x.resultado, bold:true,
+              color: x.resultado === 'Liberado' ? CORES.verdeEscuro
+                : x.resultado === 'Bloqueado' ? CORES.vermelho : CORES.marrom },
+            x.motivo ] })), { headerCor: CORES.teal });
+        }
+        if (v.detalhe.length) {
+          ensure(70);
+          texto('DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS',
+            MX, y + 2, 'bold', 11.5, CORES.navy);
+          y += 22;
+          tabela([
+            { rotulo:'Tubo', w:105 }, { rotulo:'Item', w:130 },
+            { rotulo:'Status', w:95 }, { rotulo:'Disposição / motivo / observação', w:CW - 330 }
+          ], v.detalhe.map(d => ({ celulas: [
+            d.tubo, d.item,
+            { texto:d.status, bold:true,
+              color: /pendente/i.test(d.status) ? CORES.marrom
+                : /não acompanhado/i.test(d.status) ? CORES.cinzaAzul : CORES.vermelho },
+            { texto:d.disposicao,
+              color: /pendente/i.test(d.status) ? CORES.marrom
+                : /não acompanhado/i.test(d.status) ? CORES.cinzaAzul : CORES.preto } ] })),
+            { headerCor: CORES.navy });
+        }
+      }
+      if (m.inspetores.length || m.instrumentos.length) {
+        secao('2B', 'INSPETORES E INSTRUMENTOS DO POSTO', CORES.teal);
+        if (m.inspetores.length)
+          paragrafo('Inspetores: ' + m.inspetores.join(', ') + '.', { after:2 });
+        if (m.instrumentos.length)
+          paragrafo('Instrumentos: ' + m.instrumentos.join('; ') + '.', { after:6 });
+      }
+      if (m.descricao.length) {
+        secao('3', 'DESCRIÇÃO DO POSTO', CORES.navy);
+        m.descricao.forEach(linha => paragrafo(linha, { justify:true, after:3 }));
+        y += 4;
+      }
+      secao('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', CORES.vermelho);
+      bullets(m.ocorrencias, CORES.vermelho);
+      secao('5', 'PARADAS E IMPACTOS', CORES.laranja);
+      bullets(m.paradasImpactos, CORES.laranja);
+      secao('6', 'SEGURANÇA', CORES.verdeEscuro);
+      bullets(m.seguranca, CORES.verdeEscuro);
+      secao('7', 'PENDÊNCIAS / PASSAGEM DE TURNO', CORES.roxo);
+      bullets(m.pendencias.length ? m.pendencias : ['Sem pendências.'], CORES.roxo);
+      secao('8', 'REGISTRO NO UIM', CORES.azul);
+      ensure(30);
+      op({ t:'circle', x:MX + 8, y:y + 8, r:8, fill:CORES.laranja });
+      texto('!', MX + 8 - measure('!', 'bold', 11) / 2, y + 2.5, 'bold', 11, CORES.branco);
+      texto(m.uimDetalhe, MX + 24, y + 2, 'bold', 10.5, CORES.marrom);
+      y += 34;
+      if (m.assinatura) {
+        ensure(64);
+        y += 16;
+        op({ t:'line', x:MX, y, x2:MX + 235, color:CORES.navy, w:.9 });
+        texto(m.assinatura, MX, y + 8, 'bold', 11, CORES.preto);
+        texto('Verificação e Controle', MX, y + 24, 'regular', 10.5, CORES.cinza);
+        y += 48;
+      }
+      if (m.fotos.length) {
+        secao('9', 'FOTOS', CORES.magenta, 215);
+        const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
+        for (let i = 0; i < m.fotos.length; i += 2) {
+          ensure(hFoto + 30);
+          [0, 1].forEach(k => {
+            const foto = m.fotos[i + k]; if (!foto) return;
+            const x = MX + k * (wFoto + gap);
+            op({ t:'image', x, y, w:wFoto, h:hFoto, src:foto.src });
+            op({ t:'rect', x, y, w:wFoto, h:hFoto, stroke:CORES.borda, sw:.7 });
+            const legenda = foto.legenda;
+            texto(legenda, x + Math.max(0, (wFoto - measure(legenda, 'bold', 9.5)) / 2),
+              y + hFoto + 7, 'bold', 9.5, CORES.preto);
+          });
+          y += hFoto + 30;
+        }
+      }
+    });
+    /* rodapé em todas as páginas, com paginação */
+    pages.forEach((pg, i) => {
+      const salvo = page; page = pg;
+      stripe(790);
+      texto('Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia',
+        MX, 798, 'regular', 8.5, CORES.cinza);
+      const pag = 'Página ' + (i + 1) + ' de ' + pages.length;
+      texto(pag, MX + CW - measure(pag, 'regular', 8.5), 798, 'regular', 8.5, CORES.cinza);
+      page = salvo;
+    });
+    return pages;
+  }
+
+  const hexRgb = hex => {
+    const n = parseInt(hex.slice(1), 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+      .map(v => v.toFixed(3)).join(' ');
+  };
+  const escPdf = str => String(str == null ? '' : str)
+    .replace(/[\\()]/g, c => '\\' + c)
+    .split('').map(ch => String.fromCharCode(byteOf(ch))).join('');
+  function jpegInfo(dataUrl) {
+    const m = String(dataUrl || '').match(/^data:image\/jpe?g;base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) return null;
+    let bin;
+    try { bin = typeof atob === 'function' ? atob(m[1])
+      : Buffer.from(m[1], 'base64').toString('binary'); } catch (e) { return null; }
+    if (bin.length < 4 || bin.charCodeAt(0) !== 0xFF || bin.charCodeAt(1) !== 0xD8) return null;
+    let i = 2, w = 0, h = 0;
+    while (i < bin.length - 9) {
+      if (bin.charCodeAt(i) !== 0xFF) { i++; continue; }
+      const marker = bin.charCodeAt(i + 1);
+      const len = (bin.charCodeAt(i + 2) << 8) + bin.charCodeAt(i + 3);
+      if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+        h = (bin.charCodeAt(i + 5) << 8) + bin.charCodeAt(i + 6);
+        w = (bin.charCodeAt(i + 7) << 8) + bin.charCodeAt(i + 8);
+        break;
+      }
+      i += 2 + len;
+    }
+    return { bin, w: w || 800, h: h || 600 };
+  }
+  function buildPdf(models) {
+    const pages = layout(models);
+    const imagens = [];
+    const imgId = src => {
+      let img = imagens.find(x => x.src === src);
+      if (!img) { img = { src, info: jpegInfo(src), nome: 'Im' + (imagens.length + 1) };
+        imagens.push(img); }
+      return img;
+    };
+    pages.forEach(pg => pg.ops.forEach(o => { if (o.t === 'image') o.img = imgId(o.src); }));
+    const objetos = [];
+    const addObj = conteudo => { objetos.push(conteudo); return objetos.length; };
+    /* 1 catálogo, 2 páginas (preenchidos no fim), 3-6 fontes */
+    addObj(''); addObj('');
+    const fontes = { regular:'Helvetica', bold:'Helvetica-Bold',
+      italic:'Helvetica-Oblique', bolditalic:'Helvetica-BoldOblique' };
+    const fonteId = {};
+    Object.entries(fontes).forEach(([k, nome]) => {
+      fonteId[k] = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /' + nome +
+        ' /Encoding /WinAnsiEncoding >>');
+    });
+    imagens.forEach(img => {
+      img.obj = img.info
+        ? addObj({ dict: '<< /Type /XObject /Subtype /Image /Width ' + img.info.w +
+            ' /Height ' + img.info.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8' +
+            ' /Filter /DCTDecode /Length ' + img.info.bin.length + ' >>',
+            stream: img.info.bin })
+        : null;
+    });
+    const Y = yy => (PH - yy).toFixed(2);
+    const pageIds = pages.map(pg => {
+      const S = [];
+      pg.ops.forEach(o => {
+        if (o.t === 'rect') {
+          if (o.fill) S.push(hexRgb(o.fill) + ' rg');
+          if (o.stroke) S.push(hexRgb(o.stroke) + ' RG ' + (o.sw || .7) + ' w');
+          S.push(o.x.toFixed(2) + ' ' + Y(o.y + o.h) + ' ' + o.w.toFixed(2) + ' ' +
+            o.h.toFixed(2) + ' re ' + (o.fill && o.stroke ? 'B' : o.fill ? 'f' : 'S'));
+        } else if (o.t === 'line') {
+          S.push(hexRgb(o.color) + ' RG ' + (o.w || .7) + ' w ' + o.x.toFixed(2) + ' ' +
+            Y(o.y) + ' m ' + (o.x2 !== undefined ? o.x2 : o.x).toFixed(2) + ' ' +
+            Y(o.y2 !== undefined ? o.y2 : o.y) + ' l S');
+        } else if (o.t === 'circle') {
+          const k = 0.5523 * o.r, cx = o.x, cy = PH - o.y;
+          S.push(hexRgb(o.fill) + ' rg ' +
+            (cx - o.r).toFixed(2) + ' ' + cy.toFixed(2) + ' m ' +
+            (cx - o.r).toFixed(2) + ' ' + (cy + k).toFixed(2) + ' ' +
+            (cx - k).toFixed(2) + ' ' + (cy + o.r).toFixed(2) + ' ' + cx.toFixed(2) + ' ' + (cy + o.r).toFixed(2) + ' c ' +
+            (cx + k).toFixed(2) + ' ' + (cy + o.r).toFixed(2) + ' ' +
+            (cx + o.r).toFixed(2) + ' ' + (cy + k).toFixed(2) + ' ' + (cx + o.r).toFixed(2) + ' ' + cy.toFixed(2) + ' c ' +
+            (cx + o.r).toFixed(2) + ' ' + (cy - k).toFixed(2) + ' ' +
+            (cx + k).toFixed(2) + ' ' + (cy - o.r).toFixed(2) + ' ' + cx.toFixed(2) + ' ' + (cy - o.r).toFixed(2) + ' c ' +
+            (cx - k).toFixed(2) + ' ' + (cy - o.r).toFixed(2) + ' ' +
+            (cx - o.r).toFixed(2) + ' ' + (cy - k).toFixed(2) + ' ' + (cx - o.r).toFixed(2) + ' ' + cy.toFixed(2) + ' c f');
+        } else if (o.t === 'path') {
+          S.push(hexRgb(o.color) + ' RG ' + (o.w || 1.5) + ' w 1 J 1 j ' +
+            o.pts.map((p, i) => p[0].toFixed(2) + ' ' + Y(p[1]) + (i ? ' l' : ' m')).join(' ') + ' S');
+        } else if (o.t === 'text') {
+          S.push('BT /F' + fonteId[o.font] + ' ' + o.size + ' Tf ' + hexRgb(o.color) +
+            ' rg ' + (o.tw ? o.tw.toFixed(2) + ' Tw ' : '0 Tw ') +
+            o.x.toFixed(2) + ' ' + Y(o.y + o.size * 0.82) + ' Td (' + escPdf(o.str) + ') Tj ET');
+        } else if (o.t === 'image' && o.img && o.img.obj) {
+          const iw = o.img.info.w, ih = o.img.info.h;
+          const escala = Math.max(o.w / iw, o.h / ih);
+          const dw = iw * escala, dh = ih * escala;
+          const dx = o.x + (o.w - dw) / 2, dyTop = o.y + (o.h - dh) / 2;
+          S.push('q ' + o.x.toFixed(2) + ' ' + Y(o.y + o.h) + ' ' + o.w.toFixed(2) + ' ' +
+            o.h.toFixed(2) + ' re W n ' + dw.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' +
+            dx.toFixed(2) + ' ' + Y(dyTop + dh) + ' cm /' + o.img.nome + ' Do Q');
+        }
+      });
+      const conteudo = S.join('\n');
+      const contentId = addObj({ dict: '<< /Length ' + conteudo.length + ' >>', stream: conteudo });
+      const xobj = imagens.filter(i => i.obj)
+        .map(i => '/' + i.nome + ' ' + i.obj + ' 0 R').join(' ');
+      return addObj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + ']' +
+        ' /Resources << /Font << ' +
+        Object.entries(fonteId).map(([k, id]) => '/F' + id + ' ' + id + ' 0 R').join(' ') +
+        ' >>' + (xobj ? ' /XObject << ' + xobj + ' >>' : '') + ' >>' +
+        ' /Contents ' + contentId + ' 0 R >>');
+    });
+    const m0 = models[0] || {};
+    const infoId = addObj('<< /Title (' + escPdf('Flash Report — Verificação e Controle — ' +
+      (m0.data || '') + ' — ' + (m0.turno || '')) + ')' +
+      ' /Creator (DPV — Digitalização do Processo de Verificação)' +
+      ' /Author (Gustavo Thomazzo Garcia) >>');
+    objetos[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objetos[1] = '<< /Type /Pages /Kids [' + pageIds.map(id => id + ' 0 R').join(' ') +
+      '] /Count ' + pageIds.length + ' >>';
+    let pdf = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';
+    const offsets = [0];
+    objetos.forEach((obj, i) => {
+      offsets.push(pdf.length);
+      if (obj && typeof obj === 'object')
+        pdf += (i + 1) + ' 0 obj\n' + obj.dict + '\nstream\n' + obj.stream + '\nendstream\nendobj\n';
+      else pdf += (i + 1) + ' 0 obj\n' + obj + '\nendobj\n';
+    });
+    const xref = pdf.length;
+    pdf += 'xref\n0 ' + (objetos.length + 1) + '\n0000000000 65535 f \n';
+    for (let i = 1; i <= objetos.length; i++)
+      pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+    pdf += 'trailer\n<< /Size ' + (objetos.length + 1) + ' /Root 1 0 R /Info ' +
+      infoId + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF';
+    const bytes = new Uint8Array(pdf.length);
+    for (let i = 0; i < pdf.length; i++) bytes[i] = pdf.charCodeAt(i) & 0xFF;
+    return bytes;
+  }
+  return { buildPdf, layout, measure, wrap, CORES };
+});

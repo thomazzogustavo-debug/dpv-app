@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v20 · 25/12/2026';
+const APP_VERSION = 'v21 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -171,49 +171,115 @@ function reportsConsolidados() {
   const outros = db.reports.filter(r => draft.consolidarIds.includes(r.id));
   return [atual].concat(outros);
 }
-function quadroHtml(r) {
-  const cel = (rot, v) => '<div><span>' + rot + '</span><b>' + esc(v || '') + '</b></div>';
-  return '<div class="quadro">' + cel('Área', r.area) + cel('Planta', r.planta) + cel('Posto', r.posto) +
-    cel('Data / Turno', [r.data, C.turnoLabel(r)].filter(Boolean).join(' · ')) +
-    cel('Verificador', r.verificador) + cel('Supervisor da área', r.supervisor) +
-    (C.sectionVisible(r, 'turnoProjeto') ? cel('Projeto', r.projeto) + cel('Cliente', r.cliente) + cel('Dimensões nominais', r.dimensoes) +
-      (r.shiftLeader ? cel('Shift Leader / responsável', r.shiftLeader) : '') : '') + '</div>';
+function ncsDoReport(r) {
+  return (db && db.ncs || []).filter(nc => nc.data === r.data &&
+    nc.planta === r.planta && nc.posto === r.posto);
 }
+const TOM_CSS = { verde:'#006633', vermelho:'#c1270b', marrom:'#8a5a00',
+  cinza:'#52677a', preto:'#333', roxo:'#660066', teal:'#006b6b' };
+function iconeHtml(status) {
+  const simbolo = { conforme:'✓', nao_conforme:'✕', pendente:'!', nao_aplicavel:'—' }[status] || '—';
+  return '<span class="flash-icone i-' + (status || 'nao_aplicavel') + '" title="' +
+    esc(C.labelStatus(status || 'nao_aplicavel')) + '">' + simbolo + '</span>';
+}
+function secaoFlash(numero, titulo, cor, corpo) {
+  return '<div class="flash-secao"><span class="flash-num" style="background:' + cor + '">' +
+    numero + '</span><h4>' + esc(titulo) + '</h4></div>' + corpo;
+}
+function bulletsHtml(lista, cor) {
+  return '<ul class="flash-bullets" style="--bullet:' + cor + '">' +
+    (lista && lista.length ? lista : ['Não preenchido.'])
+      .map(b => '<li>' + esc(b) + '</li>').join('') + '</ul>';
+}
+/* Prévia em folha A4, mesmo padrão visual do PDF de referência do flash report. */
 function relatorioHtml(r, completo) {
-  const bloco = (titulo, texto) => String(texto || '').trim()
-    ? '<h4>' + titulo + '</h4><p>' + esc(texto).replace(/\n/g, '<br>') + '</p>' : '';
-  let h = '<article class="relatorio"><h3>DPV — ' + esc(r.planta || '') + ' / ' + esc(r.posto || '') + '</h3>' + quadroHtml(r);
-  h += '<h4>Resumo</h4><p class="resumo-frase">' + esc(C.resumoFrase(r)) + '</p>';
-  if (C.sectionVisible(r, 'resumo')) h += bloco('Descrição do posto', r.descricao);
-  if (C.sectionVisible(r, 'tubos') && (r.tubos || []).length) {
-    h += '<h4>Tubos (' + r.tubos.length + ')</h4>' + C.tubosPorSituacao(r).map(g =>
-      '<p><b>' + esc(g.situacao) + ' (' + g.tubos.length + '):</b><br>' +
-      g.tubos.map(t => esc(t.numero) + (t.motivo ? ' — ' + esc(t.motivo) : '') +
-        ((t.checklist || []).filter(c => c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel').length
-          ? ' — ' + (t.checklist || []).filter(c => c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel')
-              .map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + (c.unidade ? ' ' + esc(c.unidade) : '') + ')' : '')).join('; ') : '')
-      ).join('<br>') + '</p>').join('');
+  const m = C.flashModel(r, { completo, ncs: ncsDoReport(r) });
+  let h = '<article class="flash-sheet"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
+    '<div class="flash-head"><div><div class="flash-titulo">FLASH REPORT</div>' +
+    '<div class="flash-sub">Verificação e Controle</div></div>' +
+    '<div class="flash-head-dir"><div class="flash-turno">' + esc(m.turno) + '</div>' +
+    '<div class="flash-data">' + esc(m.data) + '</div></div></div>' +
+    '<table class="flash-quadro"><tbody>' +
+    m.campos.map(([rotulo, valor]) => '<tr><th>' + esc(rotulo) + '</th><td>' + esc(valor) + '</td></tr>').join('') +
+    '</tbody></table>';
+  if (m.status.length) h += '<div class="flash-status">' + m.status.map(s =>
+    '<div style="border-top-color:' + TOM_CSS[s.tom] + '"><span>' + esc(s.rotulo) + '</span>' +
+    '<b style="color:' + TOM_CSS[s.tom] + '">' + esc(s.valor) + '</b></div>').join('') + '</div>';
+  if (m.resumo) h += secaoFlash('1', 'RESUMO', '#0b3d66',
+    '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
+  if (m.materiaPrima.length) h += secaoFlash('1B', 'MATÉRIA-PRIMA', '#006b6b',
+    '<table class="flash-tabela"><thead><tr><th>Tipo</th><th>Lote</th><th>Fabricante</th><th>Escopo</th></tr></thead><tbody>' +
+    m.materiaPrima.map(mp => '<tr><td>' + esc(mp.tipo + (mp.obs ? ' — ' + mp.obs : '')) + '</td><td>' +
+      esc(mp.lote) + '</td><td>' + esc(mp.fabricante) + '</td><td>' +
+      esc(mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo) + '</td></tr>').join('') +
+    '</tbody></table>');
+  if (m.verificacoes) {
+    const v = m.verificacoes;
+    let corpo = '<p class="flash-contagem">' + esc(v.linha) + '</p>';
+    if (v.itens.length) {
+      corpo += '<div class="flash-legenda"><div class="flash-legenda-icones">' +
+        iconeHtml('conforme') + '<b>Conforme</b>' + iconeHtml('nao_conforme') + '<b>Não conforme</b>' +
+        iconeHtml('pendente') + '<b>Pendente</b>' + iconeHtml('nao_aplicavel') + '<b>Não Aplicável</b></div>' +
+        '<p>' + v.itens.map(i => esc(i.abrev) + ' = ' + esc(i.nome)).join(' · ') + '</p>' +
+        '<p class="flash-nota-marrom">PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.</p>' +
+        '<p class="flash-nota-cinza">NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.</p></div>' +
+        '<table class="flash-tabela flash-matriz"><thead><tr><th>TUBO</th>' +
+        v.itens.map(i => '<th title="' + esc(i.nome) + '">' + esc(i.abrev) + '</th>').join('') +
+        '</tr></thead><tbody>' +
+        v.grupos.map(g => '<tr class="flash-grupo"><td colspan="' + (v.itens.length + 1) +
+          '" style="border-left-color:' + TOM_CSS[g.cor] + ';color:' + TOM_CSS[g.cor] + '">' +
+          esc(g.rotulo) + ' (' + g.tubos.length + ')</td></tr>' +
+          g.tubos.map(t => '<tr><td class="flash-tubo">' + esc(t.numero) + '</td>' +
+            (t.mesclado
+              ? '<td colspan="' + v.itens.length + '" class="flash-mesclado" style="color:' +
+                TOM_CSS[g.cor] + '">' + esc(t.mesclado) + '</td>'
+              : t.celulas.map(c => '<td class="flash-cel-icone">' + iconeHtml(c.status) + '</td>').join('')) +
+            '</tr>').join('')).join('') +
+        '</tbody></table>';
+    }
+    if (v.recebimentos.length) corpo += '<table class="flash-tabela"><thead><tr><th>Produto / insumo</th>' +
+      '<th>Fornecedor</th><th>Lote</th><th>Qtd.</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody>' +
+      v.recebimentos.map(x => '<tr><td>' + esc(x.produto + (x.certificado ? ' — cert. ' + x.certificado : '')) +
+        '</td><td>' + esc(x.fornecedor) + '</td><td>' + esc(x.lote) + '</td><td>' + esc(x.quantidade) +
+        '</td><td><b>' + esc(x.resultado) + '</b></td><td>' + esc(x.motivo) + '</td></tr>').join('') +
+      '</tbody></table>';
+    if (v.detalhe.length) corpo += '<div class="flash-detalhe-titulo">DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS</div>' +
+      '<table class="flash-tabela flash-detalhe"><thead><tr><th>Tubo</th><th>Item</th><th>Status</th>' +
+      '<th>Disposição / motivo / observação</th></tr></thead><tbody>' +
+      v.detalhe.map(d => {
+        const cor = /pendente/i.test(d.status) ? TOM_CSS.marrom
+          : /não acompanhado/i.test(d.status) ? TOM_CSS.cinza : TOM_CSS.vermelho;
+        return '<tr><td>' + esc(d.tubo) + '</td><td>' + esc(d.item) + '</td>' +
+          '<td><b style="color:' + cor + '">' + esc(d.status) + '</b></td>' +
+          '<td style="color:' + cor + '">' + esc(d.disposicao) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    h += secaoFlash('2', 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
+      '#006b6b', corpo);
   }
-  if (C.sectionVisible(r, 'tubos') && (r.recebimentos || []).length)
-    h += bloco('Recebimentos', r.recebimentos.map(x => x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') +
-      (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
-  const mp = C.sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
-  if (mp.length) h += '<h4>Matérias-primas</h4><div class="tabela-wrap"><table class="tabela"><thead><tr><th>Tipo / produto</th><th>Lote</th><th>Fabricante</th><th>Escopo</th></tr></thead><tbody>' +
-    mp.map(m => '<tr><td>' + esc(m.tipo) + '</td><td>' + esc(m.lote || '') + '</td><td>' + esc(m.fabricante || '') + '</td><td>' +
-      (m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</td></tr>').join('') + '</tbody></table></div>';
-  if (C.sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
-    h += bloco('Inspetores', r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
-  if (C.sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length)
-    h += bloco('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
-      (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
-  if (C.sectionVisible(r, 'resumo')) h += bloco('Impactos', r.impactos) + bloco('Ocorrências', r.ocorrencias) +
-    bloco('Paradas', r.paradas) + bloco('Segurança', r.seguranca) + bloco('Pendências (passagem de turno)', r.pendencias);
-  const fotos = C.sectionVisible(r, 'fotos') ? (r.fotos || []) : [];
-  if (fotos.length) h += '<h4>Fotos (' + fotos.length + ')</h4>' + (completo
-    ? '<div class="photos">' + fotos.map((f, i) => '<img src="' + f + '" alt="foto ' + (i + 1) + '">').join('') + '</div>'
-    : '<p class="hint">Fotos entram no PDF completo.</p>');
-  h += '<p class="credito-rel">DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia.</p></article>';
-  return h;
+  if (m.inspetores.length || m.instrumentos.length) h += secaoFlash('2B',
+    'INSPETORES E INSTRUMENTOS DO POSTO', '#006b6b',
+    (m.inspetores.length ? '<p>Inspetores: ' + esc(m.inspetores.join(', ')) + '.</p>' : '') +
+    (m.instrumentos.length ? '<p>Instrumentos: ' + esc(m.instrumentos.join('; ')) + '.</p>' : ''));
+  if (m.descricao.length) h += secaoFlash('3', 'DESCRIÇÃO DO POSTO', '#0b3d66',
+    m.descricao.map(l => '<p class="flash-justificado">' + esc(l) + '</p>').join(''));
+  h += secaoFlash('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
+  h += secaoFlash('5', 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
+  h += secaoFlash('6', 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
+  h += secaoFlash('7', 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
+    bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
+  h += secaoFlash('8', 'REGISTRO NO UIM', '#000099',
+    '<p class="flash-uim"><span class="flash-icone i-pendente">!</span> ' + esc(m.uimDetalhe) + '</p>');
+  if (m.assinatura) h += '<div class="flash-assinatura"><b>' + esc(m.assinatura) +
+    '</b><span>Verificação e Controle</span></div>';
+  if (m.fotos.length) h += secaoFlash('9', 'FOTOS', '#cc0066',
+    '<div class="flash-fotos">' + m.fotos.map(f =>
+      '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
+      esc(f.legenda) + '</figcaption></figure>').join('') + '</div>');
+  else if (!completo && m.fotosTotal) h += '<p class="hint">' + m.fotosTotal +
+    ' foto(s) entram no PDF completo.</p>';
+  h += '<div class="flash-rodape"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
+    '<span>Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia</span></div></article>';
+  return '<div class="flash-scroll">' + h + '</div>';
 }
 function secaoFinalHtml() {
   const lista = reportsConsolidados();
@@ -302,13 +368,77 @@ function renderMontar() {
   campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
   campo('pendencias', 'Pendências (passagem de turno)') + '</div>') : '') +
 
-  (vis.fotos ? secaoCard('fotos', num(), 'Fotos (até 12)',
-  '<input type="file" id="f-fotos" accept="image/*" capture="environment" multiple>' +
-  '<div class="photos" style="margin-top:8px">' + draft.fotos.map((f, i) =>
-    '<span><img src="' + f + '" alt="foto ' + (i + 1) + '"><br><button class="danger" data-delfoto="' + i + '">remover</button></span>').join('') + '</div>') : '') +
+  (vis.fotos ? secaoCard('fotos', num(), 'Evidências — Fotos (até 12)', fotosCard()) : '') +
 
   secaoCard('salvar', num(), 'Salvar e enviar', secaoFinalHtml());
   bindMontar();
+}
+
+/* Evidências igual ao flash report: câmera ou galeria, miniaturas com legenda.
+   Foto salva como {src, legenda}; fotos antigas (só texto) continuam valendo. */
+function fotoSrc(f) { return typeof f === 'string' ? f : ((f && (f.src || f.dataUrl)) || ''); }
+function fotoLegenda(f) { return (f && typeof f === 'object' && f.legenda) || ''; }
+const ICONE_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+const ICONE_GALERIA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+function fotosCard() {
+  const total = draft.fotos.length, cheio = total >= 12;
+  return '<p class="hint">' + total + ' de 12 foto(s). As evidências entram na seção 9 do relatório/PDF completo, ' +
+    'com legenda “Foto N — …” quando você escrever uma.</p>' +
+    '<div class="foto-acoes">' +
+    '<label class="foto-btn foto-camera' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
+    '<span>Tirar foto</span><input type="file" id="f-foto-camera" accept="image/*" capture="environment"' +
+    (cheio ? ' disabled' : '') + ' hidden></label>' +
+    '<label class="foto-btn foto-galeria' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_GALERIA +
+    '<span>Selecionar da galeria</span><input type="file" id="f-foto-galeria" accept="image/*" multiple' +
+    (cheio ? ' disabled' : '') + ' hidden></label></div>' +
+    (cheio ? '<p class="hint">Limite de 12 fotos atingido. Remova uma para adicionar outra.</p>' : '') +
+    '<div class="photos">' + draft.fotos.map((f, i) =>
+      '<figure class="foto-item"><img src="' + fotoSrc(f) + '" alt="Foto ' + (i + 1) + '">' +
+      '<figcaption>Foto ' + (i + 1) + '</figcaption>' +
+      '<input class="foto-legenda" data-foto-legenda="' + i + '" placeholder="Legenda (opcional)" value="' +
+      esc(fotoLegenda(f)) + '">' +
+      '<button type="button" class="danger foto-remover" data-delfoto="' + i + '">remover</button></figure>').join('') +
+    '</div>';
+}
+/* Otimização das evidências (como no flash report): redimensiona e comprime
+   em JPEG mirando ~170 KB por foto, p/ o PDF completo não ficar pesado
+   (12 fotos ≈ até ~2 MB) e caber no aparelho. PDF leve não leva fotos. */
+function comprimirFoto(img) {
+  const ALVO = 170 * 1024;
+  for (const lado of [1280, 1024, 800, 640]) {
+    const sc = Math.min(1, lado / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.width * sc));
+    cv.height = Math.max(1, Math.round(img.height * sc));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    for (const q of [0.78, 0.7, 0.62, 0.54]) {
+      const dados = cv.toDataURL('image/jpeg', q);
+      if (dados.length * 0.75 <= ALVO || (lado === 640 && q === 0.54)) return dados;
+    }
+  }
+}
+function adicionarFotos(arquivos) {
+  const lista = [...arquivos];
+  if (!lista.length) return;
+  const vagas = 12 - draft.fotos.length;
+  if (vagas <= 0) return toast('Limite de 12 fotos por report.');
+  const usar = lista.slice(0, vagas);
+  if (lista.length > vagas) toast('Limite de 12 fotos: entraram as ' + vagas + ' primeiras.');
+  let restantes = usar.length, adicionadas = 0;
+  const fim = () => {
+    if (--restantes > 0) return;
+    tocarSecao('fotos'); refresh();
+    toast(adicionadas + ' foto(s) adicionada(s).');
+  };
+  usar.forEach(f => {
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+      draft.fotos.push({ src: comprimirFoto(img), legenda: '' });
+      adicionadas++; URL.revokeObjectURL(url); fim();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fim(); };
+    img.src = url;
+  });
 }
 function campo(k, label) {
   const preset = C.SEM_NO_TURNO[k], rotuloPreset = (C.BOTOES_SEM_NO_TURNO || {})[k] || preset, descricao = C.DESCRICOES_CAMPOS[k];
@@ -466,15 +596,14 @@ function bindMontar() {
       quantidade: $('#r-qtd').value.trim(), certificado: $('#r-cert').value.trim(), resultado, motivo: motivo.trim() });
     refresh(); toast('Recebimento adicionado.');
   });
-  on('#f-fotos', 'change', e => {
-    const files = [...e.target.files].slice(0, 12 - draft.fotos.length);
-    files.forEach(f => { const img = new Image(), url = URL.createObjectURL(f);
-      img.onload = () => { const cv = document.createElement('canvas'), sc = Math.min(1, 1024 / img.width);
-        cv.width = img.width * sc; cv.height = img.height * sc;
-        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-        tocarSecao('fotos'); draft.fotos.push(cv.toDataURL('image/jpeg', 0.72)); URL.revokeObjectURL(url); refresh(); };
-      img.src = url; });
-  });
+  on('#f-foto-camera', 'change', e => { adicionarFotos(e.target.files); e.target.value = ''; });
+  on('#f-foto-galeria', 'change', e => { adicionarFotos(e.target.files); e.target.value = ''; });
+  document.querySelectorAll('[data-foto-legenda]').forEach(inp =>
+    inp.addEventListener('input', () => {
+      const i = +inp.dataset.fotoLegenda, atual = draft.fotos[i];
+      draft.fotos[i] = { src: fotoSrc(atual), legenda: inp.value };
+      tocarSecao('fotos'); persistDraft();
+    }));
   document.querySelectorAll('[data-delmp],[data-delinsp],[data-delinst],[data-deltubo],[data-delrec],[data-delfoto]')
     .forEach(b => b.addEventListener('click', () => {
       const map = { delmp: 'materiasPrimas', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'recebimentos', delfoto: 'fotos' };
@@ -508,6 +637,7 @@ function bindMontar() {
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
     const st = posto();
     rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [], area: area().nome, planta: planta().nome, posto: st ? st.nome : '' });
+    rawReview.aplicados = {};
     renderMontar();
     const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
     toast('Anotações separadas para revisão.');
@@ -574,14 +704,61 @@ function copiarEmail(lista) {
             () => copiar(texto, 'E-mail copiado. Cole no Outlook/Gmail.'));
   } else copiar(texto, 'E-mail copiado. Cole no Outlook/Gmail.');
 }
-function imprimir(rs, completo) {
-  const lista = Array.isArray(rs) ? rs : [rs];
-  $('#printArea').innerHTML = '<h1>DPV — Digitalização do Processo de Verificação</h1>' +
-    (lista.length > 1 ? '<p><b>Flash report consolidado do turno</b> — ' + esc(lista[0].data || '') + ' — ' +
-      esc(C.turnoLabel(lista[0])) + ' · Postos: ' + esc(lista.map(r => r.posto).filter(Boolean).join(', ')) + '</p>' : '') +
-    lista.map(r => relatorioHtml(r, completo)).join('') +
-    '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados. Cópia ou uso sem autorização do autor são proibidos.</p>';
-  window.print();
+/* PDF gerado no aparelho (vetorial, padrão flash report, com paginação):
+   sem a URL/data que a impressão do navegador coloca no arquivo. */
+function fotoParaJpeg(src) {
+  if (/^data:image\/jpe?g;base64,/.test(src || '')) return Promise.resolve(src);
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const cv = document.createElement('canvas');
+      cv.width = img.naturalWidth || 800; cv.height = img.naturalHeight || 600;
+      cv.getContext('2d').drawImage(img, 0, 0);
+      resolve(cv.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => resolve(src);
+    img.src = src;
+  });
+}
+async function imprimir(rs, completo) {
+  const lista = (Array.isArray(rs) ? rs : [rs]).filter(Boolean);
+  if (!lista.length) return;
+  try {
+    if (!window.DPVPdf) throw new Error('gerador de PDF indisponível');
+    const preparados = [];
+    for (const r of lista) {
+      const copia = Object.assign({}, r);
+      if (completo && (r.fotos || []).length)
+        copia.fotos = await Promise.all(r.fotos.map(async f => ({
+          src: await fotoParaJpeg(fotoSrc(f)), legenda: fotoLegenda(f) })));
+      preparados.push(copia);
+    }
+    const modelos = preparados.map(r =>
+      C.flashModel(r, { completo, ncs: ncsDoReport(r) }));
+    const bytes = window.DPVPdf.buildPdf(modelos);
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const nome = 'flash-report-' + (lista[0].data || 'sem-data') + '-' +
+      (lista.length > 1 ? 'consolidado' : C.slug(lista[0].posto || 'posto')) +
+      (completo ? '' : '-leve') + '.pdf';
+    const arquivo = new File([blob], nome, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      try {
+        await navigator.share({ files: [arquivo], title: 'Flash Report — Verificação e Controle' });
+        toast('PDF pronto para compartilhar.');
+        return;
+      } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('PDF gerado: ' + nome);
+  } catch (e) {
+    /* reserva: impressão do navegador com a mesma folha do relatório */
+    $('#printArea').innerHTML = lista.map(r => relatorioHtml(r, completo)).join('');
+    window.print();
+  }
 }
 
 /* ---------- Dados brutos: colar, separar localmente, revisar e aplicar ---------- */
@@ -591,18 +768,34 @@ const CAMPOS_BRUTOS = [['resumo','Resumo do turno'],['descricao','Descrição do
 function dadosBrutosCard() {
   let revisao = '';
   if (rawReview) {
-    const blocos = CAMPOS_BRUTOS.filter(([k]) => String(rawReview[k] || '').trim()).map(([k, label]) =>
-      '<label>' + label + (String(draft[k] || '').trim() ? ' <span class="hint">(já tem conteúdo — aplicar acrescenta, não apaga)</span>' : '') +
+    rawReview.aplicados = rawReview.aplicados || {};
+    const aplicados = rawReview.aplicados;
+    const campos = CAMPOS_BRUTOS.filter(([k]) => String(rawReview[k] || '').trim());
+    const temTubos = !!(rawReview.tubos && rawReview.tubos.length);
+    const total = campos.length + (temTubos ? 1 : 0);
+    const feitos = campos.filter(([k]) => aplicados[k]).length + (temTubos && aplicados.tubos ? 1 : 0);
+    const selos = campos.filter(([k]) => aplicados[k])
+      .map(([, label]) => '<span class="chip bruto-aplicado">✓ ' + label + ' aplicado</span>')
+      .concat(temTubos && aplicados.tubos
+        ? ['<span class="chip bruto-aplicado">✓ Tubos aplicados</span>'] : []).join('');
+    const blocos = campos.filter(([k]) => !aplicados[k]).map(([k, label]) =>
+      '<div class="bruto-bloco" data-bruto-bloco="' + k + '"><label>' + label +
+      (String(draft[k] || '').trim() ? ' <span class="hint">(já tem conteúdo — aplicar acrescenta, não apaga)</span>' : '') +
       '<textarea id="bruto-' + k + '">' + esc(rawReview[k]) + '</textarea></label>' +
-      '<div class="row" style="margin:2px 0 10px"><button type="button" class="ghost" data-aplicar-bruto="' + k + '">Aplicar em ' + label + '</button></div>').join('');
-    const tubos = rawReview.tubos.length
-      ? '<p><b>Tubos separados (' + rawReview.tubos.length + '):</b><br>' + rawReview.tubos.map(t =>
+      '<div class="row" style="margin:2px 0 10px"><button type="button" class="ghost" data-aplicar-bruto="' + k + '">Aplicar em ' + label + '</button></div></div>').join('');
+    const tubos = !temTubos
+      ? '<p class="hint">Nenhum número de tubo reconhecido nas anotações.</p>'
+      : aplicados.tubos ? ''
+      : '<div class="bruto-bloco" data-bruto-bloco="tubos"><p><b>Tubos separados (' + rawReview.tubos.length + '):</b><br>' +
+        rawReview.tubos.map(t =>
           esc(t.numero) + ' — ' + esc(t.situacao) + (t.itensNok.length ? ' · NOK: ' + t.itensNok.map(esc).join(', ') : '') +
           (t.motivo ? ' · ' + esc(t.motivo) : '')).join('<br>') + '</p>' +
-        '<div class="row"><button type="button" class="act" id="brutos-aplicar-tubos">Aplicar tubos ao report</button></div>'
-      : '<p class="hint">Nenhum número de tubo reconhecido nas anotações.</p>';
-    revisao = '<div id="brutos-revisao"><h3>Revisão — nada foi aplicado ainda</h3>' +
-      '<p class="hint">Confira/edite cada parte e aplique seção a seção. O que já está preenchido não é apagado: aplicar acrescenta ao conteúdo existente (com confirmação).</p>' +
+        '<div class="row"><button type="button" class="act" id="brutos-aplicar-tubos">Aplicar tubos ao report</button></div></div>';
+    revisao = '<div id="brutos-revisao"><h3>Revisão — ' +
+      (feitos ? feitos + ' de ' + total + ' parte(s) aplicada(s)' : 'nada foi aplicado ainda') + '</h3>' +
+      '<p class="hint">Confira/edite cada parte e aplique seção a seção: ao aplicar, aquela parte fecha da revisão ' +
+      '(não dá para reaplicar duplicado). O que já está preenchido não é apagado: aplicar acrescenta ao conteúdo existente (com confirmação).</p>' +
+      (selos ? '<p class="brutos-aplicados">' + selos + '</p>' : '') +
       blocos + tubos + '</div>';
   }
   return '<div class="card brutos"><h2>Começar pelas anotações brutas</h2>' +
@@ -613,18 +806,58 @@ function dadosBrutosCard() {
     esc(draft.dadosBrutos || '') + '</textarea></label>' +
     '<div class="row"><button type="button" class="act" id="brutos-analisar">Separar anotações</button></div>' + revisao + '</div>';
 }
+/* Preserva edições feitas nos textareas da revisão ao re-renderizar. */
+function capturarRevisaoBruta() {
+  if (!rawReview) return;
+  CAMPOS_BRUTOS.forEach(([k]) => {
+    const ta = $('#bruto-' + k);
+    if (ta) rawReview[k] = ta.value;
+  });
+}
+/* Fecha a revisão inteira quando todas as partes foram aplicadas. */
+function fecharRevisaoSeCompleta() {
+  if (!rawReview) return false;
+  const aplicados = rawReview.aplicados || {};
+  const pendentes = CAMPOS_BRUTOS.some(([k]) =>
+    String(rawReview[k] || '').trim() && !aplicados[k]) ||
+    !!((rawReview.tubos || []).length && !aplicados.tubos);
+  if (pendentes) return false;
+  rawReview = null;
+  return true;
+}
+function aposAplicarBruto(msg) {
+  const fechou = fecharRevisaoSeCompleta();
+  refresh();
+  if (!fechou && rawReview) {
+    const rev = $('#brutos-revisao');
+    if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  toast(fechou ? msg + ' Revisão concluída.' : msg);
+}
 function aplicarBruto(campo) {
-  const ta = $('#bruto-' + campo); if (!ta) return;
-  const novo = ta.value.trim(); if (!novo) return toast('Nada para aplicar nesta parte.');
+  if (!rawReview) return;
+  rawReview.aplicados = rawReview.aplicados || {};
+  if (rawReview.aplicados[campo]) return toast('Esta parte já foi aplicada.');
+  capturarRevisaoBruta();
+  const novo = String(rawReview[campo] || '').trim();
+  if (!novo) return toast('Nada para aplicar nesta parte.');
   const atual = String(draft[campo] || '').trim();
-  if (atual && atual.includes(novo)) return toast('Conteúdo já está na seção.');
+  if (atual && atual.includes(novo)) {
+    rawReview.aplicados[campo] = true; /* já estava lá: fecha sem duplicar */
+    tocarSecao('resumo');
+    return aposAplicarBruto('Conteúdo já estava na seção, sem duplicar.');
+  }
   if (atual && !confirm('Esta seção já tem conteúdo. Aplicar acrescentando ao final, sem apagar o que já está lá?')) return;
   draft[campo] = atual ? atual + '\n' + novo : novo;
-  tocarSecao('resumo'); refresh();
-  toast('Aplicado.');
+  rawReview.aplicados[campo] = true;
+  tocarSecao('resumo');
+  aposAplicarBruto('Aplicado.');
 }
 function aplicarBrutosTubos() {
   if (!rawReview || !rawReview.tubos.length) return;
+  rawReview.aplicados = rawReview.aplicados || {};
+  if (rawReview.aplicados.tubos) return toast('Tubos já foram aplicados.');
+  capturarRevisaoBruta();
   const st = posto(); if (!st) return toast('Selecione o posto primeiro.');
   let add = 0, pulados = [];
   rawReview.tubos.forEach(t => {
@@ -634,8 +867,10 @@ function aplicarBrutosTubos() {
         status: t.itensNok.includes(it.nome) ? 'nao_conforme' : '', valor: '' })) });
     add++;
   });
-  tocarSecao('tubos'); refresh();
-  toast(add + ' tubo(s) aplicado(s)' + (pulados.length ? '; já estavam no report: ' + pulados.join(', ') : '') + '.');
+  rawReview.aplicados.tubos = true;
+  tocarSecao('tubos');
+  aposAplicarBruto(add + ' tubo(s) aplicado(s)' +
+    (pulados.length ? '; já estavam no report: ' + pulados.join(', ') : '') + '.');
 }
 /* ---------- Não conformidades: documento padrão p/ adiantar o UIM ---------- */
 function abrirNC(tubo) {
@@ -716,7 +951,9 @@ function renderNC() {
 }
 function imprimirNC(nc) {
   $('#printArea').innerHTML = '<h1>DPV — Não Conformidade (documento para lançamento no UIM)</h1><pre>' +
-    esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map(f => '<img src="' + f + '">').join('') +
+    esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map((f, i) =>
+      '<figure><img src="' + fotoSrc(f) + '"><figcaption>Foto ' + (i + 1) +
+      (fotoLegenda(f) ? ' — ' + esc(fotoLegenda(f)) : '') + '</figcaption></figure>').join('') +
     '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados.</p>';
   window.print();
 }
