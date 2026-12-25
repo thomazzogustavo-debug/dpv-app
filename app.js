@@ -44,9 +44,10 @@ function load() {
 let db = null, draft = null, rawReview = null, ncDraft = null;
 function save() {
   try { localStorage.setItem(dbKey(), JSON.stringify(db)); }
-  catch (e) { toast('Espaço do aparelho cheio: exporte o backup e apague fotos antigas.'); }
+  catch (e) { toast('Aparelho cheio: exporte o backup.'); }
 }
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3200); }
+let toastTimer = null;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.title = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200); }
 const area = () => db.estrutura.find(a => a.id === draft.areaId) || db.estrutura[0];
 const planta = () => area().plantas.find(p => p.id === draft.plantaId) || area().plantas[0];
 const posto = () => planta().postos.find(p => p.id === draft.postoId) || planta().postos[0] || null;
@@ -73,7 +74,7 @@ function setSecaoArea(id, mostrar) {
   ['planta','posto'].forEach(e => { const kk = cfgKey(e); if (db.secoesConfig[kk]) delete db.secoesConfig[kk][id]; });
   save(); renderMontar();
   const nome = (C.SECOES.find(x => x.id === id) || {}).nome || id;
-  toast(mostrar ? 'Seção “' + nome + '” visível nesta área.' : 'Seção “' + nome + '” oculta nesta área. O que já foi preenchido fica guardado.');
+  toast(mostrar ? nome + ' visível.' : nome + ' oculta.');
 }
 function reportDoDraft() {
   const a = area(), p = planta(), s = posto();
@@ -156,7 +157,7 @@ function concluirSecao(id) {
     const b = card.querySelector('[data-min-secao]');
     if (b) { b.textContent = '▸'; b.setAttribute('aria-expanded', 'false'); b.title = 'Expandir'; } }
   atualizarEstadosSecoes();
-  toast('Seção concluída e minimizada. Toque nela para conferir ou editar.');
+  toast('Seção concluída.');
 }
 function renderMontar() {
   const a = area(), p = planta(), s = posto(), vis = visAtual();
@@ -295,7 +296,7 @@ function bindMontar() {
   }));
   document.querySelectorAll('[data-concluir-secao]').forEach(b => b.addEventListener('click', () => concluirSecao(b.dataset.concluirSecao)));
   document.querySelectorAll('[data-desfazer-secao]').forEach(b => b.addEventListener('click', () => {
-    tocarSecao(b.dataset.desfazerSecao); atualizarEstadosSecoes(); toast('Conclusão desfeita: seção aberta para editar.');
+    tocarSecao(b.dataset.desfazerSecao); atualizarEstadosSecoes(); toast('Seção reaberta para editar.');
   }));
   /* tocar no título/resumo de seção minimizada expande para conferir/editar */
   document.querySelectorAll('#tab-montar [data-secao]').forEach(card => {
@@ -320,7 +321,7 @@ function bindMontar() {
     const nome = prompt('Nome do posto/atividade nesta planta (ex.: Pós Jato I):'); if (!nome) return;
     const tipo = confirm('Este posto é de recebimento de matéria-prima/insumos? OK = recebimento, Cancelar = tubos.') ? 'recebimento' : 'tubos';
     const novo = { id: C.slug(nome) + '-' + uid().slice(0, 4), nome: nome.trim(), itens: [], semTubos: false, tipo };
-    tocarSecao('onde'); tocarSecao('tubos'); planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo. Agora adicione as inspeções do checklist.');
+    tocarSecao('onde'); tocarSecao('tubos'); planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo.');
   });
   on('#add-item', 'click', () => {
     const nome = prompt('Nome da inspeção/item do checklist:'); if (!nome) return;
@@ -408,7 +409,7 @@ function bindMontar() {
     rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [] });
     renderMontar();
     const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast('Anotações separadas. Revise e aplique seção a seção — nada foi alterado ainda.');
+    toast('Anotações separadas para revisão.');
   });
   document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
   on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
@@ -430,7 +431,7 @@ function salvarReport() {
   if (i >= 0) db.reports[i] = r; else db.reports.unshift(r);
   draft = novoDraft(); draft.areaId = r.areaId; draft.plantaId = r.plantaId; draft.postoId = r.postoId;
   persistDraft(); renderMontar(); renderHistorico(); renderConsulta(); renderCadastros(); renderSync();
-  toast('Report salvo neste aparelho e na fila de sincronização.');
+  toast('Report salvo.');
 }
 function copiar(texto, msg) {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(() => toast(msg), () => fallbackCopy(texto, msg));
@@ -478,15 +479,15 @@ function aplicarBruto(campo) {
   const ta = $('#bruto-' + campo); if (!ta) return;
   const novo = ta.value.trim(); if (!novo) return toast('Nada para aplicar nesta parte.');
   const atual = String(draft[campo] || '').trim();
-  if (atual && atual.includes(novo)) return toast('Esse conteúdo já está na seção — nada duplicado.');
+  if (atual && atual.includes(novo)) return toast('Conteúdo já está na seção.');
   if (atual && !confirm('Esta seção já tem conteúdo. Aplicar acrescentando ao final, sem apagar o que já está lá?')) return;
   draft[campo] = atual ? atual + '\n' + novo : novo;
   tocarSecao('resumo'); refresh();
-  toast('Aplicado. Confira na seção Resumo e descrição.');
+  toast('Aplicado.');
 }
 function aplicarBrutosTubos() {
   if (!rawReview || !rawReview.tubos.length) return;
-  const st = posto(); if (!st) return toast('Selecione/cadastre o posto antes de aplicar os tubos.');
+  const st = posto(); if (!st) return toast('Selecione o posto primeiro.');
   let add = 0, pulados = [];
   rawReview.tubos.forEach(t => {
     if (draft.tubos.some(x => x.numero === t.numero)) { pulados.push(t.numero); return; }
@@ -560,7 +561,7 @@ function renderNC() {
       db.ncs = db.ncs || [];
       const i = db.ncs.findIndex(x => x.id === ncDraft.id);
       if (i >= 0) db.ncs[i] = ncDraft; else db.ncs.unshift(ncDraft);
-      save(); renderNC(); toast('NC salva neste aparelho. Copie/imprima para lançar no UIM.');
+      save(); renderNC(); toast('NC salva.');
     };
     $('#nc-copiar').onclick = () => copiar(C.ncText(ncDraft, false), 'Documento da NC copiado para o UIM.');
     $('#nc-whats').onclick = () => copiar(C.ncText(ncDraft, true), 'NC copiada para o WhatsApp.');

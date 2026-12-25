@@ -45,8 +45,8 @@ pre.email{white-space:pre-wrap;background:#f7f9fb;border:1px solid var(--line);b
 .ok{background:#eaf7ea;border:1px solid #bfe3bf;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:14px}
 .sobre p{line-height:1.65;margin:12px 0}.sobre .credito{color:var(--teal);font-size:15px}
 footer{text-align:center;color:var(--cinza);font-size:12px;padding:18px}
-#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(80px);background:var(--azul2);color:#fff;padding:12px 18px;border-radius:99px;transition:.25s;z-index:9;max-width:92vw;text-align:center}
-#toast.show{transform:translateX(-50%)}
+#toast{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(16px);background:rgba(0,51,102,.94);color:#fff;padding:8px 12px;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.18);font-size:13px;line-height:1.25;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(92vw,420px);text-align:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,transform .2s,visibility .2s;z-index:9}
+#toast.show{transform:translateX(-50%);opacity:1;visibility:visible}
 #printArea{display:none}
 @media print{body>*{display:none!important}#printArea{display:block!important;font:13px/1.55 sans-serif;color:#000}
 #printArea h1{color:#003366;border-bottom:4px solid #009900;padding-bottom:6px}#printArea pre{white-space:pre-wrap;font:inherit}
