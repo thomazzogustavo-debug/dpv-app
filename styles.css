@@ -81,3 +81,5 @@ button.sec-concluir{padding:10px 14px}
 button.sec-concluir:disabled{background:#c9d4dc;cursor:not-allowed}
 button.sec-desfazer{padding:9px 12px}
 [data-sec-titulo]{cursor:pointer}
+
+.card.brutos{border-color:#bcd8c8}.card.brutos textarea{width:100%}

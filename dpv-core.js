@@ -251,5 +251,132 @@
     reports.forEach(r => (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', t.numero, t.situacao, t.motivo])));
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
-  return { seedStructure, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
+
+  /* ---------- Dados brutos: separação local, sem IA externa ----------
+     Regras transparentes: rótulos (Resumo:, Parada:...) têm prioridade; número de tubo
+     vira tubo com situação por palavra-chave; item do checklist citado com NOK vira
+     item não conforme; demais frases vão por palavra-chave para segurança/paradas/
+     pendências/ocorrências, e o restante para a descrição (UIM). Nada é aplicado
+     sem revisão: quem chama mostra e aplica seção a seção. */
+  const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ROTULOS_BRUTOS = [
+    ['resumo', /^(resumo|resumo do turno)\s*[:\-]\s*/i],
+    ['descricao', /^(descricao|descricao do posto|uim|descricao uim)\s*[:\-]\s*/i],
+    ['impactos', /^(impactos?)\s*[:\-]\s*/i],
+    ['ocorrencias', /^(ocorrencias?|ocorrencia|nc|nao conformidade)\s*[:\-]\s*/i],
+    ['paradas', /^(paradas?|parada de linha)\s*[:\-]\s*/i],
+    ['seguranca', /^(seguranca|seguranca do trabalho)\s*[:\-]\s*/i],
+    ['pendencias', /^(pendencias?|passagem de turno|passagem)\s*[:\-]\s*/i]
+  ];
+  const SITUACAO_BRUTA = [
+    ['Corte de Compressão', /(corte de compressao)/],
+    ['Tubo retrabalhado', /(retrabalhad)/],
+    ['Não acompanhado', /(nao acompanhad|sem acompanhamento)/],
+    ['Sucateado', /(sucatead|sucata)/],
+    ['Reprovado', /(reprovad|nao conforme|nok|fora do criterio|fora de especificacao)/],
+    ['Pendente', /(pendente|aguardando|on hold|retido|segurado)/],
+    ['Liberado', /(liberad|aprovad|\bok\b|conforme)/]
+  ];
+  function parseRawNotes(texto, opts) {
+    opts = opts || {};
+    const itensPosto = opts.itens || [];
+    const out = { resumo: '', descricao: '', impactos: '', ocorrencias: '', paradas: '',
+      seguranca: '', pendencias: '', tubos: [], naoClassificado: [] };
+    const juntar = (campo, frase) => { out[campo] = out[campo] ? out[campo] + '\n' + frase : frase; };
+    const frases = String(texto || '').split(/\r?\n|(?<=[.;])\s+(?=[A-ZÀ-Ú0-9])/)
+      .map(f => f.replace(/^[-•*\s]+/, '').trim()).filter(Boolean);
+    frases.forEach(frase => {
+      const limpa = semAcento(frase);
+      for (const [campo, re] of ROTULOS_BRUTOS) {
+        const m = limpa.match(re);
+        if (m) { juntar(campo, frase.slice(m[0].length).trim() || frase); return; }
+      }
+      /* tubos: "26 4 18276", "26 4 0001-0005" não; vários números na mesma frase geram vários tubos */
+      const numeros = [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
+        .map(m => (m[1] || m[0]).replace(/^tubo\s+/i, '').trim());
+      if (numeros.length) {
+        let situacao = 'Liberado';
+        for (const [sit, re] of SITUACAO_BRUTA) if (re.test(limpa)) { situacao = sit; break; }
+        const itensNok = itensPosto.filter(it => {
+          const nome = semAcento(it.nome || it);
+          return nome.length > 3 && limpa.includes(nome) &&
+            /(nao conforme|nok|fora|reprovad|pendente|dano|avaria|problema|falta|sem )/.test(limpa);
+        }).map(it => it.nome || it);
+        if (itensNok.length && situacao === 'Liberado') situacao = 'Pendente';
+        const motivo = (situacao === 'Reprovado' || situacao === 'Sucateado' || itensNok.length)
+          ? frase.replace(/\b\d{2}\s\d\s\d{4,6}\b/g, '').replace(/^[\s\-:;,.]+|[\s\-:;,.]+$/g, '').trim() : '';
+        numeros.forEach(numero => {
+          if (!out.tubos.some(t => t.numero === numero))
+            out.tubos.push({ numero, situacao, motivo, itensNok });
+        });
+        return;
+      }
+      if (/(seguranca|acidente|quase acidente|\bepi\b|risco|trabalho em altura|area isolada)/.test(limpa)) return juntar('seguranca', frase);
+      if (/(parada|parou|linha parada|manutencao|quebra|quebrou|downtime|aguardando manutencao|sem producao)/.test(limpa)) return juntar('paradas', frase);
+      if (/(pendencia|pendente|proximo turno|passagem|aguardando retorno|aguardando liberacao|falta |faltando)/.test(limpa)) return juntar('pendencias', frase);
+      if (/(ocorrencia|problema|falha|defeito|dano|avaria|nao conformidade|\bnc\b|vazamento|alarme|desvio|impacto)/.test(limpa))
+        return juntar(/(impacto|atraso|perda de producao)/.test(limpa) ? 'impactos' : 'ocorrencias', frase);
+      juntar('descricao', frase);
+    });
+    /* resumo sugerido a partir do que foi separado (editável na revisão) */
+    if (!out.resumo && out.tubos.length) {
+      const por = {}; out.tubos.forEach(t => por[t.situacao] = (por[t.situacao] || 0) + 1);
+      out.resumo = plural(out.tubos.length, 'tubo lançado', 'tubos lançados') + ': ' +
+        Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.';
+    }
+    return out;
+  }
+  /* ---------- Não conformidade: documento padrão p/ adiantar o UIM ----------
+     O DPV não duplica a gestão da NC: prepara o registro pré-preenchido para
+     lançar no UIM e guarda a referência local (rascunho / nº lançado). */
+  function ncFromReport(r, tubo, item) {
+    r = r || {}; tubo = tubo || {};
+    const nok = (tubo.checklist || []).filter(c => c.status === 'nao_conforme' || c.status === 'pendente');
+    const escolhido = item || nok[0] || {};
+    return {
+      id: '', numeroUIM: '', status: 'Rascunho para lançamento no UIM',
+      data: r.data || '', turno: turnoLabel(r), area: r.area || '', planta: r.planta || '',
+      posto: r.posto || '', supervisor: r.supervisor || '', verificador: r.verificador || '',
+      projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
+      tubo: tubo.numero || '', situacaoTubo: tubo.situacao || '',
+      item: escolhido.nome || '', valor: escolhido.valor || '', unidade: escolhido.unidade || '',
+      resultadoItem: escolhido.status ? labelStatus(escolhido.status) : '',
+      criterioDocumento: '', descricao: tubo.motivo || '',
+      evidencias: nok.length ? 'Itens não conformes/pendentes: ' + nok.map(c => c.nome +
+        (c.valor ? ' (' + c.valor + (c.unidade ? ' ' + c.unidade : '') + ')' : '') + ' — ' + labelStatus(c.status)).join('; ') : '',
+      fotos: (r.fotos || []).slice(0, 12), disposicao: tubo.motivo || '', responsavel: r.shiftLeader || ''
+    };
+  }
+  function validateNC(nc) {
+    const erros = [];
+    if (!nc || !txt(nc.tubo)) erros.push('Informe o número do tubo.');
+    if (!txt(nc && nc.item) && !txt(nc && nc.descricao)) erros.push('Informe o item não conforme ou descreva a não conformidade.');
+    if (!txt(nc && nc.criterioDocumento)) erros.push('Informe o critério/documento (PIE, QCP, IR, EPS ou procedimento).');
+    if (!txt(nc && nc.disposicao)) erros.push('Informe a disposição (retrabalho, reparo, sucata, uso como está mediante aprovação etc.).');
+    return erros;
+  }
+  function ncText(nc, whatsapp) {
+    const b = whatsapp ? '*' : '', L = [];
+    L.push(b + 'NÃO CONFORMIDADE — registro para lançamento no UIM' + b);
+    L.push(b + 'Nº no UIM:' + b + ' ' + (nc.numeroUIM || '(preencher após o lançamento)'));
+    L.push(b + 'Data/Turno:' + b + ' ' + (nc.data || '') + ' — ' + (nc.turno || ''));
+    L.push(b + 'Área/Planta/Posto:' + b + ' ' + [nc.area, nc.planta, nc.posto].filter(Boolean).join(' / '));
+    if (nc.projeto || nc.cliente || nc.dimensoes)
+      L.push(b + 'Projeto:' + b + ' ' + (nc.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (nc.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (nc.dimensoes || ''));
+    L.push(b + 'Tubo:' + b + ' ' + (nc.tubo || '') + (nc.situacaoTubo ? ' — ' + nc.situacaoTubo : ''));
+    if (nc.item) L.push(b + 'Item não conforme:' + b + ' ' + nc.item +
+      (nc.valor ? ' — valor encontrado: ' + nc.valor + (nc.unidade ? ' ' + nc.unidade : '') : '') +
+      (nc.resultadoItem ? ' (' + nc.resultadoItem + ')' : ''));
+    L.push(b + 'Critério / documento:' + b + ' ' + (nc.criterioDocumento || ''));
+    if (txt(nc.descricao)) L.push('', b + 'Descrição da não conformidade' + b, txt(nc.descricao));
+    if (txt(nc.evidencias)) L.push('', b + 'Evidências' + b, txt(nc.evidencias));
+    L.push(b + 'Fotos anexadas:' + b + ' ' + ((nc.fotos || []).length || 0));
+    L.push(b + 'Disposição proposta:' + b + ' ' + (nc.disposicao || ''));
+    if (nc.responsavel) L.push(b + 'Responsável da planta:' + b + ' ' + nc.responsavel);
+    L.push(b + 'Verificador:' + b + ' ' + (nc.verificador || '') + (nc.supervisor ? ' | ' + b + 'Supervisor:' + b + ' ' + nc.supervisor : ''));
+    L.push('', 'Documento gerado pelo DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia. A gestão oficial da NC é feita no UIM.');
+    return L.join('\n');
+  }
+
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, REV06 };
 });

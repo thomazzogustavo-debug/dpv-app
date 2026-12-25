@@ -24,6 +24,7 @@ function normalizarDb(d) {
   if (!d) return d;
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
+  d.ncs = d.ncs || [];
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {};
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
@@ -38,9 +39,9 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], secoesConfig: {}, secoesMinimizadas: {}, rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], secoesConfig: {}, secoesMinimizadas: {}, rascunho: null };
 }
-let db = null, draft = null;
+let db = null, draft = null, rawReview = null, ncDraft = null;
 function save() {
   try { localStorage.setItem(dbKey(), JSON.stringify(db)); }
   catch (e) { toast('Espaço do aparelho cheio: exporte o backup e apague fotos antigas.'); }
@@ -54,7 +55,7 @@ function novoDraft() {
   return { id: uid(), areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica',
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
-    ocorrencias: '', paradas: '', seguranca: '', pendencias: '', tubos: [], recebimentos: [],
+    ocorrencias: '', paradas: '', seguranca: '', pendencias: '', dadosBrutos: '', tubos: [], recebimentos: [],
     materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
 }
 function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador; save(); }
@@ -169,6 +170,7 @@ function renderMontar() {
       ocultas.map(x => '<button type="button" class="chip" data-show-secao="' + x.id + '" title="Mostrar nesta área">+ ' + esc(x.nome) + '</button>').join('') + '</div>'
     : '';
   el.innerHTML =
+  dadosBrutosCard() +
   secaoCard('onde', num(), 'Onde você está?',
   '<p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos. Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado por planta/posto em Cadastros.</p>' +
   '<div class="grid">' +
@@ -257,12 +259,13 @@ function tubosCard(s) {
     '<span class="seg" data-seg="' + i + '">' + ['conforme','nao_conforme','pendente','nao_aplicavel'].map(st =>
       '<button type="button" data-st="' + st + '">' + C.labelStatus(st) + '</button>').join('') + '</span></span></div>').join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos">Marcar todos conforme</button>' +
+  '<button class="ghost" id="nc-nova">+ Nova não conformidade (NC p/ UIM)</button>' +
   '<button class="act" id="t-add">Adicionar tubo</button></div>' +
   '<div id="t-list">' + draft.tubos.map((t, i) =>
     '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
     (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
     '<p class="hint">' + (t.checklist || []).filter(c => c.status).map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + ')' : '')).join(' · ') + '</p>' +
-    '<button class="danger" data-deltubo="' + i + '">remover tubo</button></details>').join('') + '</div>';
+    '<span class="row" style="margin:0">' + ((t.checklist || []).some(c => c.status === 'nao_conforme' || c.status === 'pendente') || ['Reprovado','Sucateado','Pendente'].includes(t.situacao) ? '<button class="alt" data-nc-tubo="' + i + '">Gerar NC p/ UIM</button>' : '') + '<button class="danger" data-deltubo="' + i + '">remover tubo</button></span></details>').join('') + '</div>';
 }
 function recebimentoCard() {
   return '' +
@@ -398,6 +401,19 @@ function bindMontar() {
   on('#btn-email', 'click', () => copiar(C.reportText(reportDoDraft(), false), 'E-mail copiado. Cole no Outlook/Gmail.'));
   on('#btn-whats', 'click', () => copiar(C.reportText(reportDoDraft(), true), 'Texto do WhatsApp copiado.'));
   on('#btn-pdf', 'click', () => imprimir(reportDoDraft()));
+  on('#brutos-analisar', 'click', () => {
+    draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
+    if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
+    const st = posto();
+    rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [] });
+    renderMontar();
+    const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast('Anotações separadas. Revise e aplique seção a seção — nada foi alterado ainda.');
+  });
+  document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
+  on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
+  on('#nc-nova', 'click', () => abrirNC(null));
+  document.querySelectorAll('[data-nc-tubo]').forEach(b => b.addEventListener('click', () => abrirNC(draft.tubos[+b.dataset.ncTubo])));
   atualizarEstadosSecoes();
   on('#btn-novo', 'click', () => { if (confirm('Começar um report novo? O rascunho atual é descartado (reports salvos ficam no Histórico).')) { draft = novoDraft(); refresh(); } });
 }
@@ -428,6 +444,144 @@ function imprimir(r) {
     '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados. Cópia ou uso sem autorização do autor são proibidos.</p>';
   window.print();
 }
+
+/* ---------- Dados brutos: colar, separar localmente, revisar e aplicar ---------- */
+const CAMPOS_BRUTOS = [['resumo','Resumo do turno'],['descricao','Descrição do posto (UIM)'],
+  ['impactos','Impactos'],['ocorrencias','Ocorrências'],['paradas','Paradas'],
+  ['seguranca','Segurança'],['pendencias','Pendências (passagem de turno)']];
+function dadosBrutosCard() {
+  let revisao = '';
+  if (rawReview) {
+    const blocos = CAMPOS_BRUTOS.filter(([k]) => String(rawReview[k] || '').trim()).map(([k, label]) =>
+      '<label>' + label + (String(draft[k] || '').trim() ? ' <span class="hint">(já tem conteúdo — aplicar acrescenta, não apaga)</span>' : '') +
+      '<textarea id="bruto-' + k + '">' + esc(rawReview[k]) + '</textarea></label>' +
+      '<div class="row" style="margin:2px 0 10px"><button type="button" class="ghost" data-aplicar-bruto="' + k + '">Aplicar em ' + label + '</button></div>').join('');
+    const tubos = rawReview.tubos.length
+      ? '<p><b>Tubos separados (' + rawReview.tubos.length + '):</b><br>' + rawReview.tubos.map(t =>
+          esc(t.numero) + ' — ' + esc(t.situacao) + (t.itensNok.length ? ' · NOK: ' + t.itensNok.map(esc).join(', ') : '') +
+          (t.motivo ? ' · ' + esc(t.motivo) : '')).join('<br>') + '</p>' +
+        '<div class="row"><button type="button" class="act" id="brutos-aplicar-tubos">Aplicar tubos ao report</button></div>'
+      : '<p class="hint">Nenhum número de tubo reconhecido nas anotações.</p>';
+    revisao = '<div id="brutos-revisao"><h3>Revisão — nada foi aplicado ainda</h3>' +
+      '<p class="hint">Confira/edite cada parte e aplique seção a seção. O que já está preenchido não é apagado: aplicar acrescenta ao conteúdo existente (com confirmação).</p>' +
+      blocos + tubos + '</div>';
+  }
+  return '<div class="card brutos"><h2>Começar pelas anotações brutas</h2>' +
+    '<p class="hint">Cole aqui suas anotações do turno do jeito que você escreveu. O DPV separa <b>no próprio aparelho, sem IA externa</b>: ' +
+    'números de tubo com situação, resumo, descrição para o UIM, impactos, ocorrências, paradas, segurança e pendências. ' +
+    'Dica: rótulos como “Parada:”, “Segurança:”, “Pendência:” ajudam a separar certinho.</p>' +
+    '<label>Anotações brutas<textarea id="brutos-texto" rows="6" placeholder="Ex.: 26 4 0001 liberado. 26 4 0002 etiquetas não conforme. Parada de 40 min na extrusora. Pendência: aguardando retorno da qualidade.">' +
+    esc(draft.dadosBrutos || '') + '</textarea></label>' +
+    '<div class="row"><button type="button" class="act" id="brutos-analisar">Separar anotações</button></div>' + revisao + '</div>';
+}
+function aplicarBruto(campo) {
+  const ta = $('#bruto-' + campo); if (!ta) return;
+  const novo = ta.value.trim(); if (!novo) return toast('Nada para aplicar nesta parte.');
+  const atual = String(draft[campo] || '').trim();
+  if (atual && atual.includes(novo)) return toast('Esse conteúdo já está na seção — nada duplicado.');
+  if (atual && !confirm('Esta seção já tem conteúdo. Aplicar acrescentando ao final, sem apagar o que já está lá?')) return;
+  draft[campo] = atual ? atual + '\n' + novo : novo;
+  tocarSecao('resumo'); refresh();
+  toast('Aplicado. Confira na seção Resumo e descrição.');
+}
+function aplicarBrutosTubos() {
+  if (!rawReview || !rawReview.tubos.length) return;
+  const st = posto(); if (!st) return toast('Selecione/cadastre o posto antes de aplicar os tubos.');
+  let add = 0, pulados = [];
+  rawReview.tubos.forEach(t => {
+    if (draft.tubos.some(x => x.numero === t.numero)) { pulados.push(t.numero); return; }
+    draft.tubos.push({ numero: t.numero, situacao: t.situacao, motivo: t.motivo || '',
+      checklist: st.itens.map(it => ({ nome: it.nome, unidade: it.unidade,
+        status: t.itensNok.includes(it.nome) ? 'nao_conforme' : '', valor: '' })) });
+    add++;
+  });
+  tocarSecao('tubos'); refresh();
+  toast(add + ' tubo(s) aplicado(s)' + (pulados.length ? '; já estavam no report: ' + pulados.join(', ') : '') + '.');
+}
+/* ---------- Não conformidades: documento padrão p/ adiantar o UIM ---------- */
+function abrirNC(tubo) {
+  ncDraft = C.ncFromReport(reportDoDraft(), tubo || {});
+  ncDraft.id = uid();
+  document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === 'nc'));
+  ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre'].forEach(t => $('#tab-' + t).hidden = t !== 'nc');
+  renderNC(); window.scrollTo(0, 0);
+  toast(tubo ? 'NC pré-preenchida a partir do tubo ' + tubo.numero + '. Complete critério/documento e disposição.'
+             : 'Nova NC: preencha os dados para gerar o documento do UIM.');
+}
+function campoNC(k, label, tipo) {
+  const v = ncDraft ? ncDraft[k] || '' : '';
+  if (tipo === 'textarea') return '<label>' + label + '<textarea id="nc-' + k + '">' + esc(v) + '</textarea></label>';
+  return '<label>' + label + '<input id="nc-' + k + '" value="' + esc(v) + '"></label>';
+}
+function renderNC() {
+  const el = $('#tab-nc'); if (!el || !db) return;
+  const form = ncDraft ? '<div class="card"><h2>Não conformidade — documento para o UIM</h2>' +
+    '<p class="hint">Pré-preenchida a partir do report. Complete <b>critério/documento</b> e <b>disposição</b>, salve e copie/imprima para adiantar o lançamento no UIM. ' +
+    'A gestão oficial da NC continua no UIM — aqui fica só o rascunho e a referência do número lançado, sem duplicar a gestão.</p><div class="grid">' +
+    campoNC('tubo','Número do tubo') + campoNC('situacaoTubo','Situação do tubo') +
+    campoNC('item','Item não conforme') + campoNC('valor','Valor encontrado') + campoNC('unidade','Unidade') +
+    campoNC('criterioDocumento','Critério / documento (PIE, QCP, IR, EPS, procedimento)') +
+    campoNC('projeto','Projeto') + campoNC('cliente','Cliente') + campoNC('dimensoes','Dimensões nominais') +
+    campoNC('area','Área') + campoNC('planta','Planta') + campoNC('posto','Posto') +
+    campoNC('responsavel','Responsável da planta / Shift Leader') + campoNC('numeroUIM','Nº no UIM (após lançar)') +
+    campoNC('descricao','Descrição da não conformidade','textarea') +
+    campoNC('evidencias','Evidências','textarea') +
+    campoNC('disposicao','Disposição proposta','textarea') + '</div>' +
+    '<p class="hint">' + ((ncDraft.fotos || []).length) + ' foto(s) de evidência do report acompanham o PDF.</p>' +
+    '<div id="nc-erros"></div><div class="row">' +
+    '<button class="act" id="nc-salvar">Salvar NC</button>' +
+    '<button class="alt" id="nc-copiar">Copiar p/ UIM</button>' +
+    '<button class="ghost" id="nc-whats">Copiar p/ WhatsApp</button>' +
+    '<button class="ghost" id="nc-pdf">PDF / imprimir</button></div>' +
+    '<h3>Prévia do documento</h3><pre class="email" id="nc-previa">' + esc(C.ncText(ncDraft, false)) + '</pre></div>'
+    : '<div class="card"><h2>Não conformidades</h2><p class="hint">A partir de um tubo reprovado/sucateado/pendente ou com item não conforme, toque em “Gerar NC p/ UIM” no tubo — ou comece uma nova aqui. O documento sai pré-preenchido para adiantar o lançamento no UIM.</p>' +
+    '<div class="row"><button class="act" id="nc-nova2">+ Nova não conformidade</button></div></div>';
+  const lista = '<div class="card"><h2>NCs salvas neste aparelho (' + (db.ncs || []).length + ')</h2>' +
+    ((db.ncs || []).map(nc => '<details class="tube"><summary>' + esc(nc.data || '') + ' — Tubo ' + esc(nc.tubo) +
+      (nc.item ? ' · ' + esc(nc.item) : '') + ' <span class="hint">(' + esc(nc.numeroUIM ? 'UIM nº ' + nc.numeroUIM : 'rascunho p/ UIM') + ')</span></summary>' +
+      '<pre class="email">' + esc(C.ncText(nc, false)) + '</pre><div class="row">' +
+      '<button class="ghost" data-nc-editar="' + nc.id + '">editar</button>' +
+      '<button class="ghost" data-nc-copiar="' + nc.id + '">Copiar p/ UIM</button>' +
+      '<button class="ghost" data-nc-pdf="' + nc.id + '">PDF</button>' +
+      '<button class="danger" data-nc-del="' + nc.id + '">excluir</button></div></details>').join('')
+      || '<p class="hint">Nenhuma NC salva ainda.</p>') + '</div>';
+  el.innerHTML = form + lista;
+  const nova = $('#nc-nova2'); if (nova) nova.onclick = () => abrirNC(null);
+  if (ncDraft) {
+    ['tubo','situacaoTubo','item','valor','unidade','criterioDocumento','projeto','cliente','dimensoes',
+     'area','planta','posto','responsavel','numeroUIM','descricao','evidencias','disposicao']
+     .forEach(k => { const i = $('#nc-' + k); if (i) i.addEventListener('input', e => {
+       ncDraft[k] = e.target.value;
+       ncDraft.status = ncDraft.numeroUIM ? 'Lançada no UIM nº ' + ncDraft.numeroUIM : 'Rascunho para lançamento no UIM';
+       const pv = $('#nc-previa'); if (pv) pv.textContent = C.ncText(ncDraft, false); }); });
+    $('#nc-salvar').onclick = () => {
+      const erros = C.validateNC(ncDraft), box = $('#nc-erros');
+      if (erros.length) { box.innerHTML = '<div class="err"><b>Confira:</b><br>' + erros.map(esc).join('<br>') + '</div>'; return; }
+      db.ncs = db.ncs || [];
+      const i = db.ncs.findIndex(x => x.id === ncDraft.id);
+      if (i >= 0) db.ncs[i] = ncDraft; else db.ncs.unshift(ncDraft);
+      save(); renderNC(); toast('NC salva neste aparelho. Copie/imprima para lançar no UIM.');
+    };
+    $('#nc-copiar').onclick = () => copiar(C.ncText(ncDraft, false), 'Documento da NC copiado para o UIM.');
+    $('#nc-whats').onclick = () => copiar(C.ncText(ncDraft, true), 'NC copiada para o WhatsApp.');
+    $('#nc-pdf').onclick = () => imprimirNC(ncDraft);
+  }
+  el.querySelectorAll('[data-nc-editar]').forEach(b => b.onclick = () => {
+    ncDraft = JSON.parse(JSON.stringify(db.ncs.find(x => x.id === b.dataset.ncEditar))); renderNC(); window.scrollTo(0, 0); });
+  el.querySelectorAll('[data-nc-copiar]').forEach(b => b.onclick = () =>
+    copiar(C.ncText(db.ncs.find(x => x.id === b.dataset.ncCopiar), false), 'Documento da NC copiado para o UIM.'));
+  el.querySelectorAll('[data-nc-pdf]').forEach(b => b.onclick = () => imprimirNC(db.ncs.find(x => x.id === b.dataset.ncPdf)));
+  el.querySelectorAll('[data-nc-del]').forEach(b => b.onclick = () => {
+    if (confirm('Excluir esta NC salva neste aparelho? (Não afeta o UIM.)')) {
+      db.ncs = db.ncs.filter(x => x.id !== b.dataset.ncDel); save(); renderNC(); } });
+}
+function imprimirNC(nc) {
+  $('#printArea').innerHTML = '<h1>DPV — Não Conformidade (documento para lançamento no UIM)</h1><pre>' +
+    esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map(f => '<img src="' + f + '">').join('') +
+    '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados.</p>';
+  window.print();
+}
+
 /* ---------- Histórico / Consulta ---------- */
 function reportCard(r) {
   return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) + ' — ' + esc(r.planta) + ' / ' + esc(r.posto) +
@@ -571,11 +725,11 @@ function renderSobre() {
     'O acesso é pessoal e concedido mediante aprovação.</p></div>';
 }
 /* ---------- boot ---------- */
-function renderAll() { renderMontar(); renderHistorico(); renderConsulta(); renderCadastros(); renderSync(); renderUsuarios(); renderSobre(); }
+function renderAll() { renderMontar(); renderHistorico(); renderNC(); renderConsulta(); renderCadastros(); renderSync(); renderUsuarios(); renderSobre(); }
 document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () => {
   if (!sessionUser) return;
   document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x === b));
-  ['montar','historico','consulta','cadastros','sync','usuarios','sobre'].forEach(t => $('#tab-' + t).hidden = t !== b.dataset.tab);
+  ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre'].forEach(t => $('#tab-' + t).hidden = t !== b.dataset.tab);
   if (b.dataset.tab === 'cadastros') renderCadastros();
   if (b.dataset.tab === 'usuarios') renderUsuarios();
   window.scrollTo(0, 0);
@@ -584,7 +738,7 @@ document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () 
 function mostrarApp(logado) {
   $('#tabs').hidden = !logado;
   $('#auth').hidden = logado;
-  ['montar','historico','consulta','cadastros','sync','usuarios','sobre'].forEach(t => {
+  ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre'].forEach(t => {
     if (!logado) $('#tab-' + t).hidden = true; });
   if (logado) { $('#tab-montar').hidden = false;
     document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x.dataset.tab === 'montar')); }
