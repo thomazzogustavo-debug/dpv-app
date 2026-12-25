@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v25 · 25/12/2026';
+const APP_VERSION = 'v26 · 25/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -28,6 +28,8 @@ function normalizarDb(d) {
   d.ncs = d.ncs || [];
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {}; d.prefixoTubo = d.prefixoTubo || '';
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
+  /* Recebimento/COFI: sem presets; local/pátio cadastrados pela equipe */
+  if (d.estrutura) C.migrarEstrutura(d.estrutura);
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
   return d;
@@ -50,8 +52,9 @@ function save() {
 let toastTimer = null;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.title = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200); }
 const area = () => db.estrutura.find(a => a.id === draft.areaId) || db.estrutura[0];
-const planta = () => area().plantas.find(p => p.id === draft.plantaId) || area().plantas[0];
-const posto = () => planta().postos.find(p => p.id === draft.postoId) || planta().postos[0] || null;
+const planta = () => area().plantas.find(p => p.id === draft.plantaId) || area().plantas[0] || null;
+const posto = () => { const p = planta(); return p ? (p.postos.find(x => x.id === draft.postoId) || p.postos[0] || null) : null; };
+const rotuloPlantaAtual = () => C.rotuloPlanta(area());
 function novoDraft() {
   const hoje = new Date(), iso = hoje.toISOString().slice(0, 10);
   return { id: uid(), areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica',
@@ -81,14 +84,16 @@ function setSecaoArea(id, mostrar) {
 }
 function reportDoDraft() {
   const a = area(), p = planta(), s = posto();
-  return Object.assign({}, draft, { area: a.nome, supervisor: a.supervisor, planta: p.nome,
+  return Object.assign({}, draft, { area: a.nome, supervisor: a.supervisor, planta: p ? p.nome : '',
+    plantaLabel: C.rotuloPlanta(a),
     posto: s ? s.nome : '', tipo: s ? s.tipo : 'tubos', secoesOcultas: C.hiddenSections(visAtual()) });
 }
 /* ---------- Montar ---------- */
 function opts(list, sel, label) { return list.map(x => '<option value="' + esc(x.id || x) + '"' +
   ((x.id || x) === sel ? ' selected' : '') + '>' + esc(label ? label(x) : (x.nome || x)) + '</option>').join(''); }
 function ctxSecoes() { const a = area(), p = planta(), st = posto();
-  return { area: a.nome, planta: p.nome, posto: st ? st.nome : '', tipo: st ? st.tipo : 'tubos' }; }
+  return { area: a.nome, planta: p ? p.nome : '', rotuloPlanta: C.rotuloPlanta(a),
+    posto: st ? st.nome : '', tipo: st ? st.tipo : 'tubos' }; }
 const estadoSecao = id => C.sectionState(draft, id, ctxSecoes());
 const secaoConcluida = id => !!(draft.secoesConcluidas && draft.secoesConcluidas[id]);
 /* Editar uma seção concluída reabre o estado: exige concluir de novo (sem apagar nada). */
@@ -325,13 +330,17 @@ function renderMontar() {
   el.innerHTML =
   dadosBrutosCard() +
   secaoCard('onde', num(), 'Onde você está?',
-  '<p class="hint">Área → planta → posto. Não achou o posto? Cadastre na hora — fica salvo para os próximos turnos. Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado por planta/posto em Cadastros.</p>' +
+  '<p class="hint">Área → ' + esc(rotuloPlantaAtual().toLowerCase()) + ' → posto. Não achou? Cadastre na hora — fica salvo para os próximos turnos. Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado em Cadastros.</p>' +
   '<div class="grid">' +
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
-  '<label>Planta<select id="f-planta">' + opts(a.plantas, p.id) + '</select></label>' +
-  '<label>Posto / atividade<select id="f-posto">' + (p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
+  '<label>' + esc(rotuloPlantaAtual()) + '<select id="f-planta">' +
+    (a.plantas.length ? opts(a.plantas, p && p.id)
+      : '<option value="">— nenhum cadastrado ainda —</option>') + '</select></label>' +
+  '<label>Posto / atividade<select id="f-posto">' + (p && p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
   '</div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
-  '<div class="row"><button class="ghost" id="add-posto">+ Cadastrar posto nesta planta</button>' +
+  '<div class="row">' +
+  (a.plantaManual ? '<button class="ghost" id="add-planta">+ Cadastrar ' + esc(rotuloPlantaAtual().toLowerCase()) + '</button>' : '') +
+  (p ? '<button class="ghost" id="add-posto">+ Cadastrar posto</button>' : '') +
   (s ? '<button class="ghost" id="add-item">+ Adicionar inspeção ao checklist do posto</button>' : '') + '</div>') +
   barraOcultas +
 
@@ -552,11 +561,29 @@ function bindMontar() {
   });
   document.querySelectorAll('[data-hide-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.hideSecao, false)));
   document.querySelectorAll('[data-show-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.showSecao, true)));
-  on('#f-area', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.areaId = e.target.value; draft.plantaId = area().plantas[0].id; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
-  on('#f-planta', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.plantaId = e.target.value; draft.postoId = (planta().postos[0] || {}).id || ''; refresh(); });
+  on('#f-area', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.areaId = e.target.value;
+    draft.plantaId = (area().plantas[0] || {}).id || '';
+    draft.postoId = ((planta() || {}).postos || [])[0] ? planta().postos[0].id : ''; refresh(); });
+  on('#f-planta', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.plantaId = e.target.value;
+    draft.postoId = ((planta() || {}).postos || [])[0] ? planta().postos[0].id : ''; refresh(); });
+  on('#add-planta', 'click', () => {
+    const rotulo = rotuloPlantaAtual();
+    const nome = prompt('Nome do ' + rotulo.toLowerCase() + ' (ex.: ' +
+      (draft.areaId === 'cofi' ? 'Pátio 1, Berço 3, PQL' : 'Almoxarifado, Doca de recebimento') + '):');
+    if (!nome || !nome.trim()) return;
+    const limpo = nome.trim();
+    const existente = area().plantas.find(x => x.nome.trim().toLowerCase() === limpo.toLowerCase());
+    tocarSecao('onde'); tocarSecao('tubos');
+    if (existente) { draft.plantaId = existente.id; }
+    else { const nova = { id: C.slug(limpo) + '-' + uid().slice(0, 4), nome: limpo, postos: [] };
+      area().plantas.push(nova); draft.plantaId = nova.id; }
+    draft.postoId = ((planta() || {}).postos || [])[0] ? planta().postos[0].id : '';
+    refresh(); toast(rotulo + ' salvo.');
+  });
   on('#f-posto', 'change', e => { tocarSecao('onde'); tocarSecao('tubos'); draft.postoId = e.target.value; refresh(); });
   on('#add-posto', 'click', () => {
-    const nome = prompt('Nome do posto/atividade nesta planta (ex.: Pós Jato I):'); if (!nome) return;
+    if (!planta()) return toast('Cadastre primeiro: ' + rotuloPlantaAtual() + '.');
+    const nome = prompt('Nome do posto/atividade (ex.: Pós Jato I):'); if (!nome) return;
     const tipo = confirm('Este posto é de recebimento de matéria-prima/insumos? OK = recebimento, Cancelar = tubos.') ? 'recebimento' : 'tubos';
     const novo = { id: C.slug(nome) + '-' + uid().slice(0, 4), nome: nome.trim(), itens: [], semTubos: false, tipo };
     tocarSecao('onde'); tocarSecao('tubos'); planta().postos.push(novo); draft.postoId = novo.id; refresh(); toast('Posto salvo.');
@@ -688,7 +715,7 @@ function bindMontar() {
     draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
     const st = posto();
-    rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [], area: area().nome, planta: planta().nome, posto: st ? st.nome : '' });
+    rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [], area: area().nome, planta: planta() ? planta().nome : '', posto: st ? st.nome : '' });
     rawReview.aplicados = {};
     renderMontar();
     const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -948,7 +975,7 @@ function renderNC() {
     campoNC('item','Item não conforme') + campoNC('valor','Valor encontrado') + campoNC('unidade','Unidade') +
     campoNC('criterioDocumento','Critério / documento (PIE, QCP, IR, EPS, procedimento)') +
     campoNC('projeto','Projeto') + campoNC('cliente','Cliente') + campoNC('dimensoes','Dimensões nominais') +
-    campoNC('area','Área') + campoNC('planta','Planta') + campoNC('posto','Posto') +
+    campoNC('area','Área') + campoNC('planta', C.rotuloPlanta(ncDraft)) + campoNC('posto','Posto') +
     campoNC('responsavel','Responsável da planta / Shift Leader') + campoNC('numeroUIM','Nº no UIM (após lançar)') +
     campoNC('descricao','Descrição da não conformidade','textarea') +
     campoNC('evidencias','Evidências','textarea') +
@@ -1061,7 +1088,7 @@ function renderConsulta() {
      .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
     '<h3>Tubos por situação</h3>' + barras(s.porSituacao) +
     '<h3>Reports por área</h3>' + barras(s.porArea) +
-    '<h3>Reports por planta</h3>' + barras(s.porPlanta) +
+    '<h3>Reports por planta / local</h3>' + barras(s.porPlanta) +
     '<h3>Reports por Registro no UIM</h3>' + barras(s.porUIM) +
     '<div class="row"><button class="ghost" id="c-csv">Baixar CSV de tubos</button></div></div>' +
     '<div class="card"><h2>Reports</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
@@ -1081,14 +1108,15 @@ function renderCadastros() {
   const el = $('#tab-cadastros');
   const a = area(), p = planta(), s = posto(), vis = visAtual();
   const escopo = el.dataset.escopo || 'area';
-  const escopoLabel = { area: 'Área: ' + a.nome, planta: 'Planta: ' + p.nome, posto: 'Posto: ' + (s ? s.nome : '—') };
+  const escopoLabel = { area: 'Área: ' + a.nome,
+    planta: rotuloPlantaAtual() + ': ' + (p ? p.nome : '—'), posto: 'Posto: ' + (s ? s.nome : '—') };
   el.innerHTML =
     '<div class="card"><h2>Seções do report por área</h2>' +
     '<p class="hint">Mostre só o que cada área usa. Padrão: <b>COFI</b> sem inspetores e sem matéria-prima; ' +
     '<b>Recebimento</b> sem inspetores e sem matéria-prima do posto (o modelo próprio de recebimentos continua); ' +
     'demais áreas completas. Ajuste vale para a área e pode ser refinado por planta/posto (posto prevalece sobre planta, que prevalece sobre área). ' +
     'Ocultar não apaga nada: o que já foi preenchido fica guardado e fora do report/PDF/e-mail até mostrar de novo. ' +
-    'Contexto atual: ' + esc(a.nome) + ' → ' + esc(p.nome) + (s ? ' → ' + esc(s.nome) : '') + '.</p>' +
+    'Contexto atual: ' + esc(a.nome) + ' → ' + esc(p ? p.nome : 'sem ' + rotuloPlantaAtual().toLowerCase() + ' cadastrado') + (s ? ' → ' + esc(s.nome) : '') + '.</p>' +
     '<div class="grid"><label>Ajustar para<select id="cfg-escopo">' +
     ['area','planta','posto'].map(e => '<option value="' + e + '"' + (e === escopo ? ' selected' : '') + '>' + esc(escopoLabel[e]) + '</option>').join('') +
     '</select></label></div>' +
@@ -1096,10 +1124,13 @@ function renderCadastros() {
       '<label class="cfg-item"><input type="checkbox" data-cfg-secao="' + x.id + '"' + (vis[x.id] ? ' checked' : '') + '> ' + esc(x.nome) + '</label>').join('') + '</div>' +
     '<div class="row"><button class="ghost" id="cfg-reset">Limpar ajuste deste nível (voltar ao padrão/nível acima)</button></div></div>' +
     '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
-    db.estrutura.map(ar => '<h3>' + esc(ar.nome) + ' — ' + esc(ar.supervisor) + '</h3>' + ar.plantas.map(pl =>
-      '<p><b>' + esc(pl.nome) + '</b><br>' +
-      (pl.postos.length ? pl.postos.map(st => '<span class="chip">' + esc(st.nome) + ' (' + st.itens.length + ' itens)</span>').join('')
-        : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')).join('') + '</div>' +
+    db.estrutura.map(ar => '<h3>' + esc(ar.nome) + ' — ' + esc(ar.supervisor) + '</h3>' +
+      (ar.plantas.length ? ar.plantas.map(pl =>
+        '<p><b>' + esc(C.rotuloPlanta(ar)) + ': ' + esc(pl.nome) + '</b><br>' +
+        (pl.postos.length ? pl.postos.map(st => '<span class="chip">' + esc(st.nome) + ' (' + st.itens.length + ' itens)</span>').join('')
+          : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')
+        : '<p class="hint">sem ' + esc(C.rotuloPlanta(ar).toLowerCase()) +
+          ' e sem postos pré-cadastrados — a equipe cadastra manualmente ao montar o primeiro report</p>')).join('') + '</div>' +
     '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
     (db.inspetores.map(i => esc(i.nome) + (i.matricula ? ' (' + esc(i.matricula) + ')' : '')).join(', ') || '—') + '</p>' +
     '<p><b>Instrumentos:</b> ' + (db.instrumentos.map(i => esc(i.nome) + (i.codigo ? ' ' + esc(i.codigo) : '')).join(', ') || '—') + '</p>' +

@@ -56,12 +56,57 @@
     return { texto: txtAtual + '\n' + frase, acao: 'acrescentar' };
   }
   function slug(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item'; }
-  const COFI_ITEMS = [['Corpo do tubo / danos',''],['Cutback','mm'],['Bisel',''],['Marcações internas',''],['Marcações externas',''],['Etiquetas',''],['Tampões',''],['Sujeira / limpeza','']];
-  const RECEB_ITEMS = [['Certificado / documentos',''],['Identificação e lote',''],['Quantidade conferida',''],['Integridade da embalagem',''],['Validade (quando aplicável)',''],['Inspeção visual','']];
+  /* Presets antigos (v25-) só p/ migração: Recebimento e COFI não nascem
+     com posto/inspeções — cada equipe cadastra do seu jeito. */
+  const COFI_ITEMS_PRESET = [['Corpo do tubo / danos',''],['Cutback','mm'],['Bisel',''],['Marcações internas',''],['Marcações externas',''],['Etiquetas',''],['Tampões',''],['Sujeira / limpeza','']];
+  const RECEB_ITEMS_PRESET = [['Certificado / documentos',''],['Identificação e lote',''],['Quantidade conferida',''],['Integridade da embalagem',''],['Validade (quando aplicável)',''],['Inspeção visual','']];
+  const ROTULOS_PLANTA = { recebimento: 'Local de recebimento', cofi: 'Pátio / Berço / PQL' };
+  /* Rótulo do nível "planta" por área/report: COFI trabalha em pátio/berço/PQL,
+     Recebimento em local cadastrado pela equipe, demais em planta. */
+  function rotuloPlanta(x) {
+    if (x && typeof x === 'object' && x.plantaLabel) return x.plantaLabel;
+    const id = typeof x === 'string' ? x : (x && (x.areaId || x.id)) || '';
+    const nome = typeof x === 'string' ? x : (x && (x.area || x.nome)) || '';
+    if (id === 'cofi' || /^cofi$/i.test(String(nome).trim())) return ROTULOS_PLANTA.cofi;
+    if (id === 'recebimento' || /^recebimento$/i.test(String(nome).trim())) return ROTULOS_PLANTA.recebimento;
+    if (x && typeof x === 'object' && x.rotuloPlanta) return x.rotuloPlanta;
+    return 'Planta';
+  }
+  const itensIguais = (itens, preset) => Array.isArray(itens) && itens.length === preset.length &&
+    itens.every((it, i) => it && it.nome === preset[i][0] && (it.unidade || '') === preset[i][1]);
+  const postoPreset = (st, nomes, preset, tipo) => !!st && nomes.includes(st.nome) &&
+    (st.tipo || 'tubos') === tipo && itensIguais(st.itens, preset);
+  /* Migração dos dados já salvos: tira postos/inspeções pré-cadastrados de
+     Recebimento/COFI somente se estiverem intactos (não editados).
+     Cadastros manuais, postos editados e reports são preservados. */
+  function migrarEstrutura(estrutura) {
+    (estrutura || []).forEach(ar => {
+      if (!ar) return;
+      ar.plantas = ar.plantas || [];
+      if (ar.id !== 'recebimento' && ar.id !== 'cofi') return;
+      ar.rotuloPlanta = ROTULOS_PLANTA[ar.id]; ar.plantaManual = true;
+      ar.plantas = ar.plantas.filter(pl => {
+        if (!pl) return false;
+        pl.postos = pl.postos || [];
+        if (ar.id === 'recebimento' && (pl.id === 'recebimento-mp' ||
+            pl.nome === 'Recebimento de Matérias-Primas e Insumos'))
+          pl.postos = pl.postos.filter(st => !postoPreset(st, ['Recebimento'], RECEB_ITEMS_PRESET, 'recebimento'));
+        if (ar.id === 'cofi' && (pl.id === 'cofi' || pl.nome === 'COFI — Conferência Final'))
+          pl.postos = pl.postos.filter(st => !postoPreset(st,
+            ['Conferência Final', 'Inspeção de Recebimento de Tubos'], COFI_ITEMS_PRESET, 'tubos'));
+        /* planta/local preset que ficou vazia sai; com cadastro manual, fica */
+        const presetVazia = !pl.postos.length &&
+          ((ar.id === 'recebimento' && (pl.id === 'recebimento-mp' || pl.nome === 'Recebimento de Matérias-Primas e Insumos')) ||
+           (ar.id === 'cofi' && (pl.id === 'cofi' || pl.nome === 'COFI — Conferência Final')));
+        return !presetVazia;
+      });
+    });
+    return estrutura;
+  }
   function seedStructure() {
     return [
-      { id: 'recebimento', nome: 'Recebimento', supervisor: 'Luiz Miranda', plantas: [
-        { id: 'recebimento-mp', nome: 'Recebimento de Matérias-Primas e Insumos', postos: [station('Recebimento', RECEB_ITEMS, { tipo: 'recebimento' })] } ] },
+      { id: 'recebimento', nome: 'Recebimento', supervisor: 'Luiz Miranda',
+        rotuloPlanta: ROTULOS_PLANTA.recebimento, plantaManual: true, plantas: [] },
       { id: 'formacao', nome: 'Formação', supervisor: 'Pedro Vaquelli', plantas: [
         { id: 'fabrica-4', nome: 'Fábrica 4', postos: [] },
         { id: 'fabrica-1', nome: 'Fábrica 1', postos: [] },
@@ -77,9 +122,8 @@
         { id: 'rev-10', nome: 'Revestimento Interno (Rev. 10)', postos: [] },
         { id: 'cwc', nome: 'Revestimento Concreto (CWC)', postos: [] },
         { id: 'sakarya', nome: 'Retrabalho Sakarya', postos: [station('Inspeção', REV06['Saída de Fábrica'])] } ] },
-      { id: 'cofi', nome: 'COFI', supervisor: 'Raul Wolf', plantas: [
-        { id: 'cofi', nome: 'COFI — Conferência Final', postos: [
-          station('Conferência Final', COFI_ITEMS), station('Inspeção de Recebimento de Tubos', COFI_ITEMS) ] } ] }
+      { id: 'cofi', nome: 'COFI', supervisor: 'Raul Wolf',
+        rotuloPlanta: ROTULOS_PLANTA.cofi, plantaManual: true, plantas: [] }
     ];
   }
   const SITUACOES = ['Liberado', 'Pendente', 'Reprovado', 'Sucateado', 'Não acompanhado', 'Corte de Compressão', 'Tubo retrabalhado'];
@@ -183,7 +227,7 @@
       const nomeCtx = (k, alt) => txt(Object.prototype.hasOwnProperty.call(ctx, k) ? ctx[k] : alt);
       const areaN = nomeCtx('area', r.area), plantaN = nomeCtx('planta', r.planta), postoN = nomeCtx('posto', r.posto);
       if (!areaN) faltando.push('selecionar a área');
-      if (!plantaN) faltando.push('selecionar a planta');
+      if (!plantaN) faltando.push('selecionar ou cadastrar: ' + (ctx.rotuloPlanta || rotuloPlanta(r)));
       if (!postoN) faltando.push('selecionar ou cadastrar o posto');
       resumo = [areaN, plantaN, postoN].filter(Boolean).join(' → ');
     } else if (id === 'turnoProjeto') {
@@ -263,7 +307,7 @@
   }
   function validateReport(r) {
     const erros = [];
-    if (!r || !r.area || !r.planta || !r.posto) erros.push('Selecione área, planta e posto.');
+    if (!r || !r.area || !r.planta || !r.posto) erros.push('Selecione área, ' + rotuloPlanta(r).toLowerCase() + ' e posto.');
     (sectionVisible(r, 'tubos') ? (r.tubos || []) : []).forEach((t, i) => {
       if (!String(t.numero || '').trim()) erros.push('Tubo ' + (i + 1) + ': informe o número.');
       if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !String(t.motivo || '').trim())
@@ -376,7 +420,7 @@
   function reportText(r, whatsapp) {
     const b = whatsapp ? '*' : '', L = [];
     L.push(b + 'DPV — Digitalização do Processo de Verificação' + b);
-    L.push(b + 'Área:' + b + ' ' + r.area + ' | ' + b + 'Planta:' + b + ' ' + r.planta + ' | ' + b + 'Posto:' + b + ' ' + r.posto);
+    L.push(b + 'Área:' + b + ' ' + r.area + ' | ' + b + rotuloPlanta(r) + ':' + b + ' ' + r.planta + ' | ' + b + 'Posto:' + b + ' ' + r.posto);
     L.push(b + 'Data/Turno:' + b + ' ' + (r.data || '') + ' — ' + turnoLabel(r) + ' | ' + b + 'Verificador:' + b + ' ' + (r.verificador || ''));
     if (r.supervisor) L.push(b + 'Supervisor da área:' + b + ' ' + r.supervisor);
     if (sectionVisible(r, 'turnoProjeto') && r.shiftLeader) L.push(b + 'Shift Leader / responsável:' + b + ' ' + r.shiftLeader);
@@ -405,9 +449,9 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','posto','verificador','projeto','cliente','dimensoes','registro_uim','numero_uim','observacao_uim','tubo','situacao','motivo']];
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','verificador','projeto','cliente','dimensoes','registro_uim','numero_uim','observacao_uim','tubo','situacao','motivo']];
     reports.forEach(r => { const uim = registroUIMInfo(r);
-      (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.numero, uim.observacao, t.numero, t.situacao, t.motivo])); });
+      (r.tubos || []).forEach(t => rows.push([r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.numero, uim.observacao, t.numero, t.situacao, t.motivo])); });
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
@@ -580,7 +624,7 @@
     const escolhido = item || nok[0] || {};
     return {
       id: '', numeroUIM: '', status: 'Rascunho para lançamento no UIM',
-      data: r.data || '', turno: turnoLabel(r), area: r.area || '', planta: r.planta || '',
+      data: r.data || '', turno: turnoLabel(r), area: r.area || '', planta: r.planta || '', plantaLabel: rotuloPlanta(r),
       posto: r.posto || '', supervisor: r.supervisor || '', verificador: r.verificador || '',
       projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
       tubo: tubo.numero || '', situacaoTubo: tubo.situacao || '',
@@ -605,7 +649,7 @@
     L.push(b + 'NÃO CONFORMIDADE — registro para lançamento no UIM' + b);
     L.push(b + 'Nº no UIM:' + b + ' ' + (nc.numeroUIM || '(preencher após o lançamento)'));
     L.push(b + 'Data/Turno:' + b + ' ' + (nc.data || '') + ' — ' + (nc.turno || ''));
-    L.push(b + 'Área/Planta/Posto:' + b + ' ' + [nc.area, nc.planta, nc.posto].filter(Boolean).join(' / '));
+    L.push(b + 'Área/' + rotuloPlanta(nc) + '/Posto:' + b + ' ' + [nc.area, nc.planta, nc.posto].filter(Boolean).join(' / '));
     if (nc.projeto || nc.cliente || nc.dimensoes)
       L.push(b + 'Projeto:' + b + ' ' + (nc.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (nc.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (nc.dimensoes || ''));
     L.push(b + 'Tubo:' + b + ' ' + (nc.tubo || '') + (nc.situacaoTubo ? ' — ' + nc.situacaoTubo : ''));
@@ -675,7 +719,7 @@
       const H = ['<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a;font-size:14px;line-height:1.5">'];
       H.push('<p style="margin:0 0 8px"><b>DPV — Digitalização do Processo de Verificação</b></p>');
       H.push('<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' +
-        th('Área / Planta / Posto') + th('Data / Turno / Verificador') + th('Projeto') + th('Cliente / Dimensões') + '</tr><tr>' +
+        th('Área / ' + rotuloPlanta(r) + ' / Posto') + th('Data / Turno / Verificador') + th('Projeto') + th('Cliente / Dimensões') + '</tr><tr>' +
         td([r.area, r.planta, r.posto].filter(Boolean).join(' / ')) +
         td([r.data, turnoLabel(r), r.verificador].filter(Boolean).join(' · ')) +
         td(sectionVisible(r, 'turnoProjeto') ? r.projeto : '') +
@@ -797,7 +841,7 @@
     const campos = [];
     const campo = (rotulo, valor) => { if (txt(valor)) campos.push([rotulo, txt(valor)]); };
     campo('De:', (txt(r.verificador) || 'Verificador') + ' — Verificação e Controle');
-    campo('Planta/Área:', r.planta);
+    campo(rotuloPlanta(r) === 'Planta' ? 'Planta/Área:' : rotuloPlanta(r) + ':', r.planta);
     campo('Posto:', r.posto);
     if (vis('turnoProjeto')) {
       campo('Projeto:', r.projeto); campo('Cliente:', r.cliente);
@@ -938,5 +982,5 @@
       fotosTotal: vis('fotos') ? (r.fotos || []).length : 0, completo
     };
   }
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06 };
+  return { seedStructure, migrarEstrutura, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06 };
 });
