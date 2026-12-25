@@ -239,7 +239,11 @@ function renderMontar() {
   '<h3>Prévia</h3><pre class="email">' + esc(C.reportText(reportDoDraft(), false)) + '</pre>');
   bindMontar();
 }
-function campo(k, label) { return '<label>' + label + '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea></label>'; }
+function campo(k, label) {
+  const preset = C.SEM_NO_TURNO[k];
+  return '<label>' + label + '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
+    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '">' + esc(preset) + '</button>' : '') + '</label>';
+}
 function chipsMP() { return draft.materiasPrimas.map((m, i) => '<span class="chip">' + esc(m.tipo) +
   (m.lote ? ' · lote ' + esc(m.lote) : '') + ' (' + (m.escopo === 'posto' ? 'posto' : 'geral') + ')<button data-delmp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhuma ainda.</span>'; }
 function chipsInsp() { return draft.inspetores.map((m, i) => '<span class="chip">' + esc(m.nome) +
@@ -417,6 +421,16 @@ function bindMontar() {
     const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
     toast('Anotações separadas para revisão.');
   });
+  document.querySelectorAll('[data-preset-sem]').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault();
+    const k = b.dataset.presetSem, ta = $('#f-' + k); if (!ta) return;
+    const r = C.aplicarSemNoTurno(ta.value, k); if (!r) return;
+    if (r.acao === 'ja-tem') return toast('Já está preenchido assim.');
+    if (r.acao === 'acrescentar' && !confirm('Já há texto neste campo. Acrescentar “' + C.SEM_NO_TURNO[k] + '” sem apagar o que foi escrito?')) return;
+    ta.value = r.texto; draft[k] = r.texto; persistDraft();
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.focus();
+  }));
   document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
   on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
   on('#nc-nova', 'click', () => abrirNC(null));

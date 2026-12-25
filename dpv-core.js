@@ -17,6 +17,21 @@
   };
   const item = a => ({ nome: a[0], unidade: a[1] || '' });
   const station = (nome, itens, extra) => Object.assign({ id: slug(nome), nome, itens: (itens || []).map(item), semTubos: false, tipo: 'tubos' }, extra || {});
+  /* Opções pré-programadas quando não houve nada no turno (padrão flash report). */
+  const SEM_NO_TURNO = {
+    impactos: 'Sem impactos no turno.',
+    ocorrencias: 'Sem ocorrências no turno.',
+    paradas: 'Sem paradas no turno.',
+    seguranca: 'Sem ocorrências de segurança no turno.',
+    pendencias: 'Sem pendências para o próximo turno.'
+  };
+  function aplicarSemNoTurno(atual, campo) {
+    const frase = SEM_NO_TURNO[campo]; if (!frase) return null;
+    const txtAtual = String(atual || '').trim();
+    if (!txtAtual) return { texto: frase, acao: 'preencher' };
+    if (txtAtual.toLowerCase().includes(frase.toLowerCase())) return { texto: txtAtual, acao: 'ja-tem' };
+    return { texto: txtAtual + '\n' + frase, acao: 'acrescentar' };
+  }
   function slug(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item'; }
   const COFI_ITEMS = [['Corpo do tubo / danos',''],['Cutback','mm'],['Bisel',''],['Marcações internas',''],['Marcações externas',''],['Etiquetas',''],['Tampões',''],['Sujeira / limpeza','']];
   const RECEB_ITEMS = [['Certificado / documentos',''],['Identificação e lote',''],['Quantidade conferida',''],['Integridade da embalagem',''],['Validade (quando aplicável)',''],['Inspeção visual','']];
@@ -386,5 +401,5 @@
     return L.join('\n');
   }
 
-  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, REV06 };
+  return { seedStructure, parseRawNotes, ncFromReport, validateNC, ncText, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, aplicarSemNoTurno, REV06 };
 });
