@@ -312,3 +312,9 @@ button.nc-chip{min-height:50px}
 .postos-turno .postos-chips{gap:8px}
 button.chip{min-height:48px;padding:10px 14px;font-size:15px}
 .chip.chip-on{background:var(--teal);color:#fff;border-color:var(--teal);font-weight:700}
+
+/* v39: duas opções de saída — turno inteiro ou posto individual */
+.saida-bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0;background:#fbfcfd}
+.saida-bloco h3{margin:0 0 6px;color:var(--azul2);font-size:16px}
+.saida-bloco label{display:block;margin:8px 0}
+.saida-bloco select{width:100%;min-height:48px;font-size:16px}

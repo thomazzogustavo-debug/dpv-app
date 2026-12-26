@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v38 · 26/12/2026';
+const APP_VERSION = 'v39 · 26/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -499,9 +499,14 @@ function concluirSecao(id) {
 }
 
 /* ---------- Relatório final / e-mail padrão flash report ---------- */
-function reportsConsolidados() {
-  /* v38: os postos do turno já saem consolidados, sem selecionar reports salvos */
-  return C.expandirPostos([turnoDoDraft()]);
+function reportsConsolidados(selecao) {
+  /* v39: duas saídas — turno (todos os postos) ou individual (um posto),
+     sem alterar os dados do turno. */
+  return C.selecionarPostosSaida(turnoDoDraft(), selecao);
+}
+function postoIndividualSelecionado() {
+  const sel = document.querySelector('#saida-posto-individual');
+  return sel ? sel.value : '0';
 }
 function ncsDoReport(r) {
   return (db && db.ncs || []).filter(nc => nc.data === r.data &&
@@ -630,19 +635,34 @@ function relatorioHtml(r, completo) {
 }
 function secaoFinalHtml() {
   const lista = turnoDraft ? turnoDraft.postos : [draft];
+  const ativo = Math.max(0, lista.indexOf(draft));
+  const opcoesPosto = lista.map((p, i) =>
+    '<option value="' + i + '"' + (i === ativo ? ' selected' : '') + '>' +
+    (i + 1) + '. ' + esc(nomePostoDraft(p)) + '</option>').join('');
   return '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
   '<p class="hint"><b>Report do turno com ' + lista.length + ' posto(s):</b> ' +
   lista.map((p, i) => (i + 1) + '. ' + esc(nomePostoDraft(p))).join(' · ') +
-  '. PDF, e-mail e WhatsApp saem consolidados, um bloco por posto, sem repetir data/turno/verificador/projeto.</p>' +
+  '. Você escolhe a saída: o turno inteiro ou um posto só — os dados não mudam.</p>' +
   '<div class="row"><button type="button" class="ghost" id="add-posto-turno-final">+ Adicionar outro posto neste turno</button></div>' +
+  '<div class="final-acoes"><button class="act" id="btn-salvar">Salvar report do turno</button></div>' +
+  '<p class="hint">Salvar guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise.</p>' +
+  '<div class="saida-bloco"><h3>Report do turno — todos os postos</h3>' +
+  '<p class="hint">Um flash report só, com os ' + lista.length + ' posto(s) deste turno, sem repetir data/turno/verificador/projeto.</p>' +
   '<div class="final-acoes">' +
-  '<button class="act" id="btn-salvar">Salvar report do turno</button>' +
-  '<button class="alt" id="btn-pdf">Relatório PDF</button>' +
-  '<button class="ghost" id="btn-email">Copiar e-mail</button>' +
-  '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button></div>' +
-  '<p class="hint">Salvar guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise. ' +
-  'O Relatório PDF é o completo, com as fotos otimizadas de cada posto.</p>' +
-  '<div class="row final-secundarias"><button class="ghost btn-discreto" id="btn-pdf-leve">PDF leve (sem fotos)</button>' +
+  '<button class="alt" id="btn-pdf">PDF do turno</button>' +
+  '<button class="ghost" id="btn-email">Copiar e-mail do turno</button>' +
+  '<button class="ghost" id="btn-whats">Copiar WhatsApp do turno</button>' +
+  '<button class="ghost" id="btn-pdf-leve">PDF leve do turno (sem fotos)</button></div></div>' +
+  '<div class="saida-bloco"><h3>Report individual por posto</h3>' +
+  '<p class="hint">Escolha o posto: sai só ele, como um flash report individual deste turno.</p>' +
+  '<label>Posto do report individual<select id="saida-posto-individual">' + opcoesPosto + '</select></label>' +
+  '<div class="final-acoes">' +
+  '<button class="alt" id="btn-pdf-individual">PDF individual</button>' +
+  '<button class="ghost" id="btn-email-individual">Copiar e-mail individual</button>' +
+  '<button class="ghost" id="btn-whats-individual">Copiar WhatsApp individual</button>' +
+  '<button class="ghost" id="btn-pdf-leve-individual">PDF leve individual (sem fotos)</button></div></div>' +
+  '<p class="hint">O PDF é o completo, com as fotos otimizadas de cada posto incluído na saída escolhida.</p>' +
+  '<div class="row final-secundarias">' +
   '<button class="ghost btn-discreto" id="btn-novo">Novo report de turno</button></div>';
 }
 
@@ -1306,10 +1326,14 @@ function bindMontar() {
       refresh();
     }));
   on('#btn-salvar', 'click', salvarReport);
-  on('#btn-email', 'click', () => copiarEmail(reportsConsolidados()));
-  on('#btn-whats', 'click', () => copiar(C.consolidatedText(reportsConsolidados(), true), 'Texto do WhatsApp copiado.'));
-  on('#btn-pdf-leve', 'click', () => imprimir(reportsConsolidados(), false));
-  on('#btn-pdf', 'click', () => imprimir(reportsConsolidados(), true));
+  on('#btn-email', 'click', () => copiarEmail(reportsConsolidados('todos')));
+  on('#btn-whats', 'click', () => copiar(C.consolidatedText(reportsConsolidados('todos'), true), 'WhatsApp do turno (todos os postos) copiado.'));
+  on('#btn-pdf-leve', 'click', () => imprimir(reportsConsolidados('todos'), false, 'turno'));
+  on('#btn-pdf', 'click', () => imprimir(reportsConsolidados('todos'), true, 'turno'));
+  on('#btn-email-individual', 'click', () => copiarEmail(reportsConsolidados(postoIndividualSelecionado())));
+  on('#btn-whats-individual', 'click', () => copiar(C.consolidatedText(reportsConsolidados(postoIndividualSelecionado()), true), 'WhatsApp individual do posto copiado.'));
+  on('#btn-pdf-leve-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), false, 'individual'));
+  on('#btn-pdf-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), true, 'individual'));
   document.querySelectorAll('[data-trocar-posto]').forEach(b =>
     b.addEventListener('click', () => trocarPostoTurno(+b.dataset.trocarPosto)));
   on('#add-posto-turno', 'click', () => adicionarPostoTurno(false));
@@ -1417,7 +1441,7 @@ function fotoParaJpeg(src) {
     img.src = src;
   });
 }
-async function imprimir(rs, completo) {
+async function imprimir(rs, completo, escopo) {
   const lista = C.expandirPostos((Array.isArray(rs) ? rs : [rs]).filter(Boolean));
   if (!lista.length) return;
   try {
@@ -1435,12 +1459,13 @@ async function imprimir(rs, completo) {
     const bytes = window.DPVPdf.buildPdf(modelos);
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const nome = 'flash-report-' + (lista[0].data || 'sem-data') + '-' +
-      (lista.length > 1 ? 'consolidado' : C.slug(lista[0].posto || 'posto')) +
+      (escopo === 'individual' ? 'individual-' + C.slug(lista[0].posto || 'posto')
+        : 'turno-todos-os-postos') +
       (completo ? '' : '-leve') + '.pdf';
     const arquivo = new File([blob], nome, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
       try {
-        await navigator.share({ files: [arquivo], title: 'Flash Report — Verificação e Controle' });
+        await navigator.share({ files: [arquivo], title: escopo === 'individual' ? 'Flash Report individual — ' + (lista[0].posto || 'posto') : 'Flash Report do turno — todos os postos' });
         toast('PDF pronto para compartilhar.');
         return;
       } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -1936,6 +1961,9 @@ function reportCard(r0) {
     ? (p.parametros || []).filter(c => c.status || c.valor).length : 0), 0);
   const uimReg = postos.filter(p => C.registroUIMInfo(p, ncsDoReport(p)).categoria === 'Registrado').length;
   const nomes = postos.map(p => [p.planta, p.posto].filter(Boolean).join(' / ')).join(' · ');
+  const opcoesPosto = postos.map((p, i) =>
+    '<option value="' + i + '">' + (i + 1) + '. ' +
+    esc([p.planta, p.posto].filter(Boolean).join(' / ') || 'Posto sem nome') + '</option>').join('');
   return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
     ' — ' + postos.length + ' posto(s): ' + esc(nomes) +
     ' <span class="hint">(' + tubos + ' tubos' + (params ? ' · ' + params + ' parâmetros' : '') +
@@ -1943,16 +1971,38 @@ function reportCard(r0) {
     ' posto(s) · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
     '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
     '<div class="row"><button class="ghost" data-editar-report="' + r.id + '">Editar turno</button>' +
-    '<button class="ghost" data-pdf-leve="' + r.id + '">PDF leve</button>' +
-    '<button class="ghost" data-pdf="' + r.id + '">PDF completo</button>' +
-    '<button class="ghost" data-email="' + r.id + '">Copiar e-mail</button>' +
-    '<button class="ghost" data-whats="' + r.id + '">Copiar p/ WhatsApp</button>' +
-    '<button class="danger" data-delreport="' + r.id + '">excluir</button></div></details>';
+    '<button class="danger" data-delreport="' + r.id + '">excluir</button></div>' +
+    '<div class="saida-bloco" data-saidas-report="' + esc(r.id) + '">' +
+    '<h3>Report do turno — todos os postos</h3>' +
+    '<div class="row">' +
+    '<button class="ghost" data-saida="pdf-turno">PDF do turno</button>' +
+    '<button class="ghost" data-saida="pdf-leve-turno">PDF leve do turno</button>' +
+    '<button class="ghost" data-saida="email-turno">Copiar e-mail do turno</button>' +
+    '<button class="ghost" data-saida="whats-turno">Copiar WhatsApp do turno</button></div>' +
+    '<h3>Report individual por posto</h3>' +
+    '<label>Posto do report individual<select class="saida-posto-individual">' + opcoesPosto + '</select></label>' +
+    '<div class="row">' +
+    '<button class="ghost" data-saida="pdf-individual">PDF individual</button>' +
+    '<button class="ghost" data-saida="pdf-leve-individual">PDF leve individual</button>' +
+    '<button class="ghost" data-saida="email-individual">Copiar e-mail individual</button>' +
+    '<button class="ghost" data-saida="whats-individual">Copiar WhatsApp individual</button></div></div></details>';
 }
 function bindReportCards(el) {
-  el.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdf), true));
-  el.querySelectorAll('[data-pdf-leve]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdfLeve), false));
-  el.querySelectorAll('[data-whats]').forEach(b => b.onclick = () => copiar(C.reportText(db.reports.find(r => r.id === b.dataset.whats), true), 'Texto do WhatsApp copiado.'));
+  el.querySelectorAll('[data-saidas-report]').forEach(bloco => {
+    const salvo = () => db.reports.find(r => r.id === bloco.dataset.saidasReport);
+    bloco.querySelectorAll('[data-saida]').forEach(b => b.onclick = () => {
+      const r = salvo(); if (!r) return;
+      const sel = bloco.querySelector('.saida-posto-individual');
+      const individual = b.dataset.saida.endsWith('-individual');
+      const lista = C.selecionarPostosSaida(r, individual ? (sel ? sel.value : '0') : 'todos');
+      const escopo = individual ? 'individual' : 'turno';
+      if (b.dataset.saida.startsWith('pdf-leve')) imprimir(lista, false, escopo);
+      else if (b.dataset.saida.startsWith('pdf')) imprimir(lista, true, escopo);
+      else if (b.dataset.saida.startsWith('email')) copiarEmail(lista);
+      else copiar(C.consolidatedText(lista, true),
+        individual ? 'WhatsApp individual do posto copiado.' : 'WhatsApp do turno (todos os postos) copiado.');
+    });
+  });
   el.querySelectorAll('[data-editar-report]').forEach(b => b.onclick = () => {
     const salvo = db.reports.find(r => r.id === b.dataset.editarReport);
     if (!salvo) return;
@@ -1965,13 +2015,13 @@ function bindReportCards(el) {
     window.scrollTo(0, 0);
     toast('Turno aberto para edição (' + turnoDraft.postos.length + ' posto(s)).');
   });
-  el.querySelectorAll('[data-email]').forEach(b => b.onclick = () => copiarEmail([db.reports.find(r => r.id === b.dataset.email)]));
   el.querySelectorAll('[data-delreport]').forEach(b => b.onclick = () => {
     if (confirm('Mover este report para a lixeira? Dá para restaurar depois no Histórico.')) {
       C.moverParaLixeira(db, 'report', b.dataset.delreport);
       save(); renderHistorico(); renderConsulta(); renderSync();
       toast('Report movido para a lixeira.'); } });
 }
+
 function lixeiraHtml() {
   const itens = db.lixeira || [];
   if (!itens.length) return '';
@@ -2361,6 +2411,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v36</b> — Acesso direto nesta fase: cadastro novo entra como Verificador, sem aprovação pendente; administradores existentes e gestão de usuários preservados.</li>' +
     '<li><b>25/12/2026 · v37</b> — Plantas/locais editáveis em todas as áreas: adicionar, renomear e remover (com confirmação e aviso dos postos), sem apagar reports antigos; estrutura oficial acompanha.</li>' +
     '<li><b>26/12/2026 · v38</b> — Report do turno com vários postos: o verificador adiciona, duplica, remove e troca de posto no mesmo turno; PDF/e-mail/WhatsApp consolidados por posto e reports antigos migrados como turno de um posto.</li>' +
+    '<li><b>26/12/2026 · v39</b> — Duas opções de saída em PDF/e-mail/WhatsApp: report do turno com todos os postos ou report individual do posto escolhido, no Montar report e no Histórico.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
