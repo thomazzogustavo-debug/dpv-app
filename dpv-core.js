@@ -376,6 +376,15 @@
       pendentes: ids.filter(id => !concluidas[id]) };
   }
   function validateReport(r) {
+    if (ehReportTurno(r)) {
+      const erros = [];
+      expandirPostos([r]).forEach((postoR, i) => {
+        validateReport(postoR).forEach(e => erros.push(
+          'Posto ' + (i + 1) + (postoR.posto ? ' (' + postoR.posto + ')' : '') + ': ' + e));
+      });
+      if (!r.postos.length) erros.push('Adicione pelo menos um posto ao turno.');
+      return erros;
+    }
     const erros = [];
     if (!r || !r.area || !r.planta || !r.posto) erros.push('Selecione área, ' + rotuloPlanta(r).toLowerCase() + ' e posto.');
     (sectionVisible(r, 'tubos') && !ehParametros(r) ? (r.tubos || []) : []).forEach((t, i) => {
@@ -388,12 +397,13 @@
       if (x.resultado === 'Bloqueado' && !String(x.motivo || '').trim())
         erros.push('Recebimento ' + (x.produto || i + 1) + ' bloqueado: motivo é obrigatório.');
     });
-    if (sectionVisible(r, 'fotos') && (r.fotos || []).length > 12) erros.push('Máximo de 12 fotos por report.');
+    if (sectionVisible(r, 'fotos') && (r.fotos || []).length > 12) erros.push('Máximo de 12 fotos por posto.');
     return erros;
   }
   function summarize(reports) {
-    const s = { reports: reports.length, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, porUIM: {}, uimRegistrados: 0, pendencias: 0, recebimentos: 0, parametros: 0, porParametro: {}, parametrosNaoConformes: 0 };
-    reports.forEach(r => {
+    const lista = Array.isArray(reports) ? reports : [];
+    const s = { reports: lista.length, turnos: lista.length, postos: 0, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, porUIM: {}, uimRegistrados: 0, pendencias: 0, recebimentos: 0, parametros: 0, porParametro: {}, parametrosNaoConformes: 0 };
+    expandirPostos(lista).forEach(r => { s.postos++;
       s.porArea[r.area] = (s.porArea[r.area] || 0) + 1;
       s.porPlanta[r.planta] = (s.porPlanta[r.planta] || 0) + 1;
       const uim = registroUIMInfo(r);
@@ -449,7 +459,7 @@
   function projectSuggestions(projetos, reports) {
     const lista = [];
     (projetos || []).forEach(p => registerProject(lista, p));
-    (reports || []).forEach(r => registerProject(lista, r));
+    expandirPostos(reports || []).forEach(r => registerProject(lista, r));
     const unicos = campo => [...new Map(lista.map(p => String(p[campo] || '').trim()).filter(Boolean)
       .map(v => [chaveTexto(v), v])).values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     return { projetos: lista, projeto: unicos('projeto'), cliente: unicos('cliente'), dimensoes: unicos('dimensoes') };
@@ -496,6 +506,9 @@
     return L.join('\n');
   }
   function reportText(r, whatsapp) {
+    if (ehReportTurno(r) && r.postos.length > 1)
+      return consolidatedText(expandirPostos([r]), whatsapp);
+    if (ehReportTurno(r)) r = expandirPostos([r])[0] || r;
     const b = whatsapp ? '*' : '', L = [];
     L.push(b + 'DPV — Digitalização do Processo de Verificação' + b);
     L.push(b + 'Área:' + b + ' ' + r.area + ' | ' + b + rotuloPlanta(r) + ':' + b + ' ' + r.planta + ' | ' + b + 'Posto:' + b + ' ' + r.posto);
@@ -532,12 +545,12 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro']];
-    reports.forEach(r => { const uim = registroUIMInfo(r);
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice']];
+    expandirPostos(reports || []).forEach(r => { const uim = registroUIMInfo(r);
       const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.observacao];
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
-        rows.push(base.concat(['', '', '', c.nome, c.valor || '', c.unidade || '', c.status ? labelStatus(c.status) : ''])));
-      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '']))); });
+        rows.push(base.concat(['', '', '', c.nome, c.valor || '', c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1])));
+      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1]))); });
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
@@ -771,6 +784,7 @@
       responsavel: txt(raw.responsavel), shiftLeader: txt(raw.shiftLeader),
       status: raw.status === 'fechada' ? 'fechada' : 'aberta',
       origemReportId: raw.origemReportId || raw.origem_client_id || '',
+      turnoId: raw.turnoId || '', postoReportId: raw.postoReportId || '',
       situacaoTubo: txt(raw.situacaoTubo), resultadoItem: txt(raw.resultadoItem)
     });
     if (nc.classificacao !== 'nao_resolvida_nc') nc.responsavel = '';
@@ -840,6 +854,7 @@
       descricao_evento: descricao, requisito_referencia: '', tubos, fotos,
       disposicao: txt(tubo.motivo), acao_imediata: '', responsavel: '',
       shiftLeader: r.shiftLeader || '', origemReportId: r.id || '',
+      turnoId: r.turnoId || '', postoReportId: r.postoReportId || r.id || '',
       situacaoTubo: txt(tubo.situacao)
     });
   }
@@ -965,12 +980,12 @@
         if (lista.length) grupos.push({ situacao: sit, tubos: lista }); });
     return grupos;
   }
-  const asReports = rs => (Array.isArray(rs) ? rs : [rs]).filter(Boolean);
+  const asReports = rs => expandirPostos((Array.isArray(rs) ? rs : [rs]).filter(Boolean));
   function emailSubject(rs) {
     const lista = asReports(rs); if (!lista.length) return 'DPV — Flash Report';
     const r = lista[0];
-    const postos = [...new Set(lista.map(x => x.posto).filter(Boolean))].join(', ');
-    return 'DPV — Flash Report — ' + (r.planta || '') + (postos ? ' / ' + postos : '') +
+    const postos = [...new Set(lista.map(x => [x.planta, x.posto].filter(Boolean).join(' / ')).filter(Boolean))].join(', ');
+    return 'DPV — Flash Report — ' + (postos || r.planta || '') +
       ' — ' + (r.data || '') + ' — ' + turnoLabel(r);
   }
   /* E-mail consolidado: vários postos do turno numa prévia única, agrupado por posto. */
@@ -979,7 +994,7 @@
     if (lista.length <= 1) return lista.length ? reportText(lista[0], whatsapp) : '';
     const L = [b + 'DPV — Digitalização do Processo de Verificação' + b,
       b + 'Flash report consolidado do turno' + b + ' — ' + (lista[0].data || '') + ' — ' + turnoLabel(lista[0]),
-      b + 'Postos neste e-mail:' + b + ' ' + lista.map(r => r.posto).filter(Boolean).join(', '), ''];
+      b + 'Postos verificados neste turno (' + lista.length + '):' + b + ' ' + lista.map(r => [r.planta, r.posto].filter(Boolean).join(' / ')).filter(Boolean).join(', '), ''];
     lista.forEach((r, i) => { if (i) L.push('', '—'.repeat(24), '');
       L.push(reportText(r, whatsapp).split('\n').slice(1).join('\n')); });
     return L.join('\n');
@@ -1037,9 +1052,9 @@
       return H.join('');
     };
     if (lista.length <= 1) return lista.length ? bloco(lista[0]) : '';
-    return '<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a"><p><b>Flash report consolidado do turno</b> — ' +
+    return '<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a"><p><b>Flash report do turno — ' + lista.length + ' posto(s) verificado(s)</b> — ' +
       escHtml(lista[0].data || '') + ' — ' + escHtml(turnoLabel(lista[0])) + '<br><b>Postos neste e-mail:</b> ' +
-      escHtml(lista.map(r => r.posto).filter(Boolean).join(', ')) + '</p></div>' +
+      escHtml(lista.map(r => [r.planta, r.posto].filter(Boolean).join(' / ')).filter(Boolean).join(', ')) + '</p></div>' +
       lista.map(bloco).join('<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">');
   }
   /* ---------- Modelo do relatório padrão Flash Report ----------
@@ -1383,9 +1398,17 @@
   const cloneJson = x => JSON.parse(JSON.stringify(x == null ? null : x));
   function recipientesFotos(db) {
     if (!db || typeof db !== 'object') return [];
-    return [db.rascunho].concat(db.reports || [], db.ncs || [], [db.ncRascunho],
-        (db.lixeira || []).map(x => x && x.item))
-      .filter(r => r && Array.isArray(r.fotos));
+    const bases = [db.rascunho].concat(db.reports || [], db.ncs || [], [db.ncRascunho],
+        (db.lixeira || []).map(x => x && x.item));
+    const out = [];
+    bases.forEach(r => {
+      if (!r) return;
+      if (Array.isArray(r.fotos)) out.push(r);
+      (r.postos || []).forEach(postoR => {
+        if (postoR && Array.isArray(postoR.fotos)) out.push(postoR);
+      });
+    });
+    return out;
   }
   function fotoComoObjeto(f) {
     if (typeof f === 'string') return { src: f, legenda: '' };
@@ -1747,15 +1770,20 @@
     const f = filtros || {};
     const de = txt(f.de), ate = txt(f.ate), postoF = txt(f.posto),
       verificadorF = txt(f.verificador), areaF = txt(f.area);
-    return (reports || []).filter(r => {
-      const data = txt(r && r.data);
-      if (areaF && txt(r.area) !== areaF) return false;
-      if (de && data < de) return false;
-      if (ate && data > ate) return false;
-      if (postoF && txt(r.posto) !== postoF) return false;
-      if (verificadorF && txt(r.verificador) !== verificadorF) return false;
-      return true;
+    const out = [];
+    (reports || []).forEach(r0 => {
+      const r = normalizarReportTurno(r0);
+      const data = txt(r.data);
+      if (de && data < de) return;
+      if (ate && data > ate) return;
+      if (verificadorF && txt(r.verificador) !== verificadorF) return;
+      if (!areaF && !postoF) { out.push(r); return; }
+      const postos = r.postos.filter(postoR =>
+        (!areaF || txt(postoR.area) === areaF) &&
+        (!postoF || txt(postoR.posto) === postoF));
+      if (postos.length) out.push(montarReportTurno(r, postos));
     });
+    return out;
   }
   function filtrarNCs(ncs, filtros) {
     const f = filtros || {};
@@ -1801,5 +1829,92 @@
     if (idx < 0) return null;
     return db.lixeira.splice(idx, 1)[0];
   }
-  return { dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
+
+  /* ---------- v38: report do TURNO com vários postos ----------
+     O report é do turno, não do posto: dados comuns (data, horário,
+     verificador, projeto/cliente/dimensões) ficam uma vez no turno; cada
+     posto verificado guarda área/planta/posto, checklist/tubos ou
+     parâmetros/recebimentos, matéria-prima, inspetores, instrumentos,
+     Shift Leader, resumo/descrição/impactos/ocorrências/paradas/segurança/
+     pendências, Registro no UIM, fotos e seções próprias.
+     Report antigo (1 posto) migra como turno com 1 posto, sem apagar nada.
+     O topo do turno espelha o 1º posto p/ compatibilidade de leitura. */
+  const CAMPOS_TURNO = ['data', 'turno', 'turnoInicio', 'turnoFim',
+    'verificador', 'projeto', 'cliente', 'dimensoes', 'salvoEm', 'sync'];
+  const ehReportTurno = r => !!(r && Array.isArray(r.postos));
+  function comumDoTurno(r) {
+    const comum = {};
+    CAMPOS_TURNO.forEach(k => { if (r && r[k] !== undefined) comum[k] = r[k]; });
+    return comum;
+  }
+  function postoSemComuns(postoR) {
+    const p = Object.assign({}, postoR || {});
+    delete p.postos; delete p.ativo;
+    CAMPOS_TURNO.forEach(k => delete p[k]);
+    delete p.turnoId; delete p.postoIndice;
+    return p;
+  }
+  function normalizarPostoReport(postoR, comum, indice, turnoId) {
+    const p = postoSemComuns(postoR);
+    p.uidPosto = txt(p.uidPosto) || ((turnoId || 'turno') + '-p' + (indice + 1));
+    ['tubos', 'recebimentos', 'parametros', 'materiasPrimas', 'inspetores',
+     'instrumentos', 'fotos'].forEach(k => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
+    p.secoesConcluidas = p.secoesConcluidas || {};
+    p.registroUIM = normalizarRegistroUIM(p);
+    return p;
+  }
+  function montarReportTurno(comum0, postos0) {
+    const comum = comumDoTurno(comum0 || {});
+    const id = txt(comum0 && comum0.id) || 'turno-sem-id';
+    const postos = (postos0 || []).map((p, i) =>
+      normalizarPostoReport(p, comum, i, id));
+    const primeiro = postos[0] || {};
+    return Object.assign({}, primeiro, comum, {
+      id, tipoRegistro: 'turno', postos,
+      ativo: Math.min(Math.max(0, +(comum0 && comum0.ativo) || 0),
+        Math.max(0, postos.length - 1))
+    });
+  }
+  function normalizarReportTurno(r) {
+    if (!r || typeof r !== 'object') return r;
+    if (ehReportTurno(r)) return montarReportTurno(r, r.postos);
+    const postoR = Object.assign({}, r);
+    delete postoR.consolidarIds;
+    return montarReportTurno(r, [postoR]);
+  }
+  /* Postos "achatados" p/ saídas/análise: comuns do turno + dados do posto. */
+  function expandirPostos(reports) {
+    const out = [];
+    (reports || []).forEach(r0 => {
+      if (!r0) return;
+      const r = normalizarReportTurno(r0), comum = comumDoTurno(r);
+      r.postos.forEach((postoR, i) => out.push(Object.assign({}, comum, postoR, {
+        id: postoR.uidPosto, turnoId: r.id, postoReportId: postoR.uidPosto,
+        postoIndice: i, totalPostosTurno: r.postos.length
+      })));
+    });
+    return out;
+  }
+  function modelosFlashTurno(r, opts) {
+    opts = opts || {};
+    return expandirPostos([r]).map(postoR => flashModel(postoR, {
+      completo: opts.completo,
+      ncs: typeof opts.ncsDoPosto === 'function' ? opts.ncsDoPosto(postoR)
+        : (opts.ncs || [])
+    }));
+  }
+  function duplicarPostoReport(postoR, novoUid) {
+    const copia = cloneJson(postoSemComuns(postoR || {})) || {};
+    copia.uidPosto = txt(novoUid) || (txt(copia.uidPosto) + '-copia');
+    copia.tubos = []; copia.recebimentos = []; copia.fotos = [];
+    copia.parametros = (copia.parametros || []).map(c => ({
+      nome: c.nome, unidade: c.unidade || '', status: '', valor: '' }));
+    ['resumo', 'descricao', 'impactos', 'ocorrencias', 'paradas',
+     'seguranca', 'pendencias', 'dadosBrutos'].forEach(k => { copia[k] = ''; });
+    copia.registroUIM = { status: '', observacao: '', descricao: '' };
+    copia.secoesConcluidas = {};
+    return copia;
+  }
+
+  return { CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
 });

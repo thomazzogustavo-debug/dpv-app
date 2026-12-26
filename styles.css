@@ -308,3 +308,7 @@ button.nc-chip{min-height:50px}
   .seg{grid-template-columns:repeat(2,minmax(0,1fr))}
   .seg button{font-size:15px;min-height:54px}
 }
+/* v38: postos do turno */
+.postos-turno .postos-chips{gap:8px}
+button.chip{min-height:48px;padding:10px 14px;font-size:15px}
+.chip.chip-on{background:var(--teal);color:#fff;border-color:var(--teal);font-weight:700}

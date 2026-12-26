@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v37 · 25/12/2026';
+const APP_VERSION = 'v38 · 26/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -28,13 +28,12 @@ function normalizarDb(d) {
   d.reports = d.reports || []; d.inspetores = d.inspetores || []; d.instrumentos = d.instrumentos || [];
   /* v34: Registro no UIM sem número/código — normaliza reports/rascunho
      antigos preservando situação, observação e descrição. */
-  d.reports.forEach(r => { r.registroUIM = C.normalizarRegistroUIM(r);
-    delete r.numeroUIM; delete r.uimNumero; delete r.uimCodigo; });
-  if (d.rascunho) { d.rascunho.registroUIM = C.normalizarRegistroUIM(d.rascunho);
-    delete d.rascunho.numeroUIM; delete d.rascunho.uimNumero; delete d.rascunho.uimCodigo; }
+  /* v38: report antigo (1 posto) migra como report do turno com 1 posto */
+  d.reports = d.reports.map(r => C.normalizarReportTurno(r));
+  if (d.rascunho) d.rascunho = C.normalizarReportTurno(d.rascunho);
   d.lixeira = Array.isArray(d.lixeira) ? d.lixeira.filter(x => x && x.item && (x.tipo === 'report' || x.tipo === 'nc')) : [];
   d.lixeira.forEach(x => { if (x.tipo === 'nc') x.item = C.normalizeNC(x.item);
-    else { x.item.registroUIM = C.normalizarRegistroUIM(x.item); } });
+    else x.item = C.normalizarReportTurno(x.item); });
   d.ultimoContexto = d.ultimoContexto || null;
   d.ultimoBackupEm = d.ultimoBackupEm || null;
   d.shiftLeaders = d.shiftLeaders || []; d.materiasPrimas = d.materiasPrimas || [];
@@ -62,7 +61,7 @@ function load() {
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
-let db = null, draft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
+let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null;
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
@@ -243,18 +242,124 @@ function novoDraft() {
   const ctx = db && db.estrutura
     ? C.resolverUltimoContexto(db.estrutura, db.ultimoContexto)
     : { areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica' };
-  return { id: uid(), areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId,
+  const uidPosto = uid();
+  return { id: uidPosto, uidPosto, areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId,
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
     registroUIM: { status: '', observacao: '', descricao: '' },
     dadosBrutos: '', tubos: [], recebimentos: [], parametros: [],
-    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, consolidarIds: null, salvoEm: null, sync: 'pendente' };
+    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
 }
-function persistDraft() { db.rascunho = draft; db.verificador = draft.verificador;
+/* v38: o rascunho é o report do TURNO; `draft` é o posto ativo dele.
+   Comuns (data/horário/verificador/projeto) vivem no turno e são espelhados
+   em cada posto p/ as telas existentes; o resto é de cada posto. */
+function prepararPostoDraft(postoR, comum) {
+  const p = postoR || {};
+  C.CAMPOS_TURNO.forEach(k => { if (comum && comum[k] !== undefined) p[k] = comum[k]; });
+  p.uidPosto = p.uidPosto || uid(); p.id = p.uidPosto;
+  ['tubos','recebimentos','parametros','materiasPrimas','inspetores','instrumentos','fotos']
+    .forEach(k => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
+  ['resumo','descricao','impactos','ocorrencias','paradas','seguranca','pendencias','dadosBrutos','shiftLeader']
+    .forEach(k => { p[k] = p[k] || ''; });
+  p.secoesConcluidas = p.secoesConcluidas || {};
+  p.registroUIM = C.normalizarRegistroUIM(p);
+  return p;
+}
+function novoTurnoDraft() {
+  const postoR = novoDraft();
+  turnoDraft = { id: uid(), tipoRegistro: 'turno', ativo: 0, postos: [postoR] };
+  C.CAMPOS_TURNO.forEach(k => { turnoDraft[k] = postoR[k]; });
+  draft = postoR;
+  return turnoDraft;
+}
+function adotarRascunho(rascunho) {
+  if (!rascunho || !rascunho.id) return novoTurnoDraft();
+  turnoDraft = C.normalizarReportTurno(JSON.parse(JSON.stringify(rascunho)));
+  const comum = C.comumDoTurno(turnoDraft);
+  turnoDraft.postos = turnoDraft.postos.map(p => prepararPostoDraft(p, comum));
+  if (!turnoDraft.postos.length) turnoDraft.postos = [prepararPostoDraft(novoDraft(), comum)];
+  turnoDraft.ativo = Math.min(Math.max(0, turnoDraft.ativo || 0), turnoDraft.postos.length - 1);
+  draft = turnoDraft.postos[turnoDraft.ativo];
+  return turnoDraft;
+}
+function sincronizarComuns() {
+  if (!turnoDraft || !draft) return;
+  if (!turnoDraft.postos.includes(draft)) turnoDraft.postos[turnoDraft.ativo || 0] = draft;
+  C.CAMPOS_TURNO.forEach(k => { turnoDraft[k] = draft[k]; });
+  turnoDraft.postos.forEach(p => C.CAMPOS_TURNO.forEach(k => { p[k] = draft[k]; }));
+  turnoDraft.ativo = turnoDraft.postos.indexOf(draft);
+}
+function persistDraft() { sincronizarComuns(); db.rascunho = turnoDraft; db.verificador = draft.verificador;
   if (draft.areaId) db.ultimoContexto = { areaId: draft.areaId,
     plantaId: draft.plantaId || '', postoId: draft.postoId || '' };
   save(); }
+function nomePostoDraft(p) {
+  const ar = db.estrutura.find(a => a.id === p.areaId);
+  const pl = ar && (ar.plantas || []).find(x => x.id === p.plantaId);
+  const st = pl && (pl.postos || []).find(x => x.id === p.postoId);
+  return [pl ? pl.nome : p.planta, st ? st.nome : p.posto].filter(Boolean).join(' / ') || 'Posto sem nome';
+}
+function trocarPostoTurno(i) {
+  if (!turnoDraft || !turnoDraft.postos[i] || turnoDraft.postos[i] === draft) return;
+  sincronizarComuns(); rawReview = null; checklistAberto = false;
+  draft = turnoDraft.postos[i]; turnoDraft.ativo = i;
+  refresh(); window.scrollTo(0, 0);
+  toast('Posto ' + (i + 1) + ' de ' + turnoDraft.postos.length + ': ' + nomePostoDraft(draft) + '.');
+}
+function adicionarPostoTurno(duplicar) {
+  sincronizarComuns(); rawReview = null; checklistAberto = false;
+  let novo;
+  if (duplicar) {
+    novo = prepararPostoDraft(C.duplicarPostoReport(draft, uid()), C.comumDoTurno(turnoDraft));
+  } else {
+    novo = novoDraft();
+    novo.areaId = draft.areaId; novo.plantaId = draft.plantaId;
+    novo.shiftLeader = draft.shiftLeader || '';
+    const pl = planta();
+    const usados = new Set(turnoDraft.postos.map(p => p.postoId));
+    const livre = pl && (pl.postos || []).find(x => !usados.has(x.id));
+    novo.postoId = livre ? livre.id : draft.postoId;
+    prepararPostoDraft(novo, C.comumDoTurno(turnoDraft));
+  }
+  turnoDraft.postos.push(novo); draft = novo;
+  turnoDraft.ativo = turnoDraft.postos.length - 1;
+  refresh(); window.scrollTo(0, 0);
+  toast(duplicar ? 'Posto duplicado neste turno — ajuste o que muda e lance as verificações.'
+    : 'Outro posto adicionado ao turno. Escolha área/planta/posto e lance as verificações.');
+}
+function removerPostoTurno() {
+  if (!turnoDraft || turnoDraft.postos.length <= 1)
+    return toast('O turno precisa de pelo menos um posto.');
+  const nome = nomePostoDraft(draft);
+  const preenchido = (draft.tubos || []).length || (draft.recebimentos || []).length ||
+    (draft.fotos || []).length || String(draft.descricao || '').trim();
+  if (!confirm('Remover o posto “' + nome + '” deste turno?' +
+      (preenchido ? '\n\nEle já tem lançamentos neste rascunho — eles saem junto.' : '') +
+      '\n\nOs outros postos do turno ficam.')) return;
+  const i = turnoDraft.postos.indexOf(draft);
+  turnoDraft.postos.splice(i, 1); rawReview = null;
+  draft = turnoDraft.postos[Math.min(i, turnoDraft.postos.length - 1)];
+  refresh(); window.scrollTo(0, 0);
+  toast('Posto removido do turno: ' + nome + '.');
+}
+function postosTurnoCard() {
+  if (!turnoDraft) return '';
+  const chips = turnoDraft.postos.map((p, i) =>
+    '<button type="button" class="chip' + (p === draft ? ' chip-on' : '') +
+    '" data-trocar-posto="' + i + '" aria-pressed="' + (p === draft) + '">' +
+    (i + 1) + '. ' + esc(nomePostoDraft(p)) + (p === draft ? ' · editando' : '') + '</button>').join('');
+  return '<div class="card postos-turno"><h2>Postos verificados neste turno (' +
+    turnoDraft.postos.length + ')</h2>' +
+    '<p class="hint">O report é do <b>turno</b>: data, horário, verificador e projeto valem para todos os postos. ' +
+    'Verificou outro posto no mesmo turno? Toque em <b>+ Adicionar outro posto</b> — cada posto guarda seu checklist, tubos/parâmetros, inspetores, instrumentos, matéria-prima, descrição, ocorrências e fotos. Toque num posto para trocar e editar.</p>' +
+    '<div class="row postos-chips">' + chips + '</div>' +
+    '<div class="row"><button type="button" class="act" id="add-posto-turno">+ Adicionar outro posto neste turno</button>' +
+    '<button type="button" class="ghost" id="dup-posto-turno">Duplicar este posto</button>' +
+    (turnoDraft.postos.length > 1
+      ? '<button type="button" class="danger" id="remove-posto-turno">Remover este posto do turno</button>' : '') +
+    '</div></div>';
+}
 /* Posto de parâmetros (ex.: Extrusora): medições do turno direto no checklist,
    sem prefixo/número/situação de tubo. Sincroniza com o checklist do posto
    preservando valores já digitados; tubos antigos do rascunho ficam guardados. */
@@ -286,12 +391,30 @@ function setSecaoArea(id, mostrar) {
   const nome = (C.SECOES.find(x => x.id === id) || {}).nome || id;
   toast(mostrar ? nome + ' visível.' : nome + ' oculta.');
 }
+function enriquecerPosto(postoR) {
+  const ar = db.estrutura.find(a => a.id === postoR.areaId) || db.estrutura[0];
+  const pl = ar ? ((ar.plantas || []).find(x => x.id === postoR.plantaId) || (ar.plantas || [])[0] || null) : null;
+  const st = pl ? ((pl.postos || []).find(x => x.id === postoR.postoId) || null) : null;
+  const vis = C.resolveSectionVisibility(db.secoesConfig || {}, ar ? ar.id : postoR.areaId,
+    pl ? pl.id : postoR.plantaId, st ? st.id : postoR.postoId, st ? C.tipoPosto(st) : 'tubos');
+  return Object.assign({}, postoR, {
+    id: postoR.uidPosto, turnoId: turnoDraft ? turnoDraft.id : '',
+    postoReportId: postoR.uidPosto,
+    area: ar ? ar.nome : (postoR.area || ''), supervisor: ar ? ar.supervisor : (postoR.supervisor || ''),
+    planta: pl ? pl.nome : (postoR.planta || ''),
+    plantaLabel: ar ? C.rotuloPlanta(ar) : (postoR.plantaLabel || 'Planta'),
+    posto: st ? st.nome : (postoR.posto || ''),
+    tipo: st ? C.tipoPosto(st) : (postoR.tipo || 'tubos'),
+    secoesOcultas: C.hiddenSections(vis) });
+}
 function reportDoDraft() {
-  sincronizarParametros();
-  const a = area(), p = planta(), s = posto();
-  return Object.assign({}, draft, { area: a.nome, supervisor: a.supervisor, planta: p ? p.nome : '',
-    plantaLabel: C.rotuloPlanta(a),
-    posto: s ? s.nome : '', tipo: s ? C.tipoPosto(s) : 'tubos', secoesOcultas: C.hiddenSections(visAtual()) });
+  sincronizarParametros(); sincronizarComuns();
+  return enriquecerPosto(draft);
+}
+function turnoDoDraft() {
+  sincronizarParametros(); sincronizarComuns();
+  return C.montarReportTurno(Object.assign({}, turnoDraft),
+    turnoDraft.postos.map(p => enriquecerPosto(p)));
 }
 /* ---------- Montar ---------- */
 function opts(list, sel, label) { return list.map(x => '<option value="' + esc(x.id || x) + '"' +
@@ -314,7 +437,8 @@ function rodapeSecao(id) {
 function secaoCard(id, numero, titulo, corpo) {
   const def = C.SECOES.find(x => x.id === id) || {};
   const st = estadoSecao(id), concl = secaoConcluida(id);
-  const minSalvo = db.secoesMinimizadas && db.secoesMinimizadas[id];
+  const chaveMin = (draft.uidPosto || draft.id) + ':' + id;
+  const minSalvo = db.secoesMinimizadas && (db.secoesMinimizadas[chaveMin] !== undefined ? db.secoesMinimizadas[chaveMin] : db.secoesMinimizadas[id]);
   const min = minSalvo === undefined ? concl : !!minSalvo;
   return '<div class="card' + (concl ? ' sec-concluida' : '') + '" data-secao="' + id + '"><div class="sec-head">' +
     '<h2 data-sec-titulo title="' + (min ? 'Toque para expandir e conferir/editar' : '') + '">' + numero + ' · ' + titulo +
@@ -364,7 +488,7 @@ function concluirSecao(id) {
   draft.secoesConcluidas = draft.secoesConcluidas || {};
   draft.parametros = draft.parametros || []; draft.tubos = draft.tubos || []; draft.recebimentos = draft.recebimentos || [];
   draft.secoesConcluidas[id] = true;
-  db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[id] = true;
+  db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[(draft.uidPosto || draft.id) + ':' + id] = true;
   persistDraft();
   const card = document.querySelector('[data-secao="' + id + '"]');
   if (card) { const body = card.querySelector('.sec-body'); if (body) body.hidden = true;
@@ -376,13 +500,8 @@ function concluirSecao(id) {
 
 /* ---------- Relatório final / e-mail padrão flash report ---------- */
 function reportsConsolidados() {
-  const atual = reportDoDraft();
-  if (!Array.isArray(draft.consolidarIds)) {
-    draft.consolidarIds = db.reports.filter(r => r.id !== atual.id && r.data === atual.data &&
-      (r.turnoInicio || '') === (atual.turnoInicio || '') && (r.turnoFim || '') === (atual.turnoFim || '')).map(r => r.id);
-  }
-  const outros = db.reports.filter(r => draft.consolidarIds.includes(r.id));
-  return [atual].concat(outros);
+  /* v38: os postos do turno já saem consolidados, sem selecionar reports salvos */
+  return C.expandirPostos([turnoDoDraft()]);
 }
 function ncsDoReport(r) {
   return (db && db.ncs || []).filter(nc => nc.data === r.data &&
@@ -510,28 +629,21 @@ function relatorioHtml(r, completo) {
   return '<div class="flash-scroll">' + h + '</div>';
 }
 function secaoFinalHtml() {
-  const lista = reportsConsolidados();
-  const candidatos = db.reports.filter(r => r.id !== draft.id);
-  const selecionados = Math.max(0, lista.length - 1);
-  const selecao = candidatos.length
-    ? '<details class="consolidar-discreto"><summary>Consolidar outros postos (opcional)' +
-      (selecionados ? ' · ' + selecionados + ' selecionado(s)' : '') + '</summary>' +
-      '<p class="hint">Reports salvos do mesmo dia/turno já vêm marcados; marcar outro dia/turno pede confirmação. ' +
-      'Os selecionados entram juntos no Relatório PDF, no e-mail e no WhatsApp.</p><div class="consolidar">' +
-      candidatos.map(r => '<label class="cfg-item"><input type="checkbox" data-consolidar="' + r.id + '"' +
-        (draft.consolidarIds.includes(r.id) ? ' checked' : '') + '> ' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
-        ' — ' + esc(r.planta) + ' / ' + esc(r.posto) + '</label>').join('') + '</div></details>'
-    : '<p class="hint">Salve reports de outros postos do mesmo dia/turno para consolidar tudo num e-mail só.</p>';
+  const lista = turnoDraft ? turnoDraft.postos : [draft];
   return '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
+  '<p class="hint"><b>Report do turno com ' + lista.length + ' posto(s):</b> ' +
+  lista.map((p, i) => (i + 1) + '. ' + esc(nomePostoDraft(p))).join(' · ') +
+  '. PDF, e-mail e WhatsApp saem consolidados, um bloco por posto, sem repetir data/turno/verificador/projeto.</p>' +
+  '<div class="row"><button type="button" class="ghost" id="add-posto-turno-final">+ Adicionar outro posto neste turno</button></div>' +
   '<div class="final-acoes">' +
-  '<button class="act" id="btn-salvar">Salvar report</button>' +
+  '<button class="act" id="btn-salvar">Salvar report do turno</button>' +
   '<button class="alt" id="btn-pdf">Relatório PDF</button>' +
   '<button class="ghost" id="btn-email">Copiar e-mail</button>' +
   '<button class="ghost" id="btn-whats">Copiar p/ WhatsApp</button></div>' +
-  '<p class="hint">Salvar report guarda o registro e alimenta a Consulta e Análise. ' +
-  'O Relatório PDF é o completo, com as fotos otimizadas.</p>' + selecao +
+  '<p class="hint">Salvar guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise. ' +
+  'O Relatório PDF é o completo, com as fotos otimizadas de cada posto.</p>' +
   '<div class="row final-secundarias"><button class="ghost btn-discreto" id="btn-pdf-leve">PDF leve (sem fotos)</button>' +
-  '<button class="ghost btn-discreto" id="btn-novo">Novo report</button></div>';
+  '<button class="ghost btn-discreto" id="btn-novo">Novo report de turno</button></div>';
 }
 
 /* Checklist do posto: escrever itens ou importar Excel/CSV localmente.
@@ -680,7 +792,7 @@ function removerPlantaUI(areaId, plantaId) {
   const info = C.infoRemocaoPlanta(db.estrutura, areaId, plantaId);
   if (!info) return toast('Planta/local não encontrado.');
   const nomePlanta = info.planta.nome;
-  const reportsAntigos = (db.reports || []).filter(r => r && r.area === info.area.nome && r.planta === nomePlanta).length;
+  const reportsAntigos = C.expandirPostos(db.reports || []).filter(r => r.area === info.area.nome && r.planta === nomePlanta).length;
   const ncsAntigas = (db.ncs || []).filter(n => n && n.area === info.area.nome && n.planta === nomePlanta).length;
   let msg = 'Remover ' + info.rotulo.toLowerCase() + ' “' + nomePlanta + '” de ' + info.area.nome + '?';
   if (info.totalPostos)
@@ -716,8 +828,9 @@ function renderMontar() {
       ocultas.map(x => '<button type="button" class="chip" data-show-secao="' + x.id + '" title="Mostrar nesta área">+ ' + esc(x.nome) + '</button>').join('') + '</div>'
     : '';
   el.innerHTML =
+  postosTurnoCard() +
   dadosBrutosCard() +
-  secaoCard('onde', num(), 'Onde você está?',
+  secaoCard('onde', num(), 'Posto verificado — onde você está?',
   '<p class="hint">Área → ' + esc(rotuloPlantaAtual().toLowerCase()) + ' → posto. Não achou a planta/local ou o posto? Use os botões abaixo para cadastrar na hora — fica salvo para os próximos turnos. Para corrigir o nome, toque em Renomear; para tirar da lista, toque em Remover (pede confirmação e não apaga reports antigos). Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado em Cadastros.</p>' +
   '<div class="grid">' +
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
@@ -735,7 +848,7 @@ function renderMontar() {
   checklistCard()) +
   barraOcultas +
 
-  (vis.turnoProjeto ? secaoCard('turnoProjeto', num(), 'Turno e projeto', '<div class="grid">' +
+  (vis.turnoProjeto ? secaoCard('turnoProjeto', num(), 'Turno e projeto (vale p/ todos os postos)', '<div class="grid">' +
   '<label>Verificador<input id="f-verificador" value="' + esc(draft.verificador) + '" placeholder="Seu nome"></label>' +
   '<label>Data<input type="date" id="f-data" value="' + esc(draft.data) + '"></label>' +
   '<label>Início do turno<input type="time" id="f-ti" value="' + esc(draft.turnoInicio) + '"></label>' +
@@ -745,7 +858,7 @@ function renderMontar() {
   '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Preencha direto">' + datalist('projeto-list', sug.projeto) + '</label>' +
   '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Preencha direto">' + datalist('cliente-list', sug.cliente) + '</label>' +
   '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Ex.: 24&quot; x 12,7 mm">' + datalist('dimensoes-list', sug.dimensoes) + '</label>' +
-  '</div><p class="hint">Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p>') : '') +
+  '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
   '<p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto.</p>' +
@@ -777,7 +890,7 @@ function renderMontar() {
     : (s && C.tipoPosto(s) === 'parametros') ? parametrosCard(s) : tubosCard(s)) : '') +
 
   (vis.resumo ? secaoCard('resumo', num(), 'Resumo e descrição', '<div class="grid">' +
-  campo('resumo', 'Resumo do turno') + campo('descricao', 'Descrição do posto') + campo('impactos', 'Impactos') +
+  campo('resumo', 'Resumo do posto') + campo('descricao', 'Descrição do posto') + campo('impactos', 'Impactos') +
   campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
   campo('pendencias', 'Pendências (passagem de turno)') + '</div>') : '') +
 
@@ -785,7 +898,7 @@ function renderMontar() {
 
   (vis.fotos ? secaoCard('fotos', num(), 'Evidências — Fotos (até 12)', fotosCard()) : '') +
 
-  secaoCard('salvar', num(), 'Salvar e enviar', secaoFinalHtml());
+  secaoCard('salvar', num(), 'Salvar e enviar o turno', secaoFinalHtml());
   bindMontar();
 }
 
@@ -974,7 +1087,7 @@ function bindMontar() {
     b.textContent = body.hidden ? '▸' : '▾';
     b.setAttribute('aria-expanded', String(!body.hidden));
     b.title = body.hidden ? 'Expandir' : 'Minimizar';
-    db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[id] = body.hidden; save();
+    db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[(draft.uidPosto || draft.id) + ':' + id] = body.hidden; save();
     pintarSecao(card);
   }));
   document.querySelectorAll('[data-concluir-secao]').forEach(b => b.addEventListener('click', () => concluirSecao(b.dataset.concluirSecao)));
@@ -986,7 +1099,7 @@ function bindMontar() {
     const expandir = () => { const body = card.querySelector('.sec-body'); if (!body || !body.hidden) return;
       body.hidden = false; const b = card.querySelector('[data-min-secao]');
       if (b) { b.textContent = '▾'; b.setAttribute('aria-expanded', 'true'); b.title = 'Minimizar'; }
-      db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[card.dataset.secao] = false; save();
+      db.secoesMinimizadas = db.secoesMinimizadas || {}; db.secoesMinimizadas[(draft.uidPosto || draft.id) + ':' + card.dataset.secao] = false; save();
       pintarSecao(card); };
     const tit = card.querySelector('[data-sec-titulo]'); if (tit) tit.addEventListener('click', expandir);
     const res = card.querySelector('[data-sec-resumo]'); if (res) res.addEventListener('click', expandir);
@@ -1197,17 +1310,12 @@ function bindMontar() {
   on('#btn-whats', 'click', () => copiar(C.consolidatedText(reportsConsolidados(), true), 'Texto do WhatsApp copiado.'));
   on('#btn-pdf-leve', 'click', () => imprimir(reportsConsolidados(), false));
   on('#btn-pdf', 'click', () => imprimir(reportsConsolidados(), true));
-  document.querySelectorAll('[data-consolidar]').forEach(cb => cb.addEventListener('change', () => {
-    const r = db.reports.find(x => x.id === cb.dataset.consolidar);
-    if (cb.checked && r && (r.data !== draft.data || (r.turnoInicio || '') !== (draft.turnoInicio || '') || (r.turnoFim || '') !== (draft.turnoFim || '')) &&
-        !confirm('Este report é de outro dia/turno (' + r.data + ' · ' + C.turnoLabel(r) + '). Consolidar mesmo assim neste e-mail?')) {
-      cb.checked = false; return;
-    }
-    draft.consolidarIds = draft.consolidarIds || [];
-    draft.consolidarIds = cb.checked ? [...new Set(draft.consolidarIds.concat(cb.dataset.consolidar))]
-      : draft.consolidarIds.filter(id => id !== cb.dataset.consolidar);
-    refresh();
-  }));
+  document.querySelectorAll('[data-trocar-posto]').forEach(b =>
+    b.addEventListener('click', () => trocarPostoTurno(+b.dataset.trocarPosto)));
+  on('#add-posto-turno', 'click', () => adicionarPostoTurno(false));
+  on('#add-posto-turno-final', 'click', () => adicionarPostoTurno(false));
+  on('#dup-posto-turno', 'click', () => adicionarPostoTurno(true));
+  on('#remove-posto-turno', 'click', removerPostoTurno);
   const brutosTexto = $('#brutos-texto');
   if (brutosTexto) brutosTexto.addEventListener('input', () => {
     draft.dadosBrutos = brutosTexto.value; persistDraft();
@@ -1254,23 +1362,28 @@ function bindMontar() {
     abrirNC(tubo, (tubo.checklist || []).find(c => c.nome === b.dataset.ncItem) || null);
   }));
   atualizarEstadosSecoes();
-  on('#btn-novo', 'click', () => { if (confirm('Começar um report novo? O rascunho atual é descartado (reports salvos ficam no Histórico).')) { draft = novoDraft(); refresh(); } });
+  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico).')) { rawReview = null; novoTurnoDraft(); refresh(); } });
 }
 function refresh() { persistDraft(); renderMontar(); }
 function salvarReport() {
-  const r = reportDoDraft(), erros = C.validateReport(r);
+  const turno = turnoDoDraft(), erros = C.validateReport(turno);
   const box = $('#erros');
-  if (erros.length) { box.innerHTML = '<div class="err"><b>Confira:</b><br>' + erros.map(esc).join('<br>') + '</div>'; return; }
-  if (draft.shiftLeader && !db.shiftLeaders.includes(draft.shiftLeader)) db.shiftLeaders.push(draft.shiftLeader);
-  r.turno = ''; /* reports novos registram só o horário do turno */
-  db.projetos = C.registerProject(db.projetos || [], r);
-  r.salvoEm = new Date().toISOString(); r.sync = 'pendente';
-  const i = db.reports.findIndex(x => x.id === r.id);
-  if (i >= 0) db.reports[i] = r; else db.reports.unshift(r);
+  if (erros.length) { box.innerHTML = '<div class="err"><b>Confira:</b><br>' + erros.map(esc).join('<br>') + '</div>';
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  turno.postos.forEach(p => {
+    if (p.shiftLeader && !db.shiftLeaders.includes(p.shiftLeader)) db.shiftLeaders.push(p.shiftLeader);
+  });
+  turno.turno = ''; /* reports novos registram só o horário do turno */
+  db.projetos = C.registerProject(db.projetos || [], turno);
+  turno.salvoEm = new Date().toISOString(); turno.sync = 'pendente';
+  const i = db.reports.findIndex(x => x.id === turno.id);
+  if (i >= 0) db.reports[i] = turno; else db.reports.unshift(turno);
   rawReview = null;
-  draft = novoDraft(); draft.areaId = r.areaId; draft.plantaId = r.plantaId; draft.postoId = r.postoId;
+  const ctx = { areaId: draft.areaId, plantaId: draft.plantaId, postoId: draft.postoId };
+  novoTurnoDraft();
+  draft.areaId = ctx.areaId; draft.plantaId = ctx.plantaId; draft.postoId = ctx.postoId;
   persistDraft(); renderMontar(); renderHistorico(); renderConsulta(); renderCadastros(); renderSync();
-  toast('Report salvo.');
+  toast('Report do turno salvo (' + turno.postos.length + ' posto(s)).');
 }
 function copiar(texto, msg) {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(() => toast(msg), () => fallbackCopy(texto, msg));
@@ -1305,7 +1418,7 @@ function fotoParaJpeg(src) {
   });
 }
 async function imprimir(rs, completo) {
-  const lista = (Array.isArray(rs) ? rs : [rs]).filter(Boolean);
+  const lista = C.expandirPostos((Array.isArray(rs) ? rs : [rs]).filter(Boolean));
   if (!lista.length) return;
   try {
     if (!window.DPVPdf) throw new Error('gerador de PDF indisponível');
@@ -1346,7 +1459,7 @@ async function imprimir(rs, completo) {
 }
 
 /* ---------- Dados brutos: colar, separar localmente, revisar e aplicar ---------- */
-const CAMPOS_BRUTOS = [['resumo','Resumo do turno'],['descricao','Descrição do posto (UIM)'],
+const CAMPOS_BRUTOS = [['resumo','Resumo do posto'],['descricao','Descrição do posto (UIM)'],
   ['impactos','Impactos'],['ocorrencias','Ocorrências'],['paradas','Paradas'],
   ['seguranca','Segurança'],['pendencias','Pendências (passagem de turno)']];
 function dadosBrutosCard() {
@@ -1383,7 +1496,7 @@ function dadosBrutosCard() {
       blocos + tubos + '</div>';
   }
   return '<div class="card brutos"><h2>Começar pelas anotações brutas</h2>' +
-    '<p class="hint">Cole aqui suas anotações do turno do jeito que você escreveu. O DPV separa <b>no próprio aparelho, sem IA externa</b>: ' +
+    '<p class="hint">Anotações do <b>posto atual</b> (' + esc(nomePostoDraft(draft)) + '). Cole aqui suas anotações do jeito que você escreveu. O DPV separa <b>no próprio aparelho, sem IA externa</b>: ' +
     'números de tubo com situação, resumo, descrição para o UIM, impactos, ocorrências, paradas, segurança e pendências. ' +
     'Dica: rótulos como “Parada:”, “Segurança:”, “Pendência:” ajudam a separar certinho.</p>' +
     '<label>Anotações brutas<textarea id="brutos-texto" rows="6" placeholder="Ex.: 26 4 0001 liberado. 26 4 0002 etiquetas não conforme. Parada de 40 min na extrusora. Pendência: aguardando retorno da qualidade.">' +
@@ -1815,13 +1928,22 @@ async function imprimirNC(nc0) {
 }
 
 /* ---------- Histórico / Consulta ---------- */
-function reportCard(r) {
-  const uim = C.registroUIMInfo(r, ncsDoReport(r));
-  return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) + ' — ' + esc(r.planta) + ' / ' + esc(r.posto) +
-    ' <span class="hint">(' + (C.ehParametros(r) ? (r.parametros || []).filter(c => c.status || c.valor).length + ' parâmetros' : (r.tubos || []).length + ' tubos') + ' · ' + esc(r.verificador || '') +
-    ' · UIM: ' + esc(uim.texto) + ' · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
+function reportCard(r0) {
+  const r = C.normalizarReportTurno(r0);
+  const postos = C.expandirPostos([r]);
+  const tubos = postos.reduce((n, p) => n + (C.ehParametros(p) ? 0 : (p.tubos || []).length), 0);
+  const params = postos.reduce((n, p) => n + (C.ehParametros(p)
+    ? (p.parametros || []).filter(c => c.status || c.valor).length : 0), 0);
+  const uimReg = postos.filter(p => C.registroUIMInfo(p, ncsDoReport(p)).categoria === 'Registrado').length;
+  const nomes = postos.map(p => [p.planta, p.posto].filter(Boolean).join(' / ')).join(' · ');
+  return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
+    ' — ' + postos.length + ' posto(s): ' + esc(nomes) +
+    ' <span class="hint">(' + tubos + ' tubos' + (params ? ' · ' + params + ' parâmetros' : '') +
+    ' · ' + esc(r.verificador || '') + ' · UIM registrado em ' + uimReg + '/' + postos.length +
+    ' posto(s) · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
     '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
-    '<div class="row"><button class="ghost" data-pdf-leve="' + r.id + '">PDF leve</button>' +
+    '<div class="row"><button class="ghost" data-editar-report="' + r.id + '">Editar turno</button>' +
+    '<button class="ghost" data-pdf-leve="' + r.id + '">PDF leve</button>' +
     '<button class="ghost" data-pdf="' + r.id + '">PDF completo</button>' +
     '<button class="ghost" data-email="' + r.id + '">Copiar e-mail</button>' +
     '<button class="ghost" data-whats="' + r.id + '">Copiar p/ WhatsApp</button>' +
@@ -1831,6 +1953,18 @@ function bindReportCards(el) {
   el.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdf), true));
   el.querySelectorAll('[data-pdf-leve]').forEach(b => b.onclick = () => imprimir(db.reports.find(r => r.id === b.dataset.pdfLeve), false));
   el.querySelectorAll('[data-whats]').forEach(b => b.onclick = () => copiar(C.reportText(db.reports.find(r => r.id === b.dataset.whats), true), 'Texto do WhatsApp copiado.'));
+  el.querySelectorAll('[data-editar-report]').forEach(b => b.onclick = () => {
+    const salvo = db.reports.find(r => r.id === b.dataset.editarReport);
+    if (!salvo) return;
+    if (!confirm('Editar este report de turno? O rascunho atual em montagem é substituído por ele (salvar atualiza o mesmo report).')) return;
+    rawReview = null; adotarRascunho(salvo); persistDraft(); renderAll();
+    document.querySelectorAll('#tabs button[data-tab]').forEach(x =>
+      x.classList.toggle('on', x.dataset.tab === 'montar'));
+    ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre']
+      .forEach(t => $('#tab-' + t).hidden = t !== 'montar');
+    window.scrollTo(0, 0);
+    toast('Turno aberto para edição (' + turnoDraft.postos.length + ' posto(s)).');
+  });
   el.querySelectorAll('[data-email]').forEach(b => b.onclick = () => copiarEmail([db.reports.find(r => r.id === b.dataset.email)]));
   el.querySelectorAll('[data-delreport]').forEach(b => b.onclick = () => {
     if (confirm('Mover este report para a lixeira? Dá para restaurar depois no Histórico.')) {
@@ -1847,7 +1981,8 @@ function lixeiraHtml() {
     itens.map(x => { const it = x.item || {};
       const titulo = x.tipo === 'nc'
         ? 'NC ' + esc(it.numero || '') + ' · ' + esc(it.titulo || 'Sem título')
-        : 'Report ' + esc(it.data || '') + ' · ' + esc(it.planta || '') + ' / ' + esc(it.posto || '');
+        : 'Report do turno ' + esc(it.data || '') + ' · ' + C.expandirPostos([it]).length + ' posto(s): ' +
+          esc(C.expandirPostos([it]).map(p => [p.planta, p.posto].filter(Boolean).join(' / ')).join(' · '));
       return '<div class="tube"><b>' + titulo + '</b> <span class="hint">excluído em ' +
         esc(String(x.excluidoEm || '').slice(0, 10).split('-').reverse().join('/')) + '</span>' +
         '<div class="row"><button class="ghost" data-lixeira-restaurar="' + esc(x.id) + '">Restaurar</button>' +
@@ -1871,7 +2006,7 @@ function bindLixeira(el) {
 function renderHistorico() {
   const el = $('#tab-historico');
   el.innerHTML = '<div class="card"><h2>Histórico neste aparelho</h2><p class="hint">' + db.reports.length +
-    ' report(s) salvo(s). Com a sincronização central ligada (após alinhamento com TI), eles sobem para a base da área.</p>' +
+    ' report(s) de turno salvo(s), com ' + C.expandirPostos(db.reports).length + ' posto(s) verificado(s). Com a sincronização central ligada (após alinhamento com TI), eles sobem para a base da área.</p>' +
     (db.reports.map(reportCard).join('') || '<p class="hint">Nenhum report ainda. Monte o primeiro na aba Montar report.</p>') + '</div>' +
     lixeiraHtml();
   bindReportCards(el); bindLixeira(el);
@@ -1891,7 +2026,7 @@ function renderConsulta() {
   const s = C.summarize(rs);
   const ncsFiltradas = C.filtrarNCs(db.ncs || [], filtros)
     .filter(nc => !busca || JSON.stringify(nc).toLowerCase().includes(busca));
-  const postosFiltro = [...new Set(db.reports.map(r => r.posto).filter(Boolean))].sort();
+  const postosFiltro = [...new Set(C.expandirPostos(db.reports).map(r => r.posto).filter(Boolean))].sort();
   const verificadoresFiltro = [...new Set(db.reports.map(r => r.verificador).filter(Boolean))].sort();
   const snc = C.summarizeNCs(ncsFiltradas);
   const barrasNC = Object.entries(snc.porItem).sort((a, b) => b[1].total - a[1].total);
@@ -1925,7 +2060,7 @@ function renderConsulta() {
     '<div class="row"><button class="ghost" id="c-limpar">Limpar filtros</button>' +
     '<span class="hint" style="margin:0">' + rs.length + ' report(s) e ' + ncsFiltradas.length + ' NC(s) com os filtros atuais.</span></div>' +
     '<div class="kpis" style="margin-top:14px">' +
-    [['Reports', s.reports], ['Tubos', s.tubos], ['Liberados', s.porSituacao['Liberado'] || 0],
+    [['Turnos', s.reports], ['Postos', s.postos || 0], ['Tubos', s.tubos], ['Liberados', s.porSituacao['Liberado'] || 0],
      ['Pendentes', s.porSituacao['Pendente'] || 0], ['Reprovados', s.porSituacao['Reprovado'] || 0],
      ['Sucateados', s.porSituacao['Sucateado'] || 0], ['Recebimentos', s.recebimentos],
      ['Parâmetros', s.parametros || 0], ['Parâm. não conformes', s.parametrosNaoConformes || 0],
@@ -1933,11 +2068,11 @@ function renderConsulta() {
      .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
     '<h3>Tubos por situação</h3>' + barras(s.porSituacao) +
     '<h3>Parâmetros por situação</h3>' + barras(s.porParametro || {}) +
-    '<h3>Reports por área</h3>' + barras(s.porArea) +
-    '<h3>Reports por planta / local</h3>' + barras(s.porPlanta) +
-    '<h3>Reports por Registro no UIM</h3>' + barras(s.porUIM) +
+    '<h3>Postos por área</h3>' + barras(s.porArea) +
+    '<h3>Postos por planta / local</h3>' + barras(s.porPlanta) +
+    '<h3>Postos por Registro no UIM</h3>' + barras(s.porUIM) +
     '<div class="row"><button class="ghost" id="c-csv">Baixar CSV (tubos e parâmetros)</button></div></div>' + blocoNC +
-    '<div class="card"><h2>Reports</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
+    '<div class="card"><h2>Reports de turno</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
   $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
   $('#c-de').onchange = e => { el.dataset.de = e.target.value; renderConsulta(); };
   $('#c-ate').onchange = e => { el.dataset.ate = e.target.value; renderConsulta(); };
@@ -2164,7 +2299,7 @@ function renderSync() {
       if (confirm('Importar substitui os dados locais. Um backup automático dos dados atuais será baixado antes. Continuar?')) {
         baixar(C.nomeArquivoBackup(new Date(), 'dpv-backup-antes-importar'),
           JSON.stringify(db, null, 2), 'application/json');
-        db = normalizarDb(d); draft = db.rascunho || novoDraft(); draft.turno = '';
+        db = normalizarDb(d); adotarRascunho(db.rascunho); draft.turno = ''; sincronizarComuns();
         ncDraft = db.ncRascunho || null; fotosConfirmadas = new Set();
         db.ultimoBackupEm = new Date().toISOString();
         save(); prepararFotosDoDb().then(() => renderAll()); renderAll();
@@ -2225,6 +2360,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v35</b> — Rápidos da auditoria: data local do turno, último posto lembrado, aviso de calibração, filtros na Consulta, lixeira recuperável e backup datado com lembrete.</li>' +
     '<li><b>25/12/2026 · v36</b> — Acesso direto nesta fase: cadastro novo entra como Verificador, sem aprovação pendente; administradores existentes e gestão de usuários preservados.</li>' +
     '<li><b>25/12/2026 · v37</b> — Plantas/locais editáveis em todas as áreas: adicionar, renomear e remover (com confirmação e aviso dos postos), sem apagar reports antigos; estrutura oficial acompanha.</li>' +
+    '<li><b>26/12/2026 · v38</b> — Report do turno com vários postos: o verificador adiciona, duplica, remove e troca de posto no mesmo turno; PDF/e-mail/WhatsApp consolidados por posto e reports antigos migrados como turno de um posto.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
@@ -2261,12 +2397,11 @@ async function entrar(user) {
   try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
   db = load();
   await prepararFotosDoDb();
-  draft = db.rascunho && db.rascunho.id ? db.rascunho : novoDraft();
+  adotarRascunho(db.rascunho);
   ncDraft = db.ncRascunho || null; /* rascunho de NC preservado, sem abrir sozinho */
   draft.turno = ''; /* rascunho novo/antigo em andamento passa a usar só horário */
-  draft.secoesConcluidas = draft.secoesConcluidas || {};
-  draft.registroUIM = C.normalizarRegistroUIM(draft);
   if (!draft.verificador) draft.verificador = user.nome;
+  sincronizarComuns();
   mostrarApp(true); renderAll();
   toast('Bem-vindo, ' + user.nome + '.');
 }
@@ -2274,7 +2409,7 @@ function sair() {
   rawReview = null;
   if (db && draft) persistDraft();
   if (db) persistNcDraft();
-  sessionUser = null; db = null; draft = null; ncDraft = null;
+  sessionUser = null; db = null; draft = null; turnoDraft = null; ncDraft = null;
   fotosConfirmadas = new Set(); fotosBytesPorId = new Map(); pacoteEstruturaPendente = null;
   try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
   mostrarApp(false); renderAuth('login');
