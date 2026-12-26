@@ -507,7 +507,7 @@
   }
   function reportText(r, whatsapp) {
     if (ehReportTurno(r) && r.postos.length > 1)
-      return consolidatedText(expandirPostos([r]), whatsapp);
+      return consolidatedText(r, whatsapp);
     if (ehReportTurno(r)) r = expandirPostos([r])[0] || r;
     const b = whatsapp ? '*' : '', L = [];
     L.push(b + 'DPV — Digitalização do Processo de Verificação' + b);
@@ -989,7 +989,22 @@
       ' — ' + (r.data || '') + ' — ' + turnoLabel(r);
   }
   /* E-mail consolidado: vários postos do turno numa prévia única, agrupado por posto. */
-  function consolidatedText(rs, whatsapp) {
+  function consolidatedText(rs, whatsapp, opts) {
+    opts = opts || {};
+    /* v40 híbrido: report do turno abre com o Geral compilado/editado e
+       depois traz o bloco detalhado de cada posto. */
+    if (rs && !Array.isArray(rs) && ehReportTurno(rs)) {
+      const turno = normalizarReportTurno(rs);
+      const listaT = expandirPostos([turno]), bT = whatsapp ? '*' : '';
+      if (listaT.length <= 1 && !opts.geral)
+        return listaT.length ? reportText(listaT[0], whatsapp) : '';
+      const LT = [bT + 'DPV — Digitalização do Processo de Verificação' + bT, '',
+        textoGeralTurno(turno, whatsapp, opts.ncs)];
+      listaT.forEach((r, i) => { LT.push('', '—'.repeat(24), '',
+        bT + 'Posto ' + (i + 1) + ' de ' + listaT.length + bT, '',
+        reportText(r, whatsapp).split('\n').slice(1).join('\n')); });
+      return LT.join('\n');
+    }
     const lista = asReports(rs), b = whatsapp ? '*' : '';
     if (lista.length <= 1) return lista.length ? reportText(lista[0], whatsapp) : '';
     const L = [b + 'DPV — Digitalização do Processo de Verificação' + b,
@@ -1001,7 +1016,8 @@
   }
   /* E-mail p/ colar no Outlook/Gmail: tabelas discretas só no início e na matéria-prima;
      o restante em linhas de texto. Célula vazia fica vazia, sem tracinhos. */
-  function emailHtml(rs) {
+  function emailHtml(rs, opts) {
+    opts = opts || {};
     const lista = asReports(rs);
     const td = (v, style) => '<td style="border:1px solid #d7dee5;padding:6px 8px;' + (style || '') + '">' + escHtml(v || '') + '</td>';
     const th = v => '<th style="border:1px solid #003366;background:#003366;color:#fff;padding:6px 8px;text-align:left">' + escHtml(v) + '</th>';
@@ -1051,6 +1067,28 @@
       H.push('<p style="margin:14px 0 0;color:#666;font-size:12px">DPV — desenvolvido por Gustavo Thomazzo Garcia.</p></div>');
       return H.join('');
     };
+    if (rs && !Array.isArray(rs) && ehReportTurno(rs) && (lista.length > 1 || opts.geral)) {
+      const turno = normalizarReportTurno(rs);
+      const geral = geralTurnoDe(turno, opts.ncs);
+      const linhaG = (titulo, valor) => txt(valor)
+        ? '<p style="margin:10px 0 0"><b>' + escHtml(titulo) + '</b><br>' +
+          escHtml(valor).replace(/\n/g, '<br>') + '</p>' : '';
+      const uimG = registroUIMInfo({ registroUIM: geral.registroUIM });
+      const blocoGeral = '<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a;font-size:14px;line-height:1.5">' +
+        '<p style="margin:0 0 8px"><b>DPV — Digitalização do Processo de Verificação</b></p>' +
+        '<p style="margin:0"><b>Geral do turno</b> — ' + escHtml(turno.data || '') + ' — ' +
+        escHtml(turnoLabel(turno)) + '<br><b>Postos verificados neste turno (' + lista.length + '):</b> ' +
+        escHtml(lista.map(r => [r.planta, r.posto].filter(Boolean).join(' / ')).join(', ')) + '</p>' +
+        linhaG('Resumo do turno', geral.resumo) + linhaG('Ocorrências', geral.ocorrencias) +
+        linhaG('Não conformidades', geral.ncs) + linhaG('Impactos', geral.impactos) +
+        linhaG('Paradas', geral.paradas) + linhaG('Segurança', geral.seguranca) +
+        linhaG('Pendências (passagem de turno)', geral.pendencias) +
+        linhaG('Registro no UIM', uimG.detalhe.replace(/^Registro no UIM:\s*/i, '')) +
+        linhaG('Descrição p/ UIM', uimG.descricao) + '</div>';
+      return blocoGeral + lista.map(bloco)
+        .join('<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">')
+        .replace(/^/, '<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">');
+    }
     if (lista.length <= 1) return lista.length ? bloco(lista[0]) : '';
     return '<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a"><p><b>Flash report do turno — ' + lista.length + ' posto(s) verificado(s)</b> — ' +
       escHtml(lista[0].data || '') + ' — ' + escHtml(turnoLabel(lista[0])) + '<br><b>Postos neste e-mail:</b> ' +
@@ -1849,7 +1887,7 @@
   }
   function postoSemComuns(postoR) {
     const p = Object.assign({}, postoR || {});
-    delete p.postos; delete p.ativo;
+    delete p.postos; delete p.ativo; delete p.geralTurno;
     CAMPOS_TURNO.forEach(k => delete p[k]);
     delete p.turnoId; delete p.postoIndice;
     return p;
@@ -1871,6 +1909,7 @@
     const primeiro = postos[0] || {};
     return Object.assign({}, primeiro, comum, {
       id, tipoRegistro: 'turno', postos,
+      geralTurno: normalizarGeralTurno(comum0 && comum0.geralTurno),
       ativo: Math.min(Math.max(0, +(comum0 && comum0.ativo) || 0),
         Math.max(0, postos.length - 1))
     });
@@ -1911,11 +1950,16 @@
   }
   function modelosFlashTurno(r, opts) {
     opts = opts || {};
-    return selecionarPostosSaida(r, opts.selecao).map(postoR => flashModel(postoR, {
+    const modelos = selecionarPostosSaida(r, opts.selecao).map(postoR => flashModel(postoR, {
       completo: opts.completo,
       ncs: typeof opts.ncsDoPosto === 'function' ? opts.ncsDoPosto(postoR)
         : (opts.ncs || [])
     }));
+    const ehTurno = opts.selecao === undefined || opts.selecao === null ||
+      opts.selecao === '' || opts.selecao === 'todos' || opts.selecao === 'turno';
+    if (ehTurno && ehReportTurno(r) && (r.postos.length > 1 || opts.geral))
+      modelos.unshift(modeloGeralTurno(r, { completo: opts.completo, ncs: opts.ncs }));
+    return modelos;
   }
   function duplicarPostoReport(postoR, novoUid) {
     const copia = cloneJson(postoSemComuns(postoR || {})) || {};
@@ -1930,5 +1974,188 @@
     return copia;
   }
 
-  return { CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
+  /* ---------- v40: modo híbrido — Geral do turno ----------
+     Cada posto continua detalhado (checklist/tubos/parâmetros, descrição,
+     ocorrências etc. do posto). O Geral do turno compila automaticamente
+     resumo, ocorrências, pendências, paradas, segurança, impactos,
+     Registro no UIM e NCs de todos os postos. É editável: editar marca
+     `editado` e a recompilação pede confirmação na tela, sem apagar o
+     detalhe de nenhum posto. Report antigo sem geral compila na leitura. */
+  const CAMPOS_GERAL = ['resumo', 'ocorrencias', 'pendencias', 'paradas',
+    'seguranca', 'impactos', 'ncs'];
+  function normalizarGeralTurno(g) {
+    if (!g || typeof g !== 'object') return null;
+    const out = { editado: !!g.editado, compiladoEm: txt(g.compiladoEm),
+      registroUIM: normalizarRegistroUIM({ registroUIM: g.registroUIM }) };
+    CAMPOS_GERAL.forEach(k => { out[k] = txt(g[k]); });
+    return out;
+  }
+  const rotuloPostoSaida = r => [txt(r && r.planta), txt(r && r.posto)]
+    .filter(Boolean).join(' / ') || txt(r && r.posto) || 'Posto';
+  /* Junta um campo de texto de todos os postos: linhas reais com prefixo do
+     posto (quando há mais de um), sem duplicar; preset "sem..." só entra se
+     nenhum posto tiver registro real naquele campo. */
+  function compilarCampoGeral(postos, campo) {
+    const linhas = [], vistos = new Set();
+    let temPreset = false;
+    postos.forEach(r => {
+      if (sectionVisible(r, 'resumo') === false) return;
+      bullets(r[campo]).forEach(linha => {
+        if (ehSemRegistro(linha)) { temPreset = true; return; }
+        const texto = postos.length > 1 && !semAcento(linha).startsWith(semAcento(rotuloPostoSaida(r)))
+          ? rotuloPostoSaida(r) + ': ' + linha : linha;
+        const chave = semAcento(texto);
+        if (!vistos.has(chave)) { vistos.add(chave); linhas.push(texto); }
+      });
+    });
+    if (linhas.length) return linhas.join('\n');
+    if (SEM_NO_TURNO[campo]) return SEM_NO_TURNO[campo];
+    if (campo === 'pendencias') return 'Sem pendências.';
+    return temPreset ? '' : '';
+  }
+  function linhaNCGeral(nc0) {
+    const nc = normalizeNC(nc0);
+    const numeros = ncTubosIncluidos(nc).map(t => txt(t.numero)).filter(Boolean);
+    return 'Não conformidade' + (txt(nc.numero) ? ' ' + txt(nc.numero) : '') +
+      ' (' + ncClassificacaoRotulo(nc) + ', ' + ncStatusRotulo(nc).toLowerCase() + ')' +
+      (txt(nc.posto) ? ' — ' + [txt(nc.planta), txt(nc.posto)].filter(Boolean).join(' / ') : '') +
+      (txt(nc.titulo) ? ' — ' + txt(nc.titulo) : txt(nc.item) ? ' — ' + txt(nc.item) : '') +
+      (numeros.length ? ' — tubo(s) ' + numeros.join(', ') : '') +
+      (txt(nc.disposicao) ? ': ' + txt(nc.disposicao) : '') + '.';
+  }
+  function compilarGeralTurno(r, ncs) {
+    const postos = expandirPostos([normalizarReportTurno(r)].filter(Boolean));
+    const listaNCs = (ncs || []).filter(Boolean);
+    /* resumo do turno: síntese única, sem repetir o detalhe posto a posto */
+    const tubos = [], params = [], recs = [];
+    postos.forEach(p => {
+      if (ehParametros(p)) params.push(...parametrosVisiveis(p));
+      else tubos.push(...(p.tubos || []));
+      recs.push(...(p.recebimentos || []));
+    });
+    const contagemSit = lista => {
+      const por = {};
+      lista.forEach(x => { por[x] = (por[x] || 0) + 1; });
+      return Object.entries(por).map(([k, v]) => v + ' ' + String(k).toLowerCase()).join(', ');
+    };
+    const partes = ['Turno com ' + plural(postos.length, 'posto verificado', 'postos verificados') +
+      (postos.length ? ' (' + postos.map(rotuloPostoSaida).join('; ') + ')' : '')];
+    if (tubos.length) partes.push(plural(tubos.length, 'tubo', 'tubos') + ': ' +
+      contagemSit(tubos.map(t => t.situacao || 'Sem situação')));
+    if (params.length) partes.push(plural(params.length, 'parâmetro', 'parâmetros') + ': ' +
+      contagemSit(params.map(c => c.status ? labelStatus(c.status) : 'Com valor')));
+    if (recs.length) partes.push(plural(recs.length, 'recebimento', 'recebimentos') + ': ' +
+      contagemSit(recs.map(x => x.resultado || 'Sem resultado')));
+    if (listaNCs.length) partes.push(plural(listaNCs.length, 'não conformidade registrada',
+      'não conformidades registradas'));
+    const pendencias = compilarCampoGeral(postos, 'pendencias');
+    const tubosPend = tubos.filter(t => t.situacao === 'Pendente');
+    let pendFinal = pendencias;
+    if (tubosPend.length && !pendencias.includes(tubosPend[0].numero)) {
+      const linha = 'Tubos pendentes aguardando retorno: ' +
+        tubosPend.map(t => txt(t.numero)).join(', ') + '.';
+      pendFinal = ehSemRegistro(pendencias) ? linha : pendencias + '\n' + linha;
+    }
+    if (!ehSemRegistro(pendFinal)) partes.push('com pendências para o próximo turno');
+    /* UIM do turno: pior situação manda; observação/descrição por posto */
+    const regs = postos.map(p => ({ p, reg: normalizarRegistroUIM(p) }));
+    const statusUIM = regs.some(x => x.reg.status === 'nao_registrado') ? 'nao_registrado'
+      : regs.some(x => x.reg.status === 'registrado') ? 'registrado'
+      : regs.length && regs.every(x => x.reg.status === 'nao_aplicavel') ? 'nao_aplicavel' : '';
+    const juntarUIM = campo => {
+      const linhas = [], vistos = new Set();
+      regs.forEach(({ p, reg }) => {
+        if (!txt(reg[campo])) return;
+        const texto = postos.length > 1 ? rotuloPostoSaida(p) + ': ' + txt(reg[campo]) : txt(reg[campo]);
+        if (!vistos.has(semAcento(texto))) { vistos.add(semAcento(texto)); linhas.push(texto); }
+      });
+      return linhas.join('\n');
+    };
+    return {
+      resumo: partes.join('; ') + '.',
+      ocorrencias: compilarCampoGeral(postos, 'ocorrencias'),
+      pendencias: pendFinal,
+      paradas: compilarCampoGeral(postos, 'paradas'),
+      seguranca: compilarCampoGeral(postos, 'seguranca'),
+      impactos: compilarCampoGeral(postos, 'impactos'),
+      ncs: listaNCs.length ? listaNCs.map(linhaNCGeral).join('\n')
+        : 'Sem não conformidades registradas neste turno.',
+      registroUIM: { status: statusUIM, observacao: juntarUIM('observacao'),
+        descricao: juntarUIM('descricao') },
+      editado: false, compiladoEm: new Date().toISOString()
+    };
+  }
+  /* Geral vigente: editado manualmente prevalece; senão compila do detalhe. */
+  function geralTurnoDe(r, ncs) {
+    const turno = normalizarReportTurno(r);
+    const salvo = turno && turno.geralTurno;
+    if (salvo && salvo.editado) return salvo;
+    return compilarGeralTurno(turno, ncs);
+  }
+  /* Recompilar por cima de edição manual exige confirmação na tela. */
+  function precisaConfirmarCompilacao(geral, compilado) {
+    const g = normalizarGeralTurno(geral);
+    if (!g || !g.editado) return false;
+    const c = normalizarGeralTurno(compilado) || {};
+    return CAMPOS_GERAL.some(k => txt(g[k]) !== txt(c[k])) ||
+      JSON.stringify(g.registroUIM) !== JSON.stringify(c.registroUIM);
+  }
+  /* Modelo flash do Geral do turno (1ª parte da saída do turno). */
+  function modeloGeralTurno(r, opts) {
+    opts = opts || {};
+    const turno = normalizarReportTurno(r);
+    const postos = expandirPostos([turno]);
+    const geral = geralTurnoDe(turno, opts.ncs);
+    const comum = comumDoTurno(turno);
+    const fake = Object.assign({}, comum, {
+      area: '', planta: '', posto: 'Geral do turno', tipo: 'tubos',
+      resumo: geral.resumo,
+      descricao: 'Postos verificados neste turno: ' +
+        postos.map((p, i) => (i + 1) + '. ' + rotuloPostoSaida(p)).join('; ') + '.',
+      impactos: geral.impactos, ocorrencias: geral.ocorrencias,
+      paradas: geral.paradas, seguranca: geral.seguranca,
+      pendencias: geral.pendencias, registroUIM: geral.registroUIM,
+      tubos: [], recebimentos: [], parametros: [], materiasPrimas: [],
+      inspetores: [], instrumentos: [], fotos: [], secoesOcultas: []
+    });
+    const m = flashModel(fake, { completo: opts.completo, ncs: [] });
+    m.geralTurno = true;
+    m.resumoTitulo = 'RESUMO DO TURNO';
+    m.descricaoTitulo = 'POSTOS VERIFICADOS NESTE TURNO';
+    m.campos = m.campos.filter(([rotulo]) => !/^(Planta|Posto)/.test(rotulo));
+    const idxDe = m.campos.findIndex(([rotulo]) => rotulo === 'De:');
+    m.campos.splice(idxDe + 1, 0,
+      ['Postos verificados:', postos.map(rotuloPostoSaida).join('; ')]);
+    m.verificacoes = null;
+    m.ocorrencias = bullets(geral.ocorrencias);
+    m.ncsGerais = bullets(geral.ncs);
+    if (m.ncsGerais.length && !/sem não conformidades/i.test(geral.ncs))
+      m.ocorrencias = m.ocorrencias.concat(m.ncsGerais);
+    return m;
+  }
+  /* Texto do Geral p/ e-mail/WhatsApp do turno. */
+  function textoGeralTurno(r, whatsapp, ncs) {
+    const turno = normalizarReportTurno(r);
+    const postos = expandirPostos([turno]);
+    const geral = geralTurnoDe(turno, ncs);
+    const b = whatsapp ? '*' : '', L = [];
+    L.push(b + 'Geral do turno' + b + ' — ' + (turno.data || '') + ' — ' + turnoLabel(turno));
+    L.push(b + 'Postos verificados neste turno (' + postos.length + '):' + b + ' ' +
+      postos.map(rotuloPostoSaida).join(', '));
+    const sec = (titulo, texto) => { if (txt(texto)) L.push('', b + titulo + b, txt(texto)); };
+    sec('Resumo do turno', geral.resumo);
+    sec('Ocorrências', geral.ocorrencias);
+    sec('Não conformidades', geral.ncs);
+    sec('Impactos', geral.impactos);
+    sec('Paradas', geral.paradas);
+    sec('Segurança', geral.seguranca);
+    sec('Pendências (passagem de turno)', geral.pendencias);
+    const uim = registroUIMInfo({ registroUIM: geral.registroUIM });
+    sec('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
+    if (uim.descricao) sec('Descrição p/ UIM', uim.descricao);
+    return L.join('\n');
+  }
+
+
+  return { CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
 });

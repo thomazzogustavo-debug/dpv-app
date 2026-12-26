@@ -329,7 +329,7 @@
         return;
       }
       if (m.resumo) {
-        secao('1', 'RESUMO', CORES.navy);
+        secao('1', m.resumoTitulo || 'RESUMO', CORES.navy);
         paragrafo(m.resumo, { justify:true, after:6 });
       }
       if (m.materiaPrima.length) {
@@ -443,7 +443,7 @@
           paragrafo('Instrumentos: ' + m.instrumentos.join('; ') + '.', { after:6 });
       }
       if (m.descricao.length) {
-        secao('3', 'DESCRIÇÃO DO POSTO', CORES.navy);
+        secao('3', m.descricaoTitulo || 'DESCRIÇÃO DO POSTO', CORES.navy);
         m.descricao.forEach(linha => paragrafo(linha, { justify:true, after:3 }));
         y += 4;
       }

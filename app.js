@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v39 · 26/12/2026';
+const APP_VERSION = 'v40 · 26/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -268,7 +268,7 @@ function prepararPostoDraft(postoR, comum) {
 }
 function novoTurnoDraft() {
   const postoR = novoDraft();
-  turnoDraft = { id: uid(), tipoRegistro: 'turno', ativo: 0, postos: [postoR] };
+  turnoDraft = { id: uid(), tipoRegistro: 'turno', ativo: 0, postos: [postoR], geralTurno: null };
   C.CAMPOS_TURNO.forEach(k => { turnoDraft[k] = postoR[k]; });
   draft = postoR;
   return turnoDraft;
@@ -280,6 +280,7 @@ function adotarRascunho(rascunho) {
   turnoDraft.postos = turnoDraft.postos.map(p => prepararPostoDraft(p, comum));
   if (!turnoDraft.postos.length) turnoDraft.postos = [prepararPostoDraft(novoDraft(), comum)];
   turnoDraft.ativo = Math.min(Math.max(0, turnoDraft.ativo || 0), turnoDraft.postos.length - 1);
+  turnoDraft.geralTurno = C.normalizarGeralTurno(turnoDraft.geralTurno);
   draft = turnoDraft.postos[turnoDraft.ativo];
   return turnoDraft;
 }
@@ -512,6 +513,69 @@ function ncsDoReport(r) {
   return (db && db.ncs || []).filter(nc => nc.data === r.data &&
     nc.planta === r.planta && nc.posto === r.posto);
 }
+/* NCs de todos os postos do turno (vínculo direto ou data+planta+posto). */
+function ncsDoTurno(turno) {
+  const postos = C.expandirPostos([turno]);
+  const vistos = new Set(), out = [];
+  (db && db.ncs || []).forEach(nc => {
+    const doTurno = (nc.turnoId && turno && nc.turnoId === turno.id) ||
+      postos.some(p => nc.data === p.data && nc.planta === p.planta && nc.posto === p.posto);
+    const chave = nc.id || nc.numero || JSON.stringify(nc);
+    if (doTurno && !vistos.has(chave)) { vistos.add(chave); out.push(nc); }
+  });
+  return out;
+}
+/* Geral vigente do rascunho: editado prevalece; senão compila dos postos. */
+function geralDoDraft() {
+  const turno = turnoDoDraft();
+  return C.geralTurnoDe(turno, ncsDoTurno(turno));
+}
+function campoGeral(k, label) {
+  const geral = geralDoDraft();
+  const preset = C.SEM_NO_TURNO[k], rotuloPreset = (C.BOTOES_SEM_NO_TURNO || {})[k];
+  const descricao = C.DESCRICOES_CAMPOS[k];
+  return '<label>' + label + (descricao ? '<span class="campo-desc">' + esc(descricao) + '</span>' : '') +
+    '<textarea id="g-' + k + '" data-geral-campo="' + k + '">' + esc(geral[k]) + '</textarea>' +
+    (preset ? '<button type="button" class="preset-sem" data-preset-geral="' + k +
+      '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') + '</label>';
+}
+/* v40 híbrido: seção Geral do turno, compilada dos postos e editável. */
+function geralTurnoCard(numero) {
+  const geral = geralDoDraft();
+  const reg = geral.registroUIM;
+  return '<div class="card geral-turno"><h2>' + numero + ' · Geral do turno</h2>' +
+  '<p class="hint">Compilado automaticamente do que foi registrado em <b>todos os postos</b> deste turno ' +
+  '(resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e não conformidades). ' +
+  'Você pode <b>editar</b> aqui sem apagar o detalhe de nenhum posto. ' +
+  (geral.editado ? '<b>Você editou o Geral</b> — recompilar pede confirmação antes de substituir. '
+                 : 'Enquanto não editar, ele acompanha os lançamentos dos postos. ') +
+  'A saída do turno abre com este Geral e depois traz o bloco de cada posto; o report individual continua só com o posto.</p>' +
+  '<div class="grid">' +
+  campoGeral('resumo', 'Resumo do turno') + campoGeral('ocorrencias', 'Ocorrências do turno') +
+  campoGeral('ncs', 'Não conformidades do turno') + campoGeral('impactos', 'Impactos') +
+  campoGeral('paradas', 'Paradas') + campoGeral('seguranca', 'Segurança') +
+  campoGeral('pendencias', 'Pendências (passagem de turno)') + '</div>' +
+  '<div class="grid"><label>Situação do Registro no UIM (turno)<select id="g-uim-status" data-geral-uim="status">' +
+  '<option value="">Selecionar…</option>' +
+  C.REGISTRO_UIM_OPCOES.map(o => '<option value="' + o.id + '"' +
+    (reg.status === o.id ? ' selected' : '') + '>' + o.nome + '</option>').join('') + '</select></label>' +
+  '<label>Observação do UIM (turno)<input id="g-uim-observacao" data-geral-uim="observacao" value="' +
+  esc(reg.observacao) + '" placeholder="' + (reg.status === 'nao_registrado'
+    ? 'Por que não foi registrado no UIM?' : 'Algo relevante sobre o registro') + '"></label></div>' +
+  '<label>Descrição p/ UIM (turno)<textarea id="g-uim-descricao" data-geral-uim="descricao">' +
+  esc(reg.descricao) + '</textarea></label>' +
+  '<div class="row"><button type="button" class="act" id="btn-compilar-geral">Gerar/atualizar compilação do turno</button></div></div>';
+}
+/* Captura o Geral exibido como edição manual (preserva o resto compilado). */
+function capturarGeralEditado() {
+  const geral = geralDoDraft();
+  document.querySelectorAll('[data-geral-campo]').forEach(ta => { geral[ta.dataset.geralCampo] = ta.value; });
+  document.querySelectorAll('[data-geral-uim]').forEach(el => { geral.registroUIM[el.dataset.geralUim] = el.value; });
+  geral.editado = true;
+  turnoDraft.geralTurno = geral;
+  persistDraft();
+  return geral;
+}
 const TOM_CSS = { verde:'#006633', vermelho:'#c1270b', marrom:'#8a5a00',
   cinza:'#52677a', preto:'#333', roxo:'#660066', teal:'#006b6b' };
 function iconeHtml(status) {
@@ -543,7 +607,7 @@ function relatorioHtml(r, completo) {
   if (m.status.length) h += '<div class="flash-status">' + m.status.map(s =>
     '<div style="border-top-color:' + TOM_CSS[s.tom] + '"><span>' + esc(s.rotulo) + '</span>' +
     '<b style="color:' + TOM_CSS[s.tom] + '">' + esc(s.valor) + '</b></div>').join('') + '</div>';
-  if (m.resumo) h += secaoFlash('1', 'RESUMO', '#0b3d66',
+  if (m.resumo) h += secaoFlash('1', m.resumoTitulo || 'RESUMO', '#0b3d66',
     '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
   if (m.materiaPrima.length) h += secaoFlash('1B', 'MATÉRIA-PRIMA', '#006b6b',
     '<table class="flash-tabela"><thead><tr><th>Tipo</th><th>Lote</th><th>Fabricante</th><th>Escopo</th></tr></thead><tbody>' +
@@ -608,7 +672,7 @@ function relatorioHtml(r, completo) {
     'INSPETORES E INSTRUMENTOS DO POSTO', '#006b6b',
     (m.inspetores.length ? '<p>Inspetores: ' + esc(m.inspetores.join(', ')) + '.</p>' : '') +
     (m.instrumentos.length ? '<p>Instrumentos: ' + esc(m.instrumentos.join('; ')) + '.</p>' : ''));
-  if (m.descricao.length) h += secaoFlash('3', 'DESCRIÇÃO DO POSTO', '#0b3d66',
+  if (m.descricao.length) h += secaoFlash('3', m.descricaoTitulo || 'DESCRIÇÃO DO POSTO', '#0b3d66',
     m.descricao.map(l => '<p class="flash-justificado">' + esc(l) + '</p>').join(''));
   h += secaoFlash('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
   h += secaoFlash('5', 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
@@ -647,7 +711,7 @@ function secaoFinalHtml() {
   '<div class="final-acoes"><button class="act" id="btn-salvar">Salvar report do turno</button></div>' +
   '<p class="hint">Salvar guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise.</p>' +
   '<div class="saida-bloco"><h3>Report do turno — todos os postos</h3>' +
-  '<p class="hint">Um flash report só, com os ' + lista.length + ' posto(s) deste turno, sem repetir data/turno/verificador/projeto.</p>' +
+  '<p class="hint">Abre com o <b>Geral do turno</b> compilado e depois traz o bloco detalhado de cada um dos ' + lista.length + ' posto(s), sem repetir data/turno/verificador/projeto.</p>' +
   '<div class="final-acoes">' +
   '<button class="alt" id="btn-pdf">PDF do turno</button>' +
   '<button class="ghost" id="btn-email">Copiar e-mail do turno</button>' +
@@ -918,6 +982,7 @@ function renderMontar() {
 
   (vis.fotos ? secaoCard('fotos', num(), 'Evidências — Fotos (até 12)', fotosCard()) : '') +
 
+  geralTurnoCard(num()) +
   secaoCard('salvar', num(), 'Salvar e enviar o turno', secaoFinalHtml());
   bindMontar();
 }
@@ -1325,11 +1390,33 @@ function bindMontar() {
       for (const k in map) if (b.dataset[k] !== undefined) { tocarSecao(secMap[k]); draft[map[k]].splice(+b.dataset[k], 1); }
       refresh();
     }));
+  document.querySelectorAll('[data-geral-campo],[data-geral-uim]').forEach(el =>
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => capturarGeralEditado()));
+  document.querySelectorAll('[data-preset-geral]').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault();
+    const k = b.dataset.presetGeral, ta = $('#g-' + k); if (!ta) return;
+    const r = C.aplicarSemNoTurno(ta.value, k); if (!r) return;
+    if (r.acao === 'ja-tem') return toast('Já está preenchido assim.');
+    if (r.acao === 'acrescentar' && !confirm('Já há texto neste campo do Geral. Acrescentar “' + C.SEM_NO_TURNO[k] + '” sem apagar o que foi escrito?')) return;
+    ta.value = r.texto; capturarGeralEditado(); ta.focus();
+    toast('Preset aplicado no Geral do turno.');
+  }));
+  on('#btn-compilar-geral', 'click', () => {
+    const turno = turnoDoDraft();
+    const compilado = C.compilarGeralTurno(turno, ncsDoTurno(turno));
+    if (C.precisaConfirmarCompilacao(turnoDraft.geralTurno, compilado) &&
+        !confirm('Você editou o Geral do turno. Gerar a compilação de novo substitui suas edições do Geral (o detalhe dos postos não muda). Continuar?')) return;
+    turnoDraft.geralTurno = compilado;
+    persistDraft(); renderMontar();
+    toast('Geral do turno compilado de todos os postos.');
+  });
   on('#btn-salvar', 'click', salvarReport);
-  on('#btn-email', 'click', () => copiarEmail(reportsConsolidados('todos')));
-  on('#btn-whats', 'click', () => copiar(C.consolidatedText(reportsConsolidados('todos'), true), 'WhatsApp do turno (todos os postos) copiado.'));
-  on('#btn-pdf-leve', 'click', () => imprimir(reportsConsolidados('todos'), false, 'turno'));
-  on('#btn-pdf', 'click', () => imprimir(reportsConsolidados('todos'), true, 'turno'));
+  on('#btn-email', 'click', () => { const t = turnoDoDraft(); copiarEmail(t, { ncs: ncsDoTurno(t), geral: true }); });
+  on('#btn-whats', 'click', () => { const t = turnoDoDraft();
+    copiar(C.consolidatedText(t, true, { ncs: ncsDoTurno(t), geral: true }),
+      'WhatsApp do turno (Geral + todos os postos) copiado.'); });
+  on('#btn-pdf-leve', 'click', () => imprimir(turnoDoDraft(), false, 'turno'));
+  on('#btn-pdf', 'click', () => imprimir(turnoDoDraft(), true, 'turno'));
   on('#btn-email-individual', 'click', () => copiarEmail(reportsConsolidados(postoIndividualSelecionado())));
   on('#btn-whats-individual', 'click', () => copiar(C.consolidatedText(reportsConsolidados(postoIndividualSelecionado()), true), 'WhatsApp individual do posto copiado.'));
   on('#btn-pdf-leve-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), false, 'individual'));
@@ -1415,8 +1502,8 @@ function copiar(texto, msg) {
 }
 function fallbackCopy(texto, msg) { const ta = document.createElement('textarea'); ta.value = texto; document.body.appendChild(ta);
   ta.select(); try { document.execCommand('copy'); toast(msg); } catch (e) { toast('Não consegui copiar automaticamente.'); } ta.remove(); }
-function copiarEmail(lista) {
-  const html = C.emailHtml(lista), texto = C.consolidatedText(lista, false);
+function copiarEmail(lista, opts) {
+  const html = C.emailHtml(lista, opts), texto = C.consolidatedText(lista, false, opts);
   if (navigator.clipboard && window.ClipboardItem && navigator.clipboard.write) {
     navigator.clipboard.write([new ClipboardItem({
       'text/html': new Blob([html], { type: 'text/html' }),
@@ -1442,6 +1529,7 @@ function fotoParaJpeg(src) {
   });
 }
 async function imprimir(rs, completo, escopo) {
+  const turnoObj = (rs && !Array.isArray(rs) && C.ehReportTurno(rs)) ? rs : null;
   const lista = C.expandirPostos((Array.isArray(rs) ? rs : [rs]).filter(Boolean));
   if (!lista.length) return;
   try {
@@ -1454,8 +1542,11 @@ async function imprimir(rs, completo, escopo) {
           src: await fotoParaJpeg(fotoSrc(f)), legenda: fotoLegenda(f) })));
       preparados.push(copia);
     }
-    const modelos = preparados.map(r =>
-      C.flashModel(r, { completo, ncs: ncsDoReport(r) }));
+    const modelos = (escopo === 'turno' && turnoObj)
+      ? C.modelosFlashTurno(C.montarReportTurno(turnoObj, preparados),
+          { completo, selecao: 'todos', geral: true,
+            ncs: ncsDoTurno(turnoObj), ncsDoPosto: r => ncsDoReport(r) })
+      : preparados.map(r => C.flashModel(r, { completo, ncs: ncsDoReport(r) }));
     const bytes = window.DPVPdf.buildPdf(modelos);
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const nome = 'flash-report-' + (lista[0].data || 'sem-data') + '-' +
@@ -1478,7 +1569,9 @@ async function imprimir(rs, completo, escopo) {
     toast('PDF gerado: ' + nome);
   } catch (e) {
     /* reserva: impressão do navegador com a mesma folha do relatório */
-    $('#printArea').innerHTML = lista.map(r => relatorioHtml(r, completo)).join('');
+    $('#printArea').innerHTML = ((escopo === 'turno' && turnoObj)
+      ? '<pre class="email">' + esc(C.textoGeralTurno(turnoObj, false, ncsDoTurno(turnoObj))) + '</pre>' : '') +
+      lista.map(r => relatorioHtml(r, completo)).join('');
     window.print();
   }
 }
@@ -1996,11 +2089,13 @@ function bindReportCards(el) {
       const individual = b.dataset.saida.endsWith('-individual');
       const lista = C.selecionarPostosSaida(r, individual ? (sel ? sel.value : '0') : 'todos');
       const escopo = individual ? 'individual' : 'turno';
-      if (b.dataset.saida.startsWith('pdf-leve')) imprimir(lista, false, escopo);
-      else if (b.dataset.saida.startsWith('pdf')) imprimir(lista, true, escopo);
-      else if (b.dataset.saida.startsWith('email')) copiarEmail(lista);
-      else copiar(C.consolidatedText(lista, true),
-        individual ? 'WhatsApp individual do posto copiado.' : 'WhatsApp do turno (todos os postos) copiado.');
+      if (b.dataset.saida.startsWith('pdf-leve')) imprimir(individual ? lista : r, false, escopo);
+      else if (b.dataset.saida.startsWith('pdf')) imprimir(individual ? lista : r, true, escopo);
+      else if (b.dataset.saida.startsWith('email'))
+        copiarEmail(individual ? lista : r, individual ? undefined : { ncs: ncsDoTurno(r), geral: true });
+      else copiar(individual ? C.consolidatedText(lista, true)
+          : C.consolidatedText(r, true, { ncs: ncsDoTurno(r), geral: true }),
+        individual ? 'WhatsApp individual do posto copiado.' : 'WhatsApp do turno (Geral + todos os postos) copiado.');
     });
   });
   el.querySelectorAll('[data-editar-report]').forEach(b => b.onclick = () => {
@@ -2412,6 +2507,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v37</b> — Plantas/locais editáveis em todas as áreas: adicionar, renomear e remover (com confirmação e aviso dos postos), sem apagar reports antigos; estrutura oficial acompanha.</li>' +
     '<li><b>26/12/2026 · v38</b> — Report do turno com vários postos: o verificador adiciona, duplica, remove e troca de posto no mesmo turno; PDF/e-mail/WhatsApp consolidados por posto e reports antigos migrados como turno de um posto.</li>' +
     '<li><b>26/12/2026 · v39</b> — Duas opções de saída em PDF/e-mail/WhatsApp: report do turno com todos os postos ou report individual do posto escolhido, no Montar report e no Histórico.</li>' +
+    '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
     '<p class="direitos"><b>Direitos autorais:</b> © Gustavo Thomazzo Garcia — todos os direitos reservados. ' +
