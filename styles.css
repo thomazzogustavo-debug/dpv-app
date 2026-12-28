@@ -334,3 +334,9 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
 .check-previa-linha,.faixa-linha{flex-wrap:wrap}
 .faixa-linha{padding:9px 0;border-bottom:1px dashed var(--line)}
 @media (max-width:480px){.faixa-campo{flex-basis:68px}}
+
+/* v43: botão Salvar faixas + confirmação */
+.faixas-salvar{margin-top:14px;display:flex;flex-direction:column;gap:10px}
+.faixas-salvar-btn{width:100%;min-height:58px;font-size:17px}
+.faixas-salvar-btn:disabled{opacity:.45;cursor:not-allowed}
+.faixas-confirmacao{margin:0;background:#e9f7ee;border:1.5px solid var(--verde);color:#00551f;border-radius:10px;padding:11px 13px;font-size:15px;font-weight:700;line-height:1.45}

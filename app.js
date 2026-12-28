@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v42 · 28/12/2026';
+const APP_VERSION = 'v43 · 28/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -62,7 +62,8 @@ function load() {
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
 let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
-    checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null;
+    checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
+    faixasSalvasMsg = '';
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -2412,10 +2413,53 @@ function faixasCardHtml() {
     'Ao digitar o valor, fora da faixa acende <b>alerta</b> e sugere Não conforme — ' +
     'quem decide continua sendo o verificador, e nada trava. Em branco = sem validação naquele lado. ' +
     'Nas 12 medições, qualquer ponto fora alerta mostrando menor/maior/média. ' +
-    'O <b>Delta T</b> já nasce com mínimo de 3 °C. Salva ao sair do campo.</p>' +
+    'O <b>Delta T</b> já nasce com mínimo de 3 °C. Salva automaticamente ao sair do campo — ou toque em <b>Salvar faixas</b> abaixo para confirmar tudo de uma vez.</p>' +
     '<label>Posto / atividade<select id="faixa-posto">' +
     (opcoes || '<option value="">— cadastre um posto primeiro —</option>') + '</select></label>' +
-    linhas + '</div>';
+    linhas +
+    '<div class="faixas-salvar"><button type="button" class="act faixas-salvar-btn" id="faixas-salvar"' +
+    (destino && destino.posto.itens.length ? '' : ' disabled') + '>✓ Salvar faixas</button>' +
+    (faixasSalvasMsg ? '<p class="faixas-confirmacao" role="status">' + esc(faixasSalvasMsg) + '</p>' : '') +
+    '</div></div>';
+}
+
+/* v43: botão Salvar faixas — confirmação clara, sem tirar o autosave.
+   Lê todos os campos da tela (inclusive o que ainda não saiu do foco),
+   valida tudo e só então grava; erro não grava nada. */
+function salvarFaixasDaTela(el) {
+  const destino = postoFaixaSelecionado();
+  if (!destino) { toast('Escolha um posto para salvar as faixas.'); return; }
+  const novos = destino.posto.itens.map((it, i) => {
+    const inpMin = el.querySelector('[data-faixa-min="' + i + '"]');
+    const inpMax = el.querySelector('[data-faixa-max="' + i + '"]');
+    return { min: inpMin ? inpMin.value.trim() : (it.faixaMin || ''),
+             max: inpMax ? inpMax.value.trim() : (it.faixaMax || '') };
+  });
+  for (let i = 0; i < novos.length; i++) {
+    const nome = C.nomeItemAtual(destino.posto.itens[i].nome);
+    for (const v of [novos[i].min, novos[i].max])
+      if (v && C.parseNumero(v) === null) {
+        toast('Faixa de ' + nome + ' precisa ser número (ex.: 10 ou 10,5). Nada foi salvo.');
+        return;
+      }
+    const mn = novos[i].min ? C.parseNumero(novos[i].min) : null;
+    const mx = novos[i].max ? C.parseNumero(novos[i].max) : null;
+    if (mn !== null && mx !== null && mn > mx) {
+      toast('Em ' + nome + ', o mínimo não pode ser maior que o máximo. Nada foi salvo.');
+      return;
+    }
+  }
+  destino.posto.itens.forEach((it, i) => {
+    if (novos[i].min) it.faixaMin = novos[i].min; else delete it.faixaMin;
+    if (novos[i].max) it.faixaMax = novos[i].max; else delete it.faixaMax;
+  });
+  save(); sincronizarParametros(); renderMontar();
+  const hora = new Date().toLocaleTimeString('pt-BR',
+    { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+  faixasSalvasMsg = '✓ Faixas salvas neste aparelho — ' + destino.planta.nome +
+    ' · ' + destino.posto.nome + ', às ' + hora + '.';
+  renderCadastros();
+  toast('Faixas salvas em ' + destino.posto.nome + '.');
 }
 /* ---------- Cadastros ---------- */
 function renderCadastros() {
@@ -2518,8 +2562,16 @@ function renderCadastros() {
   if (faixaSel) faixaSel.onchange = e => {
     const [areaId, plantaId, postoId] = e.target.value.split('|').map(decodeURIComponent);
     faixaDestino = { areaId, plantaId, postoId };
+    faixasSalvasMsg = '';
     renderCadastros();
   };
+  const btnSalvarFaixas = $('#faixas-salvar');
+  if (btnSalvarFaixas) {
+    /* pointerdown sem tirar o foco: senão o autosave (change) redesenha a
+       tela antes do clique e o botão some debaixo do dedo */
+    btnSalvarFaixas.addEventListener('pointerdown', e => e.preventDefault());
+    btnSalvarFaixas.onclick = () => salvarFaixasDaTela(el);
+  }
   el.querySelectorAll('[data-faixa-min],[data-faixa-max]').forEach(inp =>
     inp.addEventListener('change', () => {
       const destino = postoFaixaSelecionado(); if (!destino) return;
@@ -2540,7 +2592,10 @@ function renderCadastros() {
         toast('Mínimo não pode ser maior que o máximo.');
         renderCadastros(); return;
       }
-      save(); sincronizarParametros(); renderMontar(); renderCadastros();
+      save(); sincronizarParametros(); renderMontar();
+      faixasSalvasMsg = '✓ Faixas salvas neste aparelho — ' + destino.planta.nome +
+        ' · ' + destino.posto.nome + '.';
+      renderCadastros();
       toast('Faixa de ' + C.nomeItemAtual(it.nome) + ' salva em ' + destino.posto.nome +
         (C.textoFaixa(it) ? ' (' + C.textoFaixa(it) + ').' : ' (sem validação).'));
     }));
@@ -2722,6 +2777,7 @@ function renderSobre() {
     '<li><b>26/12/2026 · v39</b> — Duas opções de saída em PDF/e-mail/WhatsApp: report do turno com todos os postos ou report individual do posto escolhido, no Montar report e no Histórico.</li>' +
     '<li><b>28/12/2026 · v41</b> — OCTG definida (Fábrica 06, SCON 1 e SCON 2); no Rev. 06, Espessura do Adesivo, do Primer e do Revestimento Total com 12 medições e menor/maior/média automáticos; Ponto de Orvalho calculado da Temperatura Ambiente e da URA.</li>' +
     '<li><b>28/12/2026 · v42</b> — Delta T automático (temperatura do tubo/superfície menos o Ponto de Orvalho, mínimo 3 °C) e validação de faixa mínimo/máximo em todas as inspeções de todos os postos: fora da faixa acende alerta e sugere Não conforme, sem decidir nem travar.</li>' +
+    '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
