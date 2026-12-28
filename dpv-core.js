@@ -590,26 +590,32 @@
     n.trocasLote = n.historicoLotes.length - 1;
     return { ok: true, materia: n };
   }
-  /* v53: saída simples da matéria-prima — Produto | Lote | Fabricante |
-     Data e hora | Troca. A linha principal é o lote inicial; trocas ficam
-     só na coluna Troca. Posto só aparece quando a MP é específica dele. */
+  /* v56: saída simples da matéria-prima — Produto | Lote | Fabricante |
+     Data e hora, SEM coluna Troca. A linha principal é o lote inicial;
+     cada troca entra como linha nova logo abaixo do produto, só quando
+     houver: "↳ trocou em dd/mm/aaaa às HH:MM para lote Y". Posto só
+     aparece quando a MP é específica dele. */
   const quandoSaidaLote = x => x && x.dataHora ? fmtDataHora(x.dataHora)
     : (x && x.hora ? x.hora : '');
+  const quandoTrocaLote = x => {
+    if (x && x.dataHora) { const f = fmtDataHora(x.dataHora).split(' ');
+      return 'em ' + f[0] + ' às ' + f[1]; }
+    return x && x.hora ? 'às ' + x.hora : '';
+  };
   function materiaPrimaSaida(m0, postoNome) {
     const m = normalizarMateriaPrima(m0), hist = m.historicoLotes;
     const inicial = hist[0] || { lote: txt(m.lote), fabricante: txt(m.fabricante),
       dataHora: m.dataHoraInicio, hora: m.horaInicio };
-    const troca = hist.slice(1).map(x => {
-      const partes = ['Lote ' + (x.lote || '—')];
-      if (txt(x.fabricante) && txt(x.fabricante) !== txt(inicial.fabricante))
-        partes.push(txt(x.fabricante));
-      if (quandoSaidaLote(x)) partes.push(quandoSaidaLote(x));
-      return partes.join(' · ');
-    }).join('\n');
+    const trocas = hist.slice(1).map(x => '↳ trocou' +
+      (quandoTrocaLote(x) ? ' ' + quandoTrocaLote(x) : '') +
+      ' para lote ' + (x.lote || '—') +
+      (txt(x.fabricante) && txt(x.fabricante) !== txt(inicial.fabricante)
+        ? ' (' + txt(x.fabricante) + ')' : ''));
     const especificaPosto = m.escopo === 'posto';
     return { produto: txt(m.tipo), lote: txt(inicial.lote) || txt(m.lote),
       loteAtual: txt(m.lote), fabricante: txt(inicial.fabricante) || txt(m.fabricante),
-      dataHora: quandoSaidaLote(inicial), troca, trocasLote: m.trocasLote,
+      dataHora: quandoSaidaLote(inicial), trocas, troca: trocas.join('\n'),
+      trocasLote: m.trocasLote,
       especificaPosto, posto: especificaPosto ? txt(postoNome) : '', obs: txt(m.obs) };
   }
   function materiasPrimasSaida(r) {
@@ -682,7 +688,7 @@
       resumo = mp.length ? plural(mp.length, 'matéria-prima', 'matérias-primas') + ': ' +
         mp.map(m0 => { const m = materiaPrimaSaida(m0, r.posto);
           return [m.produto, m.lote ? 'lote ' + m.lote : '', m.fabricante, m.dataHora,
-            m.troca ? 'troca: ' + m.troca.replace(/\n/g, '; ') : '', m.posto]
+            (m.trocas || []).join('; '), m.posto]
             .filter(Boolean).join(' · '); }).filter(Boolean).join(', ') : '';
     } else if (id === 'inspetores') {
       const lista = r.inspetores || [];
@@ -875,10 +881,11 @@
     const mp = materiasPrimasSaida(r);
     if (mp.length) { const comPosto = mp.some(m => m.especificaPosto);
       L.push('', b + 'Matérias-primas' + b,
-        b + 'Produto | Lote | Fabricante | Data e hora | Troca' + (comPosto ? ' | Posto' : '') + b);
-      mp.forEach(m => L.push('- ' + [m.produto + (m.obs ? ' — ' + m.obs : ''), m.lote,
-        m.fabricante, m.dataHora, m.troca.replace(/\n/g, '; ')]
-        .concat(comPosto ? [m.posto] : []).join(' | '))); }
+        b + 'Produto | Lote | Fabricante | Data e hora' + (comPosto ? ' | Posto' : '') + b);
+      mp.forEach(m => { L.push('- ' + [m.produto + (m.obs ? ' — ' + m.obs : ''), m.lote,
+        m.fabricante, m.dataHora]
+        .concat(comPosto ? [m.posto] : []).join(' | '));
+        (m.trocas || []).forEach(t => L.push('  ' + t)); }); }
     if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length) {
       L.push('', b + 'Inspetores do posto' + b, b + 'Nome | Matrícula' + b);
       r.inspetores.forEach(i => L.push('- ' + txt(i.nome) + ' | ' + txt(i.matricula)));
@@ -935,9 +942,9 @@
       const alertas = calculadas.filter(l => l.foraFaixa)
         .map(l => l.origem + ' — ' + l.nome + ': ' + l.alertaFaixa).join(' | ');
       const mpsCsv = materiasPrimasSaida(r);
-      const rastreabilidade = mpsCsv.map(m => [m.produto, m.lote, m.fabricante,
-        m.dataHora, m.troca ? 'Troca: ' + m.troca.replace(/\n/g, '; ') : '', m.posto]
-        .filter(Boolean).join(' | ')).join(' || ');
+      const rastreabilidade = mpsCsv.map(m => [[m.produto, m.lote, m.fabricante,
+        m.dataHora, m.posto].filter(Boolean).join(' | ')]
+        .concat(m.trocas || []).join(' | ')).join(' || ');
       const trocasCsv = mpsCsv.reduce((a, m) => a + m.trocasLote, 0);
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
         rows.push(base.concat(['', '', '', nomeItemAtual(c.nome), valorExibicao(c), c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1, espessuras, orvalhos, deltas, alertas, rastreabilidade, trocasCsv])));
@@ -1334,8 +1341,11 @@
       const mp = materiasPrimasSaida(r);
       if (mp.length) { const comPosto = mp.some(m => m.especificaPosto);
         H.push('<p style="margin:10px 0 4px"><b>Matérias-primas</b></p>' +
-        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Produto') + th('Lote') + th('Fabricante') + th('Data e hora') + th('Troca') + (comPosto ? th('Posto') : '') + '</tr>' +
-        mp.map(m => '<tr>' + td(m.produto + (m.obs ? ' — ' + m.obs : '')) + td(m.lote) + td(m.fabricante) + td(m.dataHora) + td(m.troca) + (comPosto ? td(m.posto) : '') + '</tr>').join('') + '</table>'); }
+        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Produto') + th('Lote') + th('Fabricante') + th('Data e hora') + (comPosto ? th('Posto') : '') + '</tr>' +
+        mp.map(m => '<tr>' + td(m.produto + (m.obs ? ' — ' + m.obs : '')) + td(m.lote) + td(m.fabricante) + td(m.dataHora) + (comPosto ? td(m.posto) : '') + '</tr>' +
+          (m.trocas || []).map(t => '<tr><td colspan="' + (comPosto ? 5 : 4) +
+            '" style="border:1px solid #d7dee5;padding:6px 8px 6px 22px;color:#52677a;font-style:italic">' +
+            escHtml(t) + '</td></tr>').join('')).join('') + '</table>'); }
       if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
         H.push('<p style="margin:10px 0 4px"><b>Inspetores do posto</b></p>' +
           '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Nome') + th('Matrícula') + '</tr>' +

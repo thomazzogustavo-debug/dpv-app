@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v55 · 28/12/2026';
+const APP_VERSION = 'v56 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -677,12 +677,13 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
     '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
   if (!m.somenteFechamento && m.materiaPrima.length) { const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
     h += secaoFlash(proxSecao(), 'MATÉRIA-PRIMA', '#006b6b',
-    '<table class="flash-tabela"><thead><tr><th>Produto</th><th>Lote</th><th>Fabricante</th><th>Data e hora</th><th>Troca</th>' +
+    '<table class="flash-tabela"><thead><tr><th>Produto</th><th>Lote</th><th>Fabricante</th><th>Data e hora</th>' +
     (comPosto ? '<th>Posto</th>' : '') + '</tr></thead><tbody>' +
     m.materiaPrima.map(mp => '<tr><td>' + esc(mp.produto + (mp.obs ? ' — ' + mp.obs : '')) + '</td><td>' +
-      esc(mp.lote) + '</td><td>' + esc(mp.fabricante) + '</td><td>' + esc(mp.dataHora) + '</td><td>' +
-      esc(mp.troca).replace(/\n/g, '<br>') + '</td>' +
-      (comPosto ? '<td>' + esc(mp.posto) + '</td>' : '') + '</tr>').join('') +
+      esc(mp.lote) + '</td><td>' + esc(mp.fabricante) + '</td><td>' + esc(mp.dataHora) + '</td>' +
+      (comPosto ? '<td>' + esc(mp.posto) + '</td>' : '') + '</tr>' +
+      (mp.trocas || []).map(t => '<tr class="flash-mp-troca"><td colspan="' +
+        (comPosto ? 5 : 4) + '">' + esc(t) + '</td></tr>').join('')).join('') +
     '</tbody></table>'); }
   if (!m.somenteFechamento && m.verificacoes) {
     const v = m.verificacoes;
@@ -1218,8 +1219,8 @@ function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.ma
     (m.especificaPosto ? '<span class="hint">' + esc(m.posto || 'Só neste posto') + '</span>' : '') +
     '<button type="button" class="mp-del" data-delmp="' + i + '" aria-label="Remover matéria-prima">×</button></div>' +
     '<p class="mp-tempo">' + esc([m.lote ? 'Lote ' + m.lote : 'lote não informado',
-      m.fabricante, m.dataHora, m.troca ? 'Troca: ' + m.troca.replace(/\n/g, '; ') : '']
-      .filter(Boolean).join(' · ')) + '</p>' +
+      m.fabricante, m.dataHora].filter(Boolean).join(' · ')) +
+      (m.trocas || []).map(t => '<br>' + esc(t)).join('') + '</p>' +
     '<div class="grid mp-troca"><label>Novo lote<input data-mp-novo-lote="' + i + '" placeholder="Lote que entra"></label>' +
     '<label>Data e hora da troca<input type="datetime-local" data-mp-troca-datahora="' + i + '"></label></div>' +
     '<div class="row"><button type="button" class="ghost" data-trocar-lote="' + i + '">Trocar lote</button></div></div>'; }).join('') ||
@@ -2948,6 +2949,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v56</b> — Matéria-prima sem coluna Troca: tabela Produto, Lote, Fabricante e Data e hora; se o lote trocar, entra uma linha nova logo abaixo do produto com a data/hora e o novo lote, só quando houver troca.</li>' +
     '<li><b>28/12/2026 · v55</b> — PDF do turno sem duplicar: abertura com resumo e postos verificados, detalhe de cada posto com verificações realizadas, matéria-prima, inspetores e instrumentos, e ocorrências, paradas/impactos, segurança, pendências e Registro no UIM uma única vez no final.</li>' +
     '<li><b>28/12/2026 · v54</b> — PDF do turno completo: abre com o Geral do turno e depois traz o bloco detalhado de cada posto verificado — verificações realizadas com matriz e detalhe, matéria-prima, inspetores e instrumentos — inclusive com um posto só. Numeração das seções sequencial, sem pular nem repetir.</li>' +
     '<li><b>28/12/2026 · v53</b> — Matéria-prima simples nas saídas: Produto, Lote, Fabricante, Data e hora e Troca; posto só aparece quando a matéria-prima é específica dele. No Histórico, “salvo neste aparelho” no lugar de sync pendente.</li>' +

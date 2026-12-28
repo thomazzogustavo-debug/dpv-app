@@ -15,7 +15,7 @@
   const CP1252 = { '€':0x80,'‚':0x82,'ƒ':0x83,'„':0x84,'…':0x85,'†':0x86,'‡':0x87,
     'ˆ':0x88,'‰':0x89,'Š':0x8A,'‹':0x8B,'Œ':0x8C,'Ž':0x8E,'‘':0x91,'’':0x92,
     '“':0x93,'”':0x94,'•':0x95,'–':0x96,'—':0x97,'˜':0x98,'™':0x99,'š':0x9A,'⚠':0x21,'Δ':0x44,
-    '›':0x9B,'→':0x3E,'œ':0x9C,'ž':0x9E,'Ÿ':0x9F,'✓':0x76,'✔':0x76,'✗':0x78,'✕':0x78 };
+    '›':0x9B,'→':0x3E,'↳':0x3E,'œ':0x9C,'ž':0x9E,'Ÿ':0x9F,'✓':0x76,'✔':0x76,'✗':0x78,'✕':0x78 };
   const byteOf = ch => CP1252[ch] !== undefined ? CP1252[ch]
     : (ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) <= 255 ? ch.charCodeAt(0) : 0x3F);
   const FONTKEY = { regular:'r', bold:'b', italic:'i', bolditalic:'bi' };
@@ -181,6 +181,16 @@
       desenhaHeader();
       let zebra = 0;
       linhas.forEach((linha, idx) => {
+        if (linha.trocaLinha) {
+          const linhasTroca = wrap(linha.trocaLinha, 'italic', 9.5, CW - 36);
+          const hTroca = Math.max(20, linhasTroca.length * 12 + 9);
+          if (y + hTroca > BOTTOM) { novaPagina(false); desenhaHeader(); }
+          op({ t:'rect', x:MX, y, w:CW, h:hTroca, fill:'#f7fafc' });
+          linhasTroca.forEach((lt, li) =>
+            texto(lt, MX + 22, y + 5 + li * 12, 'italic', 9.5, CORES.cinzaAzul));
+          y += hTroca;
+          return;
+        }
         if (linha.grupo) { zebra = 0;
           if (y + 22 > BOTTOM) { novaPagina(false); desenhaHeader(); }
           op({ t:'rect', x:MX, y, w:CW, h:22, fill:CORES.zebra });
@@ -353,16 +363,23 @@
       if (!m.somenteFechamento && m.materiaPrima.length) {
         secaoNumerada('MATÉRIA-PRIMA', CORES.teal);
         const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
+        /* v56: sem coluna Troca — troca é linha nova abaixo do produto,
+           só quando houver. */
         const colunas = [
-          { rotulo:'Produto', w:comPosto ? 112 : 132 }, { rotulo:'Lote', w:82 },
-          { rotulo:'Fabricante', w:comPosto ? 92 : 112 },
-          { rotulo:'Data e hora', w:82 }, { rotulo:'Troca', w:comPosto ? 104 : CW - 408 }
+          { rotulo:'Produto', w:comPosto ? 132 : 168 }, { rotulo:'Lote', w:96 },
+          { rotulo:'Fabricante', w:comPosto ? 104 : 133 },
+          { rotulo:'Data e hora', w:comPosto ? 88 : CW - 397 }
         ];
-        if (comPosto) colunas.push({ rotulo:'Posto', w:CW - 472 });
-        tabela(colunas, m.materiaPrima.map(mp => ({ celulas: [
-          mp.produto + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.fabricante,
-          mp.dataHora || '', mp.troca || ''
-        ].concat(comPosto ? [mp.posto || ''] : []) })));
+        if (comPosto) colunas.push({ rotulo:'Posto', w:CW - 420 });
+        const linhasMP = [];
+        m.materiaPrima.forEach(mp => {
+          linhasMP.push({ celulas: [
+            mp.produto + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.fabricante,
+            mp.dataHora || ''
+          ].concat(comPosto ? [mp.posto || ''] : []) });
+          (mp.trocas || []).forEach(t => linhasMP.push({ trocaLinha: t }));
+        });
+        tabela(colunas, linhasMP);
       }
       if (!m.somenteFechamento && m.verificacoes) {
         const v = m.verificacoes;

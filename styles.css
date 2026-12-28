@@ -166,6 +166,7 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .flash-tabela th{background:#006b6b;color:#fff;text-align:left;padding:8px 9px;font-size:13px}
 .flash-tabela td{padding:7px 9px;border-bottom:1px solid #dbe4ee;vertical-align:top}
 .flash-tabela tbody tr:nth-child(even) td{background:#eef3f8}
+.flash-tabela tr.flash-mp-troca td{background:#f7fafc;color:#52677a;font-style:italic;padding-left:22px}
 .flash-matriz th{text-align:center;font-size:11px;padding:8px 2px}
 .flash-matriz th:first-child{text-align:left;padding-left:9px}
 .flash-matriz td{border-right:1px solid #dbe4ee}
