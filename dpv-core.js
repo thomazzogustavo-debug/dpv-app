@@ -2323,10 +2323,14 @@
         ncs: typeof opts.ncsDoPosto === 'function' ? opts.ncsDoPosto(postoR)
           : (opts.ncs || [])
       });
-      /* v54: no PDF do turno, cada posto entra como bloco detalhado depois
-         do Geral — inclusive quando o turno tem um posto só. */
+      /* v55: no PDF do turno, cada posto entra como bloco detalhado depois
+         da abertura — inclusive quando o turno tem um posto só. Ocorrências,
+         paradas/impactos, segurança, pendências e UIM não repetem aqui:
+         saem uma única vez no fechamento do turno. */
       if (ehTurno && ehReportTurno(r)) {
         m.detalhePostoTurno = true;
+        m.continuaTurno = true;
+        m.semFechamento = true;
         m.postoIndice = i;
         m.totalPostosTurno = postosSaida.length;
         m.postoNome = txt(postoR.posto) || 'Posto';
@@ -2336,10 +2340,15 @@
       }
       return m;
     });
-    /* v54: saída do turno sempre abre com o Geral e depois traz o bloco
-       detalhado de cada posto; só sai sem Geral se pedirem explicitamente. */
-    if (ehTurno && ehReportTurno(r) && opts.geral !== false)
-      modelos.unshift(modeloGeralTurno(r, { completo: opts.completo, ncs: opts.ncs }));
+    /* v55: saída do turno sem duplicar — abertura (resumo + postos),
+       detalhe de cada posto (verificações/MP/inspetores/fotos) e fechamento
+       único no final (ocorrências/paradas/segurança/pendências/UIM). */
+    if (ehTurno && ehReportTurno(r) && opts.geral !== false) {
+      modelos.unshift(modeloGeralTurno(r, { completo: opts.completo, ncs: opts.ncs,
+        parte: 'abertura' }));
+      modelos.push(modeloGeralTurno(r, { completo: opts.completo, ncs: opts.ncs,
+        parte: 'fechamento' }));
+    }
     /* Assinatura só fecha o documento: no turno, não assina o Geral nem os
        postos intermediários. */
     if (ehTurno && modelos.length > 1)
@@ -2504,9 +2513,28 @@
       inspetores: [], instrumentos: [], fotos: [], secoesOcultas: []
     });
     const m = flashModel(fake, { completo: opts.completo, ncs: [] });
-    m.descricao = ['Postos verificados neste turno: ' +
+    m.descricao = opts.parte === 'fechamento' ? [] :
+      ['Postos verificados neste turno: ' +
       postos.map((p, i) => (i + 1) + '. ' + rotuloPostoSaida(p)).join('; ') + '.'];
     m.geralTurno = true;
+    /* v55: o Geral vira duas partes no PDF do turno — abertura só com
+       resumo/postos e fechamento só com ocorrências/paradas/segurança/
+       pendências/UIM, para nada sair duplicado com o detalhe dos postos. */
+    if (opts.parte === 'abertura') {
+      m.aberturaTurno = true;
+      m.semFechamento = true;
+    } else if (opts.parte === 'fechamento') {
+      m.fechamentoTurno = true;
+      m.continuaTurno = true;
+      m.somenteFechamento = true;
+      m.resumo = '';
+      m.descricao = [];
+      m.materiaPrima = [];
+      m.inspetores = [];
+      m.instrumentos = [];
+      m.fotos = [];
+      m.fotosTotal = 0;
+    }
     m.resumoTitulo = 'RESUMO DO TURNO';
     m.descricaoTitulo = 'POSTOS VERIFICADOS NESTE TURNO';
     m.campos = m.campos.filter(([rotulo]) => !/^(Planta|Posto)/.test(rotulo));

@@ -252,7 +252,7 @@
       /* v54: bloco detalhado do posto segue no mesmo documento, logo depois
          do Geral — sem repetir cabeçalho/quadro/cartões nem deixar página
          quase vazia entre o Geral e o detalhe. */
-      const continuaTurno = indiceModelo > 0 && !!m.detalhePostoTurno;
+      const continuaTurno = indiceModelo > 0 && !!(m.detalhePostoTurno || m.continuaTurno);
       if (!continuaTurno) novaPagina(true);
       /* quadro inicial */
       if (!continuaTurno) {
@@ -337,7 +337,7 @@
         }
         return;
       }
-      if (m.resumo) {
+      if (!m.somenteFechamento && m.resumo) {
         if (m.detalhePostoTurno) {
           secaoNumerada('DETALHE DO POSTO ' + ((m.postoIndice || 0) + 1) + ' DE ' +
             (m.totalPostosTurno || 1) + ' — ' + String(m.postoNome || 'POSTO').toUpperCase(),
@@ -350,7 +350,7 @@
         secaoNumerada(m.resumoTitulo || 'RESUMO', CORES.navy);
         paragrafo(m.resumo, { justify:true, after:6 });
       }
-      if (m.materiaPrima.length) {
+      if (!m.somenteFechamento && m.materiaPrima.length) {
         secaoNumerada('MATÉRIA-PRIMA', CORES.teal);
         const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
         const colunas = [
@@ -364,7 +364,7 @@
           mp.dataHora || '', mp.troca || ''
         ].concat(comPosto ? [mp.posto || ''] : []) })));
       }
-      if (m.verificacoes) {
+      if (!m.somenteFechamento && m.verificacoes) {
         const v = m.verificacoes;
         secaoNumerada('VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
           CORES.teal, v.itens.length ? 150 : 30);
@@ -475,7 +475,7 @@
             { headerCor: CORES.navy });
         }
       }
-      if ((m.inspetores || []).length || (m.instrumentos || []).length) {
+      if (!m.somenteFechamento && ((m.inspetores || []).length || (m.instrumentos || []).length)) {
         secaoNumerada('INSPETORES E INSTRUMENTOS DO POSTO', CORES.teal);
         if ((m.inspetores || []).length) {
           texto('INSPETORES', MX, y + 2, 'bold', 11.5, CORES.navy); y += 22;
@@ -502,11 +502,14 @@
             { headerCor: CORES.teal });
         }
       }
-      if (m.descricao.length) {
+      if (!m.somenteFechamento && m.descricao.length) {
         secaoNumerada(m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', CORES.navy);
         m.descricao.forEach(linha => paragrafo(linha, { justify:true, after:3 }));
         y += 4;
       }
+      /* v55: fechamento uma única vez no PDF do turno (abertura e detalhe
+         dos postos vêm com semFechamento). */
+      if (!m.semFechamento) {
       secaoNumerada('OCORRÊNCIAS / NÃO CONFORMIDADES', CORES.vermelho);
       bullets(m.ocorrencias, CORES.vermelho);
       secaoNumerada('PARADAS E IMPACTOS', CORES.laranja);
@@ -515,7 +518,8 @@
       bullets(m.seguranca, CORES.verdeEscuro);
       secaoNumerada('PENDÊNCIAS / PASSAGEM DE TURNO', CORES.roxo);
       bullets(m.pendencias.length ? m.pendencias : ['Sem pendências.'], CORES.roxo);
-      if (m.uimDetalhe) {
+      }
+      if (!m.semFechamento && m.uimDetalhe) {
         secaoNumerada('REGISTRO NO UIM', CORES.azul);
         const corUIM = tomCor(m.uimTom);
         const simboloUIM = m.uimStatus === 'registrado' ? '✓'

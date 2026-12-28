@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v54 · 28/12/2026';
+const APP_VERSION = 'v55 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -652,7 +652,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
      Geral do turno e o bloco detalhado de cada posto. */
   const contador = contadorSecoes || { n: 1 };
   const proxSecao = () => String(contador.n++);
-  const continuaTurno = !!m.detalhePostoTurno && contador.n > 1;
+  const continuaTurno = !!(m.detalhePostoTurno || m.continuaTurno) && contador.n > 1;
   let h = '<article class="flash-sheet' + (continuaTurno ? ' flash-detalhe-turno' : '') + '">' +
     (continuaTurno ? '' : '<div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
     '<div class="flash-head"><div><div class="flash-titulo">FLASH REPORT</div>' +
@@ -673,9 +673,9 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
       (m.shiftLeader ? ' · Shift Leader: ' + m.shiftLeader : '') +
       ' — verificações realizadas (matriz e detalhe), matéria-prima, ' +
       'inspetores e instrumentos deste posto.') + '</p>');
-  if (m.resumo) h += secaoFlash(proxSecao(), m.resumoTitulo || 'RESUMO', '#0b3d66',
+  if (!m.somenteFechamento && m.resumo) h += secaoFlash(proxSecao(), m.resumoTitulo || 'RESUMO', '#0b3d66',
     '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
-  if (m.materiaPrima.length) { const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
+  if (!m.somenteFechamento && m.materiaPrima.length) { const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
     h += secaoFlash(proxSecao(), 'MATÉRIA-PRIMA', '#006b6b',
     '<table class="flash-tabela"><thead><tr><th>Produto</th><th>Lote</th><th>Fabricante</th><th>Data e hora</th><th>Troca</th>' +
     (comPosto ? '<th>Posto</th>' : '') + '</tr></thead><tbody>' +
@@ -684,7 +684,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
       esc(mp.troca).replace(/\n/g, '<br>') + '</td>' +
       (comPosto ? '<td>' + esc(mp.posto) + '</td>' : '') + '</tr>').join('') +
     '</tbody></table>'); }
-  if (m.verificacoes) {
+  if (!m.somenteFechamento && m.verificacoes) {
     const v = m.verificacoes;
     let corpo = '<p class="flash-contagem">' + esc(v.linha) + '</p>';
     if (v.itens.length) {
@@ -747,7 +747,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
     h += secaoFlash(proxSecao(), 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
       '#006b6b', corpo);
   }
-  if ((m.inspetores || []).length || (m.instrumentos || []).length) h += secaoFlash(proxSecao(),
+  if (!m.somenteFechamento && ((m.inspetores || []).length || (m.instrumentos || []).length)) h += secaoFlash(proxSecao(),
     'INSPETORES E INSTRUMENTOS DO POSTO', '#006b6b',
     ((m.inspetores || []).length ? '<div class="flash-detalhe-titulo">INSPETORES</div>' +
       '<table class="flash-tabela"><thead><tr><th>Nome</th><th>Matrícula</th></tr></thead><tbody>' +
@@ -759,14 +759,17 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
         esc(typeof i === 'string' ? '' : i.codigo) + '</td><td>' +
         esc(typeof i === 'string' ? '' : i.validadeCalibracao) + '</td><td><b>' +
         esc(typeof i === 'string' ? '' : i.status) + '</b></td></tr>').join('') + '</tbody></table>' : ''));
-  if (m.descricao.length) h += secaoFlash(proxSecao(), m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', '#0b3d66',
+  if (!m.somenteFechamento && m.descricao.length) h += secaoFlash(proxSecao(), m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', '#0b3d66',
     m.descricao.map(l => '<p class="flash-justificado">' + esc(l) + '</p>').join(''));
-  h += secaoFlash(proxSecao(), 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
-  h += secaoFlash(proxSecao(), 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
-  h += secaoFlash(proxSecao(), 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
-  h += secaoFlash(proxSecao(), 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
-    bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
-  if (m.uimDetalhe) h += secaoFlash(proxSecao(), 'REGISTRO NO UIM', '#000099',
+  /* v55: fechamento uma única vez no fim do PDF/prévia do turno. */
+  if (!m.semFechamento) {
+    h += secaoFlash(proxSecao(), 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
+    h += secaoFlash(proxSecao(), 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
+    h += secaoFlash(proxSecao(), 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
+    h += secaoFlash(proxSecao(), 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
+      bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
+  }
+  if (!m.semFechamento && m.uimDetalhe) h += secaoFlash(proxSecao(), 'REGISTRO NO UIM', '#000099',
     '<p class="flash-uim" style="color:' + TOM_CSS[m.uimTom] + '"><span class="flash-icone ' +
     (m.uimStatus === 'registrado' ? 'i-conforme' : m.uimStatus === 'nao_aplicavel' ? 'i-nao_aplicavel' : 'i-pendente') + '">' +
     (m.uimStatus === 'registrado' ? '✓' : m.uimStatus === 'nao_aplicavel' ? '—' : '!') + '</span> ' +
@@ -2945,6 +2948,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v55</b> — PDF do turno sem duplicar: abertura com resumo e postos verificados, detalhe de cada posto com verificações realizadas, matéria-prima, inspetores e instrumentos, e ocorrências, paradas/impactos, segurança, pendências e Registro no UIM uma única vez no final.</li>' +
     '<li><b>28/12/2026 · v54</b> — PDF do turno completo: abre com o Geral do turno e depois traz o bloco detalhado de cada posto verificado — verificações realizadas com matriz e detalhe, matéria-prima, inspetores e instrumentos — inclusive com um posto só. Numeração das seções sequencial, sem pular nem repetir.</li>' +
     '<li><b>28/12/2026 · v53</b> — Matéria-prima simples nas saídas: Produto, Lote, Fabricante, Data e hora e Troca; posto só aparece quando a matéria-prima é específica dele. No Histórico, “salvo neste aparelho” no lugar de sync pendente.</li>' +
     '<li><b>28/12/2026 · v51</b> — Saída final redesenhada em “Finalizar report”, com três escolhas grandes — enviar report do turno, enviar só este posto ou salvar e fechar — e prévia simples do que vai sair antes do PDF/copiar.</li>' +
