@@ -63,7 +63,7 @@ function load() {
 }
 let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
-    faixasSalvasMsg = '', tubosAbertos = new Set();
+    faixasSalvasMsg = '', tubosAbertos = new Set(), ultimoRascunhoSalvoEm = null;
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -138,26 +138,29 @@ async function gravarEConfirmarFotos(lista) {
   } catch (e) { modoFotos = 'local'; return false; }
 }
 function persistirJson() {
-  if (!db) return;
+  if (!db) return false;
   try {
     const json = JSON.stringify(C.extrairFotosParaPersistir(db, fotosConfirmadas));
     localStorage.setItem(dbKey(), json);
     atualizarEspaco(json.length);
+    return true;
   } catch (e) {
     toast('Aparelho cheio: exporte o backup e apague reports antigos com fotos.');
     atualizarEspaco();
+    return false;
   }
 }
 function save() {
-  if (!db) return;
+  if (!db) return false;
   const novas = C.registrarFotos(db, gerarFotoId)
     .filter(f => !fotosConfirmadas.has(f.id));
-  persistirJson();
+  const ok = persistirJson();
   if (novas.length && window.indexedDB) {
     filaFotos = filaFotos.then(async () => {
       if (await gravarEConfirmarFotos(novas)) persistirJson();
     }).catch(() => {});
   }
+  return ok;
 }
 /* Abertura: hidrata fotos referenciadas, migra as inline antigas p/ o
    IndexedDB, confirma relendo, e só então enxuga o JSON. Limpa órfãs do
@@ -283,6 +286,7 @@ function adotarRascunho(rascunho) {
   turnoDraft.ativo = Math.min(Math.max(0, turnoDraft.ativo || 0), turnoDraft.postos.length - 1);
   turnoDraft.geralTurno = C.normalizarGeralTurno(turnoDraft.geralTurno);
   draft = turnoDraft.postos[turnoDraft.ativo];
+  ultimoRascunhoSalvoEm = turnoDraft.rascunhoSalvoEm || null;
   return turnoDraft;
 }
 function sincronizarComuns() {
@@ -292,10 +296,36 @@ function sincronizarComuns() {
   turnoDraft.postos.forEach(p => C.CAMPOS_TURNO.forEach(k => { p[k] = draft[k]; }));
   turnoDraft.ativo = turnoDraft.postos.indexOf(draft);
 }
-function persistDraft() { sincronizarComuns(); db.rascunho = turnoDraft; db.verificador = draft.verificador;
+function horaRascunho(iso) {
+  if (!iso) return '';
+  try { return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit',
+    hour12: false, timeZone: 'America/Sao_Paulo' }).format(new Date(iso)); }
+  catch (e) { return String(iso).slice(11, 16); }
+}
+function textoStatusRascunho() {
+  const iso = ultimoRascunhoSalvoEm || (turnoDraft && turnoDraft.rascunhoSalvoEm);
+  return iso ? '✓ Rascunho salvo às ' + horaRascunho(iso) + ' · autosave ativo neste aparelho'
+    : 'Autosave ativo: o rascunho salva sozinho neste aparelho';
+}
+function pintarStatusRascunho() {
+  document.querySelectorAll('[data-rascunho-status]').forEach(el => {
+    el.textContent = textoStatusRascunho();
+  });
+}
+function persistDraft() { sincronizarComuns();
+  turnoDraft.rascunhoSalvoEm = new Date().toISOString();
+  db.rascunho = turnoDraft; db.verificador = draft.verificador;
   if (draft.areaId) db.ultimoContexto = { areaId: draft.areaId,
     plantaId: draft.plantaId || '', postoId: draft.postoId || '' };
-  save(); }
+  const ok = save();
+  if (ok) { ultimoRascunhoSalvoEm = turnoDraft.rascunhoSalvoEm; pintarStatusRascunho(); }
+  return ok; }
+function salvarRascunhoVisivel() {
+  const ok = persistDraft();
+  toast(ok ? 'Rascunho salvo às ' + horaRascunho(ultimoRascunhoSalvoEm) +
+    ' — turno, postos e tubos preservados neste aparelho.'
+    : 'Não consegui salvar o rascunho neste aparelho.');
+}
 function nomePostoDraft(p) {
   const ar = db.estrutura.find(a => a.id === p.areaId);
   const pl = ar && (ar.plantas || []).find(x => x.id === p.plantaId);
@@ -355,6 +385,10 @@ function postosTurnoCard() {
     turnoDraft.postos.length + ')</h2>' +
     '<p class="hint">O report é do <b>turno</b>: data, horário, verificador e projeto valem para todos os postos. ' +
     'Verificou outro posto no mesmo turno? Toque em <b>+ Adicionar outro posto</b> — cada posto guarda seu checklist, tubos/parâmetros, inspetores, instrumentos, matéria-prima, descrição, ocorrências e fotos. Toque num posto para trocar e editar.</p>' +
+    '<div class="rascunho-bar"><span class="rascunho-status" data-rascunho-status role="status">' +
+    esc(textoStatusRascunho()) + '</span>' +
+    '<button type="button" class="ghost" id="btn-salvar-rascunho">Salvar rascunho</button></div>' +
+    '<p class="hint">Pode sair e voltar: turno, postos e tubos do rascunho ficam preservados neste aparelho.</p>' +
     '<div class="row postos-chips">' + chips + '</div>' +
     '<div class="row"><button type="button" class="act" id="add-posto-turno">+ Adicionar outro posto neste turno</button>' +
     '<button type="button" class="ghost" id="dup-posto-turno">Duplicar este posto</button>' +
@@ -726,8 +760,11 @@ function secaoFinalHtml() {
   lista.map((p, i) => (i + 1) + '. ' + esc(nomePostoDraft(p))).join(' · ') +
   '. Você escolhe a saída: o turno inteiro ou um posto só — os dados não mudam.</p>' +
   '<div class="row"><button type="button" class="ghost" id="add-posto-turno-final">+ Adicionar outro posto neste turno</button></div>' +
+  '<div class="rascunho-bar"><span class="rascunho-status" data-rascunho-status role="status">' +
+  esc(textoStatusRascunho()) + '</span>' +
+  '<button type="button" class="ghost" id="btn-salvar-rascunho-final">Salvar rascunho</button></div>' +
   '<div class="final-acoes"><button class="act" id="btn-salvar">Salvar report do turno</button></div>' +
-  '<p class="hint">Salvar guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise.</p>' +
+  '<p class="hint">Salvar rascunho guarda o preenchimento para continuar depois; salvar report guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise.</p>' +
   '<div class="saida-bloco"><h3>Report do turno — todos os postos</h3>' +
   '<p class="hint">Abre com o <b>Geral do turno</b> compilado e depois traz o bloco detalhado de cada um dos ' + lista.length + ' posto(s), sem repetir data/turno/verificador/projeto.</p>' +
   '<div class="final-acoes">' +
@@ -1664,6 +1701,8 @@ function bindMontar() {
     persistDraft(); renderMontar();
     toast('Geral do turno compilado de todos os postos.');
   });
+  on('#btn-salvar-rascunho', 'click', salvarRascunhoVisivel);
+  on('#btn-salvar-rascunho-final', 'click', salvarRascunhoVisivel);
   on('#btn-salvar', 'click', salvarReport);
   on('#btn-email', 'click', () => { const t = turnoDoDraft(); copiarEmail(t, { ncs: ncsDoTurno(t), geral: true }); });
   on('#btn-whats', 'click', () => { const t = turnoDoDraft();
@@ -2900,7 +2939,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v41</b> — OCTG definida (Fábrica 06, SCON 1 e SCON 2); no Rev. 06, Espessura do Adesivo, do Primer e do Revestimento Total com 12 medições e menor/maior/média automáticos; Ponto de Orvalho calculado da Temperatura Ambiente e da URA.</li>' +
     '<li><b>28/12/2026 · v42</b> — Delta T automático (temperatura do tubo/superfície menos o Ponto de Orvalho, mínimo 3 °C) e validação de faixa mínimo/máximo em todas as inspeções de todos os postos: fora da faixa acende alerta e sugere Não conforme, sem decidir nem travar.</li>' +
     '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
-    '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão.</li>' +
+    '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão. Rascunho visível com botão Salvar rascunho e status salvo/autosave.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
@@ -3129,6 +3168,11 @@ function renderUsuarios() {
 }
 function net() { const b = $('#netBadge'); b.textContent = navigator.onLine ? '● online' : '● offline'; b.title = (navigator.onLine ? 'Online' : 'Offline') + ' · salva no aparelho'; }
 addEventListener('online', net); addEventListener('offline', net); net();
+/* sair/fechar/minimizar preserva o rascunho (turno, postos e tubos) */
+addEventListener('pagehide', () => { if (db && draft) persistDraft(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && db && draft) persistDraft();
+});
 /* Atualização forçada: busca SW novo sem cache, avisa discreto e recarrega só no toque
    (ou automaticamente se a página acabou de abrir e ainda não houve digitação). */
 (function registrarSW() {
