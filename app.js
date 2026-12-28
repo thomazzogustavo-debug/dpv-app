@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v46 · 28/12/2026';
+const APP_VERSION = 'v47 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -726,10 +726,18 @@ function relatorioHtml(r, completo) {
     h += secaoFlash('2', 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
       '#006b6b', corpo);
   }
-  if (m.inspetores.length || m.instrumentos.length) h += secaoFlash('2B',
+  if ((m.inspetores || []).length || (m.instrumentos || []).length) h += secaoFlash('2B',
     'INSPETORES E INSTRUMENTOS DO POSTO', '#006b6b',
-    (m.inspetores.length ? '<p>Inspetores: ' + esc(m.inspetores.join(', ')) + '.</p>' : '') +
-    (m.instrumentos.length ? '<p>Instrumentos: ' + esc(m.instrumentos.join('; ')) + '.</p>' : ''));
+    ((m.inspetores || []).length ? '<div class="flash-detalhe-titulo">INSPETORES</div>' +
+      '<table class="flash-tabela"><thead><tr><th>Nome</th><th>Matrícula</th></tr></thead><tbody>' +
+      m.inspetores.map(i => '<tr><td>' + esc(typeof i === 'string' ? i : i.nome) + '</td><td>' +
+        esc(typeof i === 'string' ? '' : i.matricula) + '</td></tr>').join('') + '</tbody></table>' : '') +
+    ((m.instrumentos || []).length ? '<div class="flash-detalhe-titulo" style="margin-top:18px">INSTRUMENTOS</div>' +
+      '<table class="flash-tabela"><thead><tr><th>Nome</th><th>Código</th><th>Validade da calibração</th><th>Status</th></tr></thead><tbody>' +
+      m.instrumentos.map(i => '<tr><td>' + esc(typeof i === 'string' ? i : i.nome) + '</td><td>' +
+        esc(typeof i === 'string' ? '' : i.codigo) + '</td><td>' +
+        esc(typeof i === 'string' ? '' : i.validadeCalibracao) + '</td><td><b>' +
+        esc(typeof i === 'string' ? '' : i.status) + '</b></td></tr>').join('') + '</tbody></table>' : ''));
   if (m.descricao.length) h += secaoFlash('3', m.descricaoTitulo || 'DESCRIÇÃO DO POSTO', '#0b3d66',
     m.descricao.map(l => '<p class="flash-justificado">' + esc(l) + '</p>').join(''));
   h += secaoFlash('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
@@ -2947,6 +2955,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
     '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão. Rascunho visível com botão Salvar rascunho e status salvo/autosave.</li>' +
     '<li><b>28/12/2026 · v45</b> — Selos de situação do tubo legíveis em todas as situações: Liberado, Pendente, Reprovado, Sucateado, Não acompanhado, Corte de Compressão e Tubo retrabalhado, cada um com cor própria e contraste alto.</li>' +
+    '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +
     '<li><b>28/12/2026 · v46</b> — Botões do checklist padronizados no celular: Conforme, Não conforme, Pendente e Não aplicável com texto inteiro, sem quebrar palavra, no mesmo tamanho e alinhamento — inclusive no editor do tubo já lançado, igual ao preenchimento.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +

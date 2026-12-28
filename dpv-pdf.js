@@ -452,12 +452,32 @@
             { headerCor: CORES.navy });
         }
       }
-      if (m.inspetores.length || m.instrumentos.length) {
+      if ((m.inspetores || []).length || (m.instrumentos || []).length) {
         secao('2B', 'INSPETORES E INSTRUMENTOS DO POSTO', CORES.teal);
-        if (m.inspetores.length)
-          paragrafo('Inspetores: ' + m.inspetores.join(', ') + '.', { after:2 });
-        if (m.instrumentos.length)
-          paragrafo('Instrumentos: ' + m.instrumentos.join('; ') + '.', { after:6 });
+        if ((m.inspetores || []).length) {
+          texto('INSPETORES', MX, y + 2, 'bold', 11.5, CORES.navy); y += 22;
+          tabela([
+            { rotulo:'Nome', w:330 }, { rotulo:'Matrícula', w:CW - 330 }
+          ], m.inspetores.map(i => ({ celulas: [
+            typeof i === 'string' ? i : (i.nome || ''),
+            typeof i === 'string' ? '' : (i.matricula || '') ] })),
+            { headerCor: CORES.teal });
+        }
+        if ((m.instrumentos || []).length) {
+          if ((m.inspetores || []).length) y += 10;
+          texto('INSTRUMENTOS', MX, y + 2, 'bold', 11.5, CORES.navy); y += 22;
+          tabela([
+            { rotulo:'Nome', w:205 }, { rotulo:'Código', w:90 },
+            { rotulo:'Validade da calibração', w:125 }, { rotulo:'Status', w:CW - 420 }
+          ], m.instrumentos.map(i => ({ celulas: [
+            typeof i === 'string' ? i : (i.nome || ''),
+            typeof i === 'string' ? '' : (i.codigo || ''),
+            typeof i === 'string' ? '' : (i.validadeCalibracao || ''),
+            typeof i === 'string' ? '' : { texto:i.status || '', bold:!!i.status,
+              color: /não conforme/i.test(i.status || '') ? CORES.vermelho
+                : /conforme/i.test(i.status || '') ? CORES.verdeEscuro : CORES.cinza } ] })),
+            { headerCor: CORES.teal });
+        }
       }
       if (m.descricao.length) {
         secao('3', m.descricaoTitulo || 'DESCRIÇÃO DO POSTO', CORES.navy);

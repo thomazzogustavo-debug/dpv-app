@@ -788,8 +788,14 @@
     if (sectionVisible(r, 'turnoProjeto') && (r.projeto || r.cliente || r.dimensoes)) L.push(b + 'Projeto:' + b + ' ' + (r.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (r.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (r.dimensoes || ''));
     const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
     if (mp.length) { L.push('', b + 'Matérias-primas' + b); mp.forEach(m => L.push('- ' + m.tipo + (m.lote ? ' | Lote ' + m.lote : '') + (m.fabricante ? ' | ' + m.fabricante : '') + ' (' + (m.escopo === 'posto' ? 'do posto' : 'geral da planta') + ')' + (m.obs ? ' — ' + m.obs : ''))); }
-    if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length) L.push(b + 'Inspetores:' + b + ' ' + r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
-    if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length) L.push(b + 'Instrumentos:' + b + ' ' + r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') + (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
+    if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length) {
+      L.push('', b + 'Inspetores do posto' + b, b + 'Nome | Matrícula' + b);
+      r.inspetores.forEach(i => L.push('- ' + txt(i.nome) + ' | ' + txt(i.matricula)));
+    }
+    if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length) {
+      L.push('', b + 'Instrumentos do posto' + b, b + 'Nome | Código | Validade da calibração | Status' + b);
+      r.instrumentos.forEach(i => L.push('- ' + txt(i.nome) + ' | ' + txt(i.codigo) + ' | ' + dataBR(i.calibracao) + ' | ' + txt(i.situacao)));
+    }
     const sec = (titulo, texto) => { if (String(texto || '').trim()) L.push('', b + titulo + b, String(texto).trim()); };
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
     if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length) {
@@ -1337,10 +1343,13 @@
         '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Tipo / produto') + th('Lote') + th('Fabricante') + th('Escopo') + '</tr>' +
         mp.map(m => '<tr>' + td(m.tipo) + td(m.lote) + td(m.fabricante) + td(m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</tr>').join('') + '</table>');
       if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
-        linha('Inspetores', r.inspetores.map(i => i.nome + (i.matricula ? ' (' + i.matricula + ')' : '')).join(', '));
+        H.push('<p style="margin:10px 0 4px"><b>Inspetores do posto</b></p>' +
+          '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Nome') + th('Matrícula') + '</tr>' +
+          r.inspetores.map(i => '<tr>' + td(i.nome) + td(i.matricula) + '</tr>').join('') + '</table>');
       if (sectionVisible(r, 'instrumentos') && (r.instrumentos || []).length)
-        linha('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
-          (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
+        H.push('<p style="margin:18px 0 4px"><b>Instrumentos do posto</b></p>' +
+          '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Nome') + th('Código') + th('Validade da calibração') + th('Status') + '</tr>' +
+          r.instrumentos.map(i => '<tr>' + td(i.nome) + td(i.codigo) + td(dataBR(i.calibracao)) + td(i.situacao) + '</tr>').join('') + '</table>');
       if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length)
         linha('Parâmetros do posto', aplicarCalculosChecklist(parametrosDe(r))
           .filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).map(c => nomeItemAtual(c.nome) +
@@ -1647,12 +1656,13 @@
           resultado: txt(x.resultado), motivo: txt(x.motivo)
         }))
       } : null,
-      inspetores: vis('inspetores') ? (r.inspetores || []).map(i =>
-        txt(i.nome) + (txt(i.matricula) ? ' (mat. ' + txt(i.matricula) + ')' : '')).filter(Boolean) : [],
-      instrumentos: vis('instrumentos') ? (r.instrumentos || []).map(i =>
-        txt(i.nome) + (txt(i.codigo) ? ' · cód. ' + txt(i.codigo) : '') +
-        (txt(i.calibracao) ? ' · calibração ' + txt(i.calibracao) : '') +
-        (txt(i.situacao) ? ' · ' + txt(i.situacao) : '')).filter(Boolean) : [],
+      inspetores: vis('inspetores') ? (r.inspetores || []).map(i => ({
+        nome: txt(i.nome), matricula: txt(i.matricula)
+      })).filter(i => i.nome || i.matricula) : [],
+      instrumentos: vis('instrumentos') ? (r.instrumentos || []).map(i => ({
+        nome: txt(i.nome), codigo: txt(i.codigo),
+        validadeCalibracao: dataBR(i.calibracao), status: txt(i.situacao)
+      })).filter(i => i.nome || i.codigo) : [],
       descricao: vis('resumo') ? bullets(r.descricao) : [],
       ocorrencias, paradasImpactos,
       seguranca: vis('resumo') ? bullets(r.seguranca) : [],
