@@ -1,5 +1,11 @@
 'use strict';
-const APP_VERSION = 'v44 · 28/12/2026';
+const APP_VERSION = 'v45 · 28/12/2026';
+/* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
+const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
+  'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
+  'Não acompanhado': 's-nao-acompanhado', 'Corte de Compressão': 's-corte-compressao',
+  'Tubo retrabalhado': 's-tubo-retrabalhado' };
+const classeSituacaoTubo = situacao => CLASSE_SITUACAO_TUBO[situacao] || 's-outra';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -1299,7 +1305,7 @@ function tubosCard(s) {
     const checklist = C.aplicarCalculosChecklist(t.checklist || []);
     return '<details class="tube tube-edit" data-tubo-edit="' + i + '"' + (aberto ? ' open' : '') + '>' +
     '<summary><span data-tubo-resumo-numero="' + i + '">' + esc(t.numero) + '</span> ' +
-    '<span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') +
+    '<span class="sit ' + classeSituacaoTubo(t.situacao) +
     '" data-tubo-resumo-situacao="' + i + '">' + esc(t.situacao) + '</span>' +
     '<span class="tube-edit-acao">' + (bloqueado ? 'toque para conferir' : 'toque para editar') + '</span></summary>' +
     '<div class="tube-edit-body">' +
@@ -1591,7 +1597,7 @@ function bindMontar() {
     t.situacao = sel.value;
     const chip = document.querySelector('[data-tubo-resumo-situacao="' + i + '"]');
     if (chip) { chip.textContent = sel.value;
-      chip.className = 'sit s-' + (C.SITUACOES.includes(sel.value) ? sel.value.replace(/ /g, '-') : 'outra'); }
+      chip.className = 'sit ' + classeSituacaoTubo(sel.value); }
     const wrap = document.querySelector('[data-edit-motivo-wrap="' + i + '"]');
     if (wrap) wrap.hidden = !['Reprovado','Sucateado'].includes(sel.value);
     persistDraft(); atualizarEstadosSecoes();
@@ -2940,6 +2946,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v42</b> — Delta T automático (temperatura do tubo/superfície menos o Ponto de Orvalho, mínimo 3 °C) e validação de faixa mínimo/máximo em todas as inspeções de todos os postos: fora da faixa acende alerta e sugere Não conforme, sem decidir nem travar.</li>' +
     '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
     '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão. Rascunho visível com botão Salvar rascunho e status salvo/autosave.</li>' +
+    '<li><b>28/12/2026 · v45</b> — Selos de situação do tubo legíveis em todas as situações: Liberado, Pendente, Reprovado, Sucateado, Não acompanhado, Corte de Compressão e Tubo retrabalhado, cada um com cor própria e contraste alto.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
