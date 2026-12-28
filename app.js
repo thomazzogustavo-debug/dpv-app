@@ -1,11 +1,19 @@
 'use strict';
-const APP_VERSION = 'v49 · 28/12/2026';
+const APP_VERSION = 'v50 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
   'Não acompanhado': 's-nao-acompanhado', 'Corte de Compressão': 's-corte-compressao',
   'Tubo retrabalhado': 's-tubo-retrabalhado' };
 const classeSituacaoTubo = situacao => CLASSE_SITUACAO_TUBO[situacao] || 's-outra';
+const sugestoesSituacaoOutro = () => C.situacoesPersonalizadasSugestoes(
+  (db && db.situacoesPersonalizadas) || [],
+  [].concat((db && db.reports) || [], turnoDraft ? [turnoDraft] : []));
+function lembrarSituacaoOutro(situacao) {
+  if (!db || !C.ehSituacaoPersonalizada(situacao)) return;
+  db.situacoesPersonalizadas = C.registrarSituacaoPersonalizada(db.situacoesPersonalizadas || [], situacao);
+  save();
+}
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -50,6 +58,7 @@ function normalizarDb(d) {
       C.proximoNumeroNC(d.ncs, +(String(nc.data).slice(0, 4)) || new Date().getFullYear()); });
   d.ncRascunho = d.ncRascunho ? C.normalizeNC(d.ncRascunho) : null;
   d.secoesConfig = d.secoesConfig || {}; d.secoesMinimizadas = d.secoesMinimizadas || {}; d.prefixoTubo = d.prefixoTubo || '';
+  d.situacoesPersonalizadas = C.situacoesPersonalizadasSugestoes(d.situacoesPersonalizadas || [], d.reports);
   (d.estrutura || []).forEach(ar => (ar.plantas || []).forEach(pl => delete pl.descricao));
   /* Recebimento/COFI: sem presets; local/pátio cadastrados pela equipe */
   if (d.estrutura) C.migrarEstrutura(d.estrutura);
@@ -65,7 +74,7 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', situacoesPersonalizadas: [], rascunho: null };
 }
 let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
@@ -1308,8 +1317,11 @@ function tubosCard(s) {
   '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
   '<div class="tubo-numero"><label>Prefixo<input id="t-prefixo" placeholder="Ex.: 26 4" value="' + esc(db.prefixoTubo || '') + '"' + dis + '></label>' +
   '<label>Número do tubo<input id="t-numero" placeholder="Ex.: 18276"' + dis + '></label></div>' +
+  '<datalist id="situacoes-outro-sugestoes">' +
+    sugestoesSituacaoOutro().map(x => '<option value="' + esc(x) + '"></option>').join('') + '</datalist>' +
   '<div class="grid">' +
-  '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
+  '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES_OPCOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
+  '<label id="t-situacao-outro-wrap" hidden>Outra situação (obrigatório)<input id="t-situacao-outro" list="situacoes-outro-sugestoes" placeholder="Escreva a situação do tubo" autocomplete="off"' + dis + '></label>' +
   '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
   '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i, { disabled: bloqueado })).join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos"' + dis + '>Marcar todos conforme</button>' +
@@ -1327,8 +1339,14 @@ function tubosCard(s) {
     '<div class="grid">' +
     '<label>Número do tubo<input data-edit-numero="' + i + '" value="' + esc(t.numero) + '"' + dis + '></label>' +
     '<label>Situação<select data-edit-situacao="' + i + '"' + dis + '>' +
-      C.SITUACOES.map(x => '<option' + (x === t.situacao ? ' selected' : '') + '>' + x + '</option>').join('') +
-      (C.SITUACOES.includes(t.situacao) ? '' : '<option selected>' + esc(t.situacao) + '</option>') + '</select></label>' +
+      C.SITUACOES_OPCOES.map(x => '<option' + ((x === t.situacao ||
+        (x === 'Outro' && (C.ehSituacaoPersonalizada(t.situacao) || t.situacao === 'Outro'))) ? ' selected' : '') +
+        '>' + x + '</option>').join('') + '</select></label>' +
+    '<label data-edit-situacao-outro-wrap="' + i + '"' +
+      ((C.ehSituacaoPersonalizada(t.situacao) || t.situacao === 'Outro') ? '' : ' hidden') +
+      '>Outra situação (obrigatório)<input data-edit-situacao-outro="' + i +
+      '" list="situacoes-outro-sugestoes" placeholder="Escreva a situação do tubo" autocomplete="off" value="' +
+      esc(C.ehSituacaoPersonalizada(t.situacao) ? t.situacao : '') + '"' + dis + '></label>' +
     '<label data-edit-motivo-wrap="' + i + '"' + (['Reprovado','Sucateado'].includes(t.situacao) ? '' : ' hidden') +
       '>Motivo / disposição (obrigatório)<input data-edit-motivo="' + i + '" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
     '<div class="tube-edit-check">' + checklist.map((c, ci) => itemChecklistHtml(c, i + ':' + ci, {
@@ -1619,14 +1637,41 @@ function bindMontar() {
   document.querySelectorAll('[data-edit-situacao]').forEach(sel => sel.addEventListener('change', () => {
     if (tubosBloqueados()) return;
     const i = +sel.dataset.editSituacao, t = draft.tubos[i]; if (!t) return;
-    t.situacao = sel.value;
+    const outroWrap = document.querySelector('[data-edit-situacao-outro-wrap="' + i + '"]');
+    const outroInp = document.querySelector('[data-edit-situacao-outro="' + i + '"]');
+    if (sel.value === 'Outro') {
+      if (outroWrap) outroWrap.hidden = false;
+      const resolvida = C.resolverSituacaoTubo('Outro', outroInp ? outroInp.value : '');
+      t.situacao = resolvida.ok ? resolvida.situacao : 'Outro';
+      if (resolvida.ok) lembrarSituacaoOutro(t.situacao);
+      if (outroInp) outroInp.focus();
+    } else {
+      if (outroWrap) outroWrap.hidden = true;
+      t.situacao = sel.value;
+    }
     const chip = document.querySelector('[data-tubo-resumo-situacao="' + i + '"]');
-    if (chip) { chip.textContent = sel.value;
-      chip.className = 'sit ' + classeSituacaoTubo(sel.value); }
+    if (chip) { chip.textContent = t.situacao;
+      chip.className = 'sit ' + classeSituacaoTubo(t.situacao); }
     const wrap = document.querySelector('[data-edit-motivo-wrap="' + i + '"]');
     if (wrap) wrap.hidden = !['Reprovado','Sucateado'].includes(sel.value);
     persistDraft(); atualizarEstadosSecoes();
   }));
+  document.querySelectorAll('[data-edit-situacao-outro]').forEach(inp => {
+    const aplicar = () => {
+      if (tubosBloqueados()) return;
+      const i = +inp.dataset.editSituacaoOutro, t = draft.tubos[i]; if (!t) return;
+      const resolvida = C.resolverSituacaoTubo('Outro', inp.value);
+      t.situacao = resolvida.ok ? resolvida.situacao : 'Outro';
+      const chip = document.querySelector('[data-tubo-resumo-situacao="' + i + '"]');
+      if (chip) { chip.textContent = resolvida.ok ? t.situacao : 'Outro';
+        chip.className = 'sit ' + classeSituacaoTubo(t.situacao); }
+      persistDraft(); atualizarEstadosSecoes();
+    };
+    inp.addEventListener('input', aplicar);
+    inp.addEventListener('change', () => { aplicar();
+      const t = draft.tubos[+inp.dataset.editSituacaoOutro];
+      if (t) lembrarSituacaoOutro(t.situacao); });
+  });
   document.querySelectorAll('[data-edit-motivo]').forEach(inp => inp.addEventListener('input', () => {
     if (tubosBloqueados()) return;
     const t = draft.tubos[+inp.dataset.editMotivo]; if (!t) return;
@@ -1663,14 +1708,24 @@ function bindMontar() {
     atualizarCalculosTuboEdit(ti);
   }));
   on('#t-prefixo', 'input', e => { if (tubosBloqueados()) return; db.prefixoTubo = e.target.value; save(); });
-  on('#t-situacao', 'change', e => { $('#t-motivo-wrap').hidden = !['Reprovado','Sucateado'].includes(e.target.value); });
+  on('#t-situacao', 'change', e => {
+    $('#t-motivo-wrap').hidden = !['Reprovado','Sucateado'].includes(e.target.value);
+    const outroWrap = $('#t-situacao-outro-wrap');
+    if (outroWrap) outroWrap.hidden = e.target.value !== 'Outro';
+    if (e.target.value === 'Outro' && $('#t-situacao-outro')) $('#t-situacao-outro').focus();
+  });
   on('#t-add', 'click', () => {
     if (tubosBloqueados()) return toast('Seção concluída — desfaça a conclusão para editar.');
     const prefixo = ($('#t-prefixo') || {}).value || '';
     db.prefixoTubo = prefixo.trim(); save();
-    const numero = C.numeroCompleto(prefixo, $('#t-numero').value), situacao = $('#t-situacao').value, motivo = ($('#t-motivo') || {}).value || '';
+    const numero = C.numeroCompleto(prefixo, $('#t-numero').value), motivo = ($('#t-motivo') || {}).value || '';
+    const situacaoResolvida = C.resolverSituacaoTubo($('#t-situacao').value,
+      ($('#t-situacao-outro') || {}).value || '');
     if (!$('#t-numero').value.trim()) return toast('Informe o número do tubo.');
+    if (!situacaoResolvida.ok) return toast(situacaoResolvida.erro);
+    const situacao = situacaoResolvida.situacao;
     if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
+    lembrarSituacaoOutro(situacao);
     const s = posto();
     tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
       checklist: C.aplicarCalculosChecklist(s.itens.map((it, i) => {
@@ -2975,6 +3030,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v45</b> — Selos de situação do tubo legíveis em todas as situações: Liberado, Pendente, Reprovado, Sucateado, Não acompanhado, Corte de Compressão e Tubo retrabalhado, cada um com cor própria e contraste alto.</li>' +
     '<li><b>28/12/2026 · v48</b> — Matéria-prima com hora de início do lote e troca de lote com hora durante o turno: linha do tempo do lote inicial ao atual, com rastreabilidade no relatório/PDF, e-mail, WhatsApp, CSV e Consulta.</li>' +
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
+    '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +
     '<li><b>28/12/2026 · v46</b> — Botões do checklist padronizados no celular: Conforme, Não conforme, Pendente e Não aplicável com texto inteiro, sem quebrar palavra, no mesmo tamanho e alinhamento — inclusive no editor do tubo já lançado, igual ao preenchimento.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +

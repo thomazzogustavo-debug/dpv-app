@@ -455,6 +455,34 @@
     ];
   }
   const SITUACOES = ['Liberado', 'Pendente', 'Reprovado', 'Sucateado', 'Não acompanhado', 'Corte de Compressão', 'Tubo retrabalhado'];
+  /* v50: opção Outro na tela; o texto livre é a situação gravada/exibida. */
+  const SITUACOES_OPCOES = SITUACOES.concat(['Outro']);
+  const ehSituacaoPersonalizada = situacao => !!String(situacao || '').trim() &&
+    !SITUACOES.includes(String(situacao).trim()) && String(situacao).trim() !== 'Outro';
+  function resolverSituacaoTubo(selecionada, textoLivre) {
+    const sel = String(selecionada || '').trim(), livre = String(textoLivre || '').trim().replace(/\s+/g, ' ');
+    if (sel !== 'Outro') return { ok: !!sel, situacao: sel, personalizada: ehSituacaoPersonalizada(sel),
+      erro: sel ? '' : 'Selecione a situação do tubo.' };
+    if (!livre) return { ok: false, situacao: 'Outro', personalizada: true,
+      erro: 'Escreva a outra situação do tubo.' };
+    const padrao = SITUACOES.find(x => x.toLocaleLowerCase('pt-BR') === livre.toLocaleLowerCase('pt-BR'));
+    return { ok: true, situacao: padrao || livre, personalizada: !padrao, erro: '' };
+  }
+  function registrarSituacaoPersonalizada(lista, situacao) {
+    const out = [], vistos = new Set();
+    (Array.isArray(lista) ? lista : []).concat([situacao]).forEach(x => {
+      const v = String(x || '').trim().replace(/\s+/g, ' '), k = v.toLocaleLowerCase('pt-BR');
+      if (ehSituacaoPersonalizada(v) && !vistos.has(k)) { vistos.add(k); out.push(v); }
+    });
+    return out.sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  }
+  function situacoesPersonalizadasSugestoes(lista, reports) {
+    let out = registrarSituacaoPersonalizada(lista, '');
+    expandirPostos(reports || []).forEach(r => (r.tubos || []).forEach(t => {
+      out = registrarSituacaoPersonalizada(out, t.situacao);
+    }));
+    return out;
+  }
   const MP_REV06 = ['Polipropileno/Polietileno', 'Adesivo em Pó', 'Adesivo', 'FBE (Primer)', 'Rough Coat'];
   /* Seções do report: minimizáveis; as não essenciais podem ser ocultadas por área/planta/posto. */
   const SECOES = [
@@ -668,7 +696,9 @@
         if (!tubos.length) faltando.push('adicionar ao menos um tubo');
         tubos.forEach((t, i) => { if (!txt(t.numero)) faltando.push('tubo ' + (i + 1) + ': informar o número');
           if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !txt(t.motivo))
-            faltando.push('tubo ' + (txt(t.numero) || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório'); });
+            faltando.push('tubo ' + (txt(t.numero) || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório');
+          if (!txt(t.situacao) || txt(t.situacao) === 'Outro')
+            faltando.push('tubo ' + (txt(t.numero) || i + 1) + ': escrever a outra situação'); });
         const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
         resumo = tubos.length ? plural(tubos.length, 'tubo', 'tubos') + ' · ' +
           Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') : '';
@@ -717,6 +747,8 @@
       if (!String(t.numero || '').trim()) erros.push('Tubo ' + (i + 1) + ': informe o número.');
       if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !String(t.motivo || '').trim())
         erros.push('Tubo ' + (t.numero || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório.');
+      if (!String(t.situacao || '').trim() || String(t.situacao).trim() === 'Outro')
+        erros.push('Tubo ' + (t.numero || i + 1) + ': escreva a outra situação.');
     });
     (sectionVisible(r, 'tubos') ? (r.recebimentos || []) : []).forEach((x, i) => {
       if (!String(x.produto || '').trim()) erros.push('Recebimento ' + (i + 1) + ': informe o produto/insumo.');
@@ -2615,5 +2647,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
 });
