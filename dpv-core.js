@@ -590,9 +590,9 @@
     n.trocasLote = n.historicoLotes.length - 1;
     return { ok: true, materia: n };
   }
-  /* Registro no UIM do report: situação, observação e descrição p/ UIM.
-     Sem número/código (decisão do Gustavo); dados antigos com número são
-     normalizados sem exibir esse número, preservando observação/descrição. */
+  /* Registro no UIM do report: só situação e observação (v52).
+     Sem número/código e sem descrição p/ UIM; dados antigos continuam
+     legíveis, mas esses campos removidos não voltam às telas/saídas. */
   const REGISTRO_UIM_OPCOES = [
     { id: 'registrado', nome: 'Registrado' },
     { id: 'nao_registrado', nome: 'Não registrado' },
@@ -612,8 +612,7 @@
     else status = '';
     return {
       status,
-      observacao: txt(o.observacao || o.obs || r.uimObservacao),
-      descricao: txt(o.descricao || o.descricaoUIM || r.descricaoUIM)
+      observacao: txt(o.observacao || o.obs || r.uimObservacao)
     };
   }
   function registroUIMInfo(r, ncs) {
@@ -704,8 +703,8 @@
           Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') : '';
       }
     } else if (id === 'resumo') {
-      if (!txt(r.resumo) && !txt(r.descricao)) faltando.push('preencher o resumo ou a descrição do posto');
-      const partes = [['resumo', r.resumo], ['descrição', r.descricao], ['impactos', r.impactos],
+      if (!txt(r.resumo)) faltando.push('preencher o resumo do posto');
+      const partes = [['resumo', r.resumo], ['impactos', r.impactos],
         ['ocorrências', r.ocorrencias], ['paradas', r.paradas], ['segurança', r.seguranca], ['pendências', r.pendencias]]
         .filter(([, v]) => txt(v)).map(([k]) => k);
       resumo = partes.length ? partes.join(', ') + (txt(r.resumo) ? ' — ' + trunc(r.resumo, 80) : '') : '';
@@ -833,56 +832,6 @@
     return { projetos: lista, projeto: unicos('projeto'), cliente: unicos('cliente'), dimensoes: unicos('dimensoes') };
   }
 
-  /* Descrição do posto enxuta p/ UIM, a partir do que foi imputado no report.
-     Sem repetir planta/posto/matérias-primas/projeto. Editável depois de gerar. */
-  function gerarDescricaoPosto(r, ncs) {
-    r = r || {}; const L = [], tubos = ehParametros(r) ? [] : (r.tubos || []), recs = r.recebimentos || [], params = ehParametros(r) ? parametrosVisiveis(r) : [];
-    const ordem = ['Liberado','Pendente','Não acompanhado','Reprovado','Sucateado','Corte de Compressão','Tubo retrabalhado'];
-    const porSit = {};
-    tubos.forEach(t => { const k = txt(t.situacao) || 'Sem situação'; (porSit[k] = porSit[k] || []).push(t); });
-    const sits = ordem.filter(k => porSit[k]).concat(Object.keys(porSit).filter(k => !ordem.includes(k)));
-    if (tubos.length) L.push('Tubos: ' + sits.map(k => {
-      const lista = porSit[k];
-      return lista.length + ' ' + k.toLowerCase() + (lista.length === 1 ? '' : 's') +
-        ' (' + lista.map(t => txt(t.numero)).filter(Boolean).join(', ') + ')';
-    }).join('; ') + '.');
-    tubos.filter(t => txt(t.motivo)).forEach(t =>
-      L.push('Tubo ' + txt(t.numero) + ' (' + txt(t.situacao).toLowerCase() + '): ' + txt(t.motivo) + '.'));
-    const nok = [];
-    tubos.forEach(t => aplicarCalculosChecklist(t.checklist || []).forEach(c => {
-      if (c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c))
-        nok.push(txt(t.numero) + ' — ' + nomeItemAtual(c.nome) + ': ' +
-          (c.status ? labelStatus(c.status).toLowerCase() : 'fora da faixa (sugere não conforme)') +
-          (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : '') +
-          (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''));
-    }));
-    const listaNC = (ncs && ncs.length ? ncs : (r.ncs || []));
-    if (listaNC.length) L.push('Não conformidades: ' + listaNC.map(nc0 => { const nc = normalizeNC(nc0);
-      return [txt(nc.numero), txt(nc.titulo) || txt(nc.item) || txt(nc.descricao_evento),
-        ncClassificacaoRotulo(nc) + ', ' + ncStatusRotulo(nc).toLowerCase()].filter(Boolean).join(' — '); }).join('; ') + '.');
-    else if (nok.length) L.push('Não conformidades: ' + nok.join('; ') + '.');
-    if (params.length) L.push('Parâmetros do posto: ' + params.map(c => nomeItemAtual(c.nome) +
-      (valorExibicao(c) ? ' ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
-      (c.status ? ' (' + labelStatus(c.status).toLowerCase() + ')' : '')).join('; ') + '.');
-    linhasMedicoesCalculadas(r).forEach(l => L.push(l.origem + ' — ' + l.nome + ': ' + l.valor +
-      (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
-      (l.faixa ? ' (' + l.faixa + ')' : '') +
-      (l.status ? ' (' + l.statusLabel.toLowerCase() + ')' : '') +
-      (l.alertaFaixa ? ' — ' + l.alertaFaixa : '') + '.'));
-    (sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [])
-      .map(normalizarMateriaPrima).filter(m => m.trocasLote > 0)
-      .forEach(m => L.push('Matéria-prima ' + txt(m.tipo) + ': ' + linhaTempoMateriaPrima(m) + '.'));
-    if (recs.length) {
-      const por = {}; recs.forEach(x => por[txt(x.resultado) || 'Sem resultado'] = (por[txt(x.resultado) || 'Sem resultado'] || 0) + 1);
-      L.push('Recebimentos: ' + Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.');
-      recs.filter(x => txt(x.motivo)).forEach(x => L.push(txt(x.produto) + ' (' + txt(x.resultado).toLowerCase() + '): ' + txt(x.motivo) + '.'));
-    }
-    [['Ocorrências', r.ocorrencias], ['Paradas', r.paradas], ['Segurança', r.seguranca],
-     ['Pendências', r.pendencias]].forEach(([titulo, valor]) => {
-      if (txt(valor)) L.push(titulo + ': ' + txt(valor).replace(/\s*\n\s*/g, ' '));
-    });
-    return L.join('\n');
-  }
   function reportText(r, whatsapp) {
     if (ehReportTurno(r) && r.postos.length > 1)
       return consolidatedText(r, whatsapp);
@@ -926,12 +875,11 @@
         (l.status ? ' — ' + l.statusLabel : '') +
         (l.alertaFaixa ? ' — ' + l.alertaFaixa : '')));
     }
-    if (sectionVisible(r, 'resumo')) { sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
+    if (sectionVisible(r, 'resumo')) { sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
     if (sectionVisible(r, 'uim')) {
       const uim = registroUIMInfo(r);
       sec('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
-      if (uim.descricao) sec('Descrição p/ UIM', uim.descricao);
     }
     if (sectionVisible(r, 'fotos') && (r.fotos || []).length) L.push('', b + 'Fotos:' + b + ' ' + r.fotos.length + ' foto(s) no PDF completo.');
     L.push('', 'DPV — Digitalização do Processo de Verificação, desenvolvido por Gustavo Thomazzo Garcia.');
@@ -966,386 +914,7 @@
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
-  /* ---------- Dados brutos: separação local, sem IA externa ----------
-     Definições (Gustavo): Resumo = síntese de tudo (não cópia nem fragmento);
-     Descrição do posto = objetivamente tudo que foi visto/feito no posto;
-     Ocorrências = tudo de relevante/não normal do turno; Pendências = o que
-     não teve fechamento (tubo que retorna, análise fora da planta, discussão
-     com a supervisão). Rótulos têm prioridade; nada é aplicado sem revisão. */
   const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const ROTULOS_BRUTOS = [
-    ['resumo', /^(resumo|resumo do turno)\s*[:\-]\s*/i],
-    ['descricao', /^(descricao|descricao do posto|uim|descricao uim)\s*[:\-]\s*/i],
-    ['impactos', /^(impactos?)\s*[:\-]\s*/i],
-    ['ocorrencias', /^(ocorrencias?|ocorrencia|nc|nao conformidade)\s*[:\-]\s*/i],
-    ['paradas', /^(paradas?|parada de linha)\s*[:\-]\s*/i],
-    ['seguranca', /^(seguranca|seguranca do trabalho)\s*[:\-]\s*/i],
-    ['pendencias', /^(pendencias?|passagem de turno|passagem)\s*[:\-]\s*/i]
-  ];
-  const SITUACAO_BRUTA = [
-    ['Corte de Compressão', /(corte de compressao)/],
-    ['Tubo retrabalhado', /(retrabalhad)/],
-    ['Não acompanhado', /(nao acompanhad|sem acompanhamento)/],
-    ['Sucateado', /(sucatead|sucata)/],
-    ['Reprovado', /(reprovad|nao conforme|nok|fora do criterio|fora de especificacao)/],
-    ['Pendente', /(pendente|aguardando|on hold|retido|segurado|em analise)/],
-    ['Liberado', /(liberad|aprovad|\bok\b|conforme)/]
-  ];
-  const RE_PENDENCIA = /(pendencia|pendente|em analise|aguardando|nao resolv|sem fechamento|retornar|retorno|proximo turno|passagem|discutir|discussao|supervisao|aprovacao|decisao|definir|definicao|on hold|retido|segurado|falta |faltando)/;
-  const RE_OCORRENCIA = /(ocorrencia|problema|falha|defeito|dano|avaria|nao conformidade|\bnc\b|vazamento|alarme|desvio|anormal|fora do criterio|fora de especificacao|puxando|soltando|descolando|trinca|amassad|risco no tubo|contaminacao|reprovad|sucatead)/;
-  /* Quebra em frases sem partir abreviações (Rev. 06, nº, S.P.A.), decimais
-     nem horários (11:20h às 12:20h); fragmentos e continuações são reunidos. */
-  function frasesBrutas(texto) {
-    const PH = '\u0001';
-    const proteger = s => s
-      .replace(/(?:\b[A-ZÀ-Ú]\.){2,}/g, m => m.replace(/\./g, PH))
-      .replace(/\b(Rev|Fáb|Fab|Sr|Sra|Dr|Dra|Prof|Eng|nº|n|p|ex|etc|aprox|obs|pág|pag|fl|vol|un|kg|mm|cm)\./gi, '$1' + PH)
-      .replace(/\b([A-ZÀ-Ú])\./g, '$1' + PH)
-      .replace(/(\d)\.(\d)/g, '$1' + PH + '$2');
-    const brutas = [];
-    String(texto || '').split(/\r?\n/).forEach(linha => {
-      proteger(linha).split(/(?<=[.;])\s+(?=[A-ZÀ-Ú0-9(])/)
-        .forEach(p => { const f = p.split(PH).join('.').replace(/^[-•*\s]+/, '').trim(); if (f) brutas.push(f); });
-    });
-    const frases = [];
-    brutas.forEach(f => {
-      const ant = frases[frases.length - 1];
-      const fragmento = ant && (/^(rev|fab|fáb|nº|sr|dr)\.?$/i.test(ant) || ant.length <= 3);
-      const continuacao = ant && !/[.!?:;]$/.test(ant) && /^[a-zà-ú(]/.test(f) &&
-        !ROTULOS_BRUTOS.some(([, re]) => re.test(semAcento(f)));
-      if (fragmento || continuacao) frases[frases.length - 1] = ant.replace(/[.\s]+$/, '') + '. ' + f;
-      else frases.push(f);
-    });
-    return frases;
-  }
-  function parseRawNotes(texto, opts) {
-    opts = opts || {};
-    const itensPosto = opts.itens || [];
-    const out = { resumo: '', descricao: '', impactos: '', ocorrencias: '', paradas: '',
-      seguranca: '', pendencias: '', tubos: [], itensPosto: [], naoClassificado: [] };
-    let resumoRotulado = '';
-    const juntar = (campo, frase) => {
-      const f = String(frase || '').trim(); if (!f) return;
-      const ja = out[campo].split('\n').some(x => semAcento(x) === semAcento(f));
-      if (!ja) out[campo] = out[campo] ? out[campo] + '\n' + f : f;
-    };
-    frasesBrutas(texto).forEach(frase => {
-      const limpa = semAcento(frase);
-      for (const [campo, re] of ROTULOS_BRUTOS) {
-        const m = limpa.match(re);
-        if (m) {
-          const resto = frase.slice(m[0].length).trim() || frase;
-          if (campo === 'resumo') resumoRotulado = resumoRotulado ? resumoRotulado + ' ' + resto : resto;
-          else juntar(campo, resto);
-          return;
-        }
-      }
-      const numeros = opts.tipo === 'parametros' ? [] : [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
-        .map(m => (m[1] || m[0]).replace(/^tubo\s+/i, '').trim());
-      if (numeros.length) {
-        let situacao = 'Liberado';
-        for (const [sit, re] of SITUACAO_BRUTA) if (re.test(limpa)) { situacao = sit; break; }
-        const itensNok = itensPosto.filter(it => {
-          const nome = semAcento(it.nome || it);
-          return nome.length > 3 && limpa.includes(nome) &&
-            /(nao conforme|nok|fora|reprovad|pendente|dano|avaria|problema|falta|sem )/.test(limpa);
-        }).map(it => it.nome || it);
-        if (itensNok.length && situacao === 'Liberado') situacao = 'Pendente';
-        let motivo = (situacao === 'Reprovado' || situacao === 'Sucateado' || itensNok.length)
-          ? frase.replace(/\b\d{2}\s\d\s\d{4,6}\b/g, '').replace(/^[\s\-:;,.]+|[\s\-:;,.]+$/g, '').trim() : '';
-        /* só a palavra da situação não é motivo: bloqueia até escrever na revisão */
-        if (/^(reprovado|sucateado|liberado|pendente|nao conforme|nok)$/i.test(semAcento(motivo))) motivo = '';
-        numeros.forEach(numero => {
-          if (!out.tubos.some(t => t.numero === numero))
-            out.tubos.push({ numero, situacao, motivo, itensNok, itens: [] });
-        });
-        /* fato relevante junto ao tubo não se perde: vai p/ ocorrência/pendência */
-        if (frase.length > 45 && RE_PENDENCIA.test(limpa)) juntar('pendencias', frase);
-        else if (frase.length > 45 && RE_OCORRENCIA.test(limpa)) juntar('ocorrencias', frase);
-        return;
-      }
-      const ehSeg = /(seguranca|acidente|quase acidente|\bepi\b|risco de|trabalho em altura|area isolada)/.test(limpa);
-      const ehParada = /(parada|parou|linha parada|manutencao|quebra|quebrou|downtime|sem producao)/.test(limpa) &&
-        !/(almoco|intervalo|refeicao)/.test(limpa);
-      const ehPend = RE_PENDENCIA.test(limpa);
-      const ehOcor = RE_OCORRENCIA.test(limpa);
-      const ehImpacto = /(impacto|atraso|perda de producao|afetou|comprometeu)/.test(limpa);
-      if (ehSeg) return juntar('seguranca', frase);
-      if (ehParada) { juntar('paradas', frase); if (ehPend) juntar('pendencias', frase); return; }
-      if (ehImpacto && !ehOcor) return juntar('impactos', frase);
-      if (ehPend || ehOcor) {
-        if (ehOcor) juntar('ocorrencias', frase);
-        if (ehPend) juntar('pendencias', frase);
-        if (ehImpacto) juntar('impactos', frase);
-        return;
-      }
-      juntar('descricao', frase);
-    });
-    /* ---- Descrição do posto: tudo que foi visto/feito, objetivo ---- */
-    const linhasDesc = out.descricao ? out.descricao.split('\n') : [];
-    if (out.tubos.length) {
-      const por = {}; out.tubos.forEach(t => (por[t.situacao] = por[t.situacao] || []).push(t.numero));
-      linhasDesc.push('Verificação de ' + plural(out.tubos.length, 'tubo', 'tubos') + ': ' +
-        Object.entries(por).map(([sit, nums]) => nums.length + ' ' + (nums.length > 1 ? sit.toLowerCase().replace(/o$/, 'os').replace(/ão$/, 'ões') : sit.toLowerCase()) +
-          ' (' + nums.join(', ') + ')').join('; ') + '.');
-    }
-    ['ocorrencias', 'pendencias', 'paradas', 'seguranca', 'impactos'].forEach(campo => {
-      (out[campo] ? out[campo].split('\n') : []).forEach(f => {
-        if (!linhasDesc.some(x => semAcento(x) === semAcento(f))) linhasDesc.push(f);
-      });
-    });
-    out.descricao = linhasDesc.join('\n');
-    /* ---- Resumo: síntese de tudo, frase objetiva, sem cópia/fragmento ---- */
-    const encurtar = (s, max) => {
-      let t = String(s || '').replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim();
-      if (t.length > max) t = t.slice(0, max).replace(/\s+\S*$/, '') + '…';
-      return t;
-    };
-    const partes = [];
-    const contexto = [opts.planta, opts.posto].filter(Boolean).join(' — ');
-    const linhasAtiv = out.descricao.split('\n').filter(l => !/^verifica/i.test(l));
-    let atividade = linhasAtiv[0] || '';
-    if (atividade.length < 40 && linhasAtiv[1]) atividade = atividade.replace(/[.]$/, '') + ' — ' + linhasAtiv[1].replace(/[.]$/, '');
-    if (resumoRotulado && resumoRotulado.length > 12) partes.push(encurtar(resumoRotulado, 140));
-    else if (atividade && !/^verifica/i.test(atividade)) partes.push(encurtar(atividade, 110));
-    else if (contexto) partes.push('Verificação em ' + contexto);
-    if (opts.tipo === 'parametros' && !partes.some(p => semAcento(p).includes('parametro')))
-      partes.push('Parâmetros do posto verificados no turno');
-    if (out.tubos.length) {
-      const por = {}; out.tubos.forEach(t => por[t.situacao] = (por[t.situacao] || 0) + 1);
-      const contagem = plural(out.tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +
-        Object.entries(por).map(([k, v]) => v + ' ' + (v > 1 ? k.toLowerCase().replace(/o$/, 'os').replace(/ão$/, 'ões') : k.toLowerCase())).join(', ');
-      if (!partes.some(p => semAcento(p).includes('tubo'))) partes.push(contagem);
-    }
-    const fato = ['pendencias', 'ocorrencias', 'paradas', 'seguranca', 'impactos']
-      .map(c => (out[c] || '').split('\n')[0]).find(Boolean);
-    if (fato && !partes.some(p => semAcento(p).includes(semAcento(fato).slice(0, 30)))) {
-      const mPpt = fato.match(/(PPT\s*\d+).*?em an[áa]lise.*?devido\s+(?:tema\s+d[aoe]\s+)?(.+?)\)?\.?$/i);
-      const mAg = fato.match(/aguardando\s+(.+)/i);
-      partes.push(mPpt ? mPpt[1] + ' em análise: ' + encurtar(mPpt[2], 80)
-        : mAg ? 'Aguardando ' + encurtar(mAg[1], 90) : encurtar(fato, 130));
-    }
-    extrairItensBrutos(texto, itensPosto, out);
-    out.resumo = partes.filter(Boolean).join('; ');
-    if (out.resumo) out.resumo = out.resumo.charAt(0).toUpperCase() + out.resumo.slice(1) +
-      (/[.!?…]$/.test(out.resumo) ? '' : '.');
-    return out;
-  }
-  /* ---------- v51: dados brutos guiados ----------
-     O texto colado pode trazer vários postos do turno. Cada bloco é
-     separado pelo título do posto, analisado campo a campo e devolvido
-     com o que foi entendido, o que faltou e o que bloqueia a aplicação.
-     Nada é aplicado sem confirmação do verificador (tela de revisão). */
-  const CAMPOS_BRUTOS_GUIADOS = [['resumo', 'Resumo do posto'],
-    ['descricao', 'Descrição do posto (UIM)'], ['impactos', 'Impactos'],
-    ['ocorrencias', 'Ocorrências'], ['paradas', 'Paradas'],
-    ['seguranca', 'Segurança'], ['pendencias', 'Pendências (passagem de turno)']];
-  /* Valores/status de itens do checklist citados nas anotações:
-     "luminosidade 800 lux conforme", "etiquetas não conforme",
-     "espessura do adesivo 2,1 2,2 …" (12 medições). Liga ao tubo da
-     frase; sem tubo, fica como item do posto (parâmetros). */
-  function extrairItensBrutos(texto, itensPosto, out) {
-    out.itensPosto = out.itensPosto || [];
-    (out.tubos || []).forEach(t => { t.itens = t.itens || []; });
-    const itens = (itensPosto || []).map(it => {
-      const nome = nomeItemAtual(it.nome || it);
-      const sig = semAcento(nome).replace(/\([^)]*\)/g, ' ')
-        .split(/[^a-z0-9]+/).filter(w => w.length > 2 &&
-          !['de', 'do', 'da', 'dos', 'das', 'e'].includes(w));
-      return { nome, unidade: txt(it.unidade), sig, cheio: semAcento(nome) };
-    }).filter(it => it.nome && it.sig.length);
-    if (!itens.length) return out;
-    const UNIDADES = ['lux', 'mm', 'cm', 'm', '%', '°c', 'c', 'bar', 'psi', 'µm', 'um', 'microns', 'kg', 'g', 'v', 'a', 'hz', 'rpm'];
-    frasesBrutas(texto).forEach(frase => {
-      const limpa = semAcento(frase);
-      const numerosTubo = [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
-        .map(m => (m[1] || m[0]).replace(/^tubo\s+/i, '').trim());
-      itens.forEach(it => {
-        const citado = limpa.includes(it.cheio) ||
-          (it.sig.length > 1 && it.sig.every(w => new RegExp('\\b' + w).test(limpa))) ||
-          (it.sig.length === 1 && new RegExp('\\b' + it.sig[0] + '\\b').test(limpa));
-        if (!citado) return;
-        const semTubo = frase.replace(/\b\d{2}\s\d\s\d{4,6}\b/g, ' ')
-          .replace(/\b\d{1,2}:\d{2}\b/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' ');
-        const achados = [...semTubo.matchAll(/-?\d+(?:[.,]\d+)?\s*(%|°c|lux|mm|cm|bar|psi|µm|um|microns|kg|rpm|hz)?/gi)]
-          .map(m => ({ valor: m[0].trim().replace(/\s*(%|°c|lux|mm|cm|bar|psi|µm|um|microns|kg|rpm|hz)$/i, '').trim(),
-            unidade: (m[1] || '').toLowerCase() }))
-          .filter(x => x.valor && !/^(19|20)\d{2}$/.test(x.valor));
-        const status = /(nao conforme|nok|reprovad|fora do criterio|fora de especificacao)/.test(limpa) ? 'nao_conforme'
-          : /(nao aplicavel|\bn\/a\b)/.test(limpa) ? 'nao_aplicavel'
-          : /\bpendente\b/.test(limpa) ? 'pendente'
-          : /(conforme|\bok\b|aprovad)/.test(limpa) ? 'conforme' : '';
-        if (!achados.length && !status) return;
-        const registro = { nome: it.nome,
-          valor: achados.length ? achados[0].valor : '',
-          unidade: it.unidade || (achados[0] && UNIDADES.includes(achados[0].unidade) ? achados[0].unidade : ''),
-          status };
-        if (achados.length > 1) registro.medicoes = achados.map(x => x.valor);
-        const destinos = numerosTubo.length
-          ? (out.tubos || []).filter(t => numerosTubo.includes(t.numero))
-          : [];
-        if (destinos.length) destinos.forEach(t => {
-          const i = t.itens.findIndex(x => x.nome === registro.nome);
-          if (i >= 0) t.itens[i] = Object.assign({}, t.itens[i], registro,
-            { valor: registro.valor || t.itens[i].valor, status: registro.status || t.itens[i].status });
-          else t.itens.push(registro);
-          if (registro.status === 'nao_conforme' && !t.itensNok.includes(registro.nome))
-            t.itensNok.push(registro.nome);
-        });
-        else {
-          const i = out.itensPosto.findIndex(x => x.nome === registro.nome);
-          if (i >= 0) out.itensPosto[i] = Object.assign({}, out.itensPosto[i], registro,
-            { valor: registro.valor || out.itensPosto[i].valor,
-              status: registro.status || out.itensPosto[i].status });
-          else out.itensPosto.push(registro);
-        }
-      });
-    });
-    return out;
-  }
-  const ROTULOS_CONHECIDOS_BRUTOS = /^(resumo|resumo do turno|descricao|descricao do posto|uim|descricao uim|impactos?|ocorrencias?|nc|nao conformidade|paradas?|parada de linha|seguranca|seguranca do trabalho|pendencias?|passagem de turno|passagem|posto|atividade|local)\s*[:\-]/i;
-  function tituloPostoBruto(linha, postos) {
-    const limpa = semAcento(String(linha || '').replace(/^[#\-•*\s]+/, '').trim());
-    if (!limpa || limpa.length > 90) return null;
-    const semRotulo = limpa.replace(/^(posto|atividade|local)\s*[:\-]\s*/, '');
-    for (const p of postos || []) {
-      const nome = semAcento(p.nome || p.posto || '');
-      if (nome.length < 3) continue;
-      const combos = [nome,
-        semAcento([p.planta, p.nome || p.posto].filter(Boolean).join(' / ')),
-        semAcento([p.planta, p.nome || p.posto].filter(Boolean).join(' - ')),
-        semAcento([p.area, p.planta, p.nome || p.posto].filter(Boolean).join(' / '))];
-      const casa = combos.some(c => c && (semRotulo === c || semRotulo === c + ':' ||
-        semRotulo.startsWith(c + ':') || semRotulo.startsWith(c + ' -') ||
-        semRotulo.startsWith(c + ' (')));
-      /* título solto (linha curta terminando em :) ou rótulo Posto: */
-      if (casa && (/^(posto|atividade|local)\s*[:\-]/.test(limpa) ||
-          /[:#]\s*$/.test(String(linha).trim()) || semRotulo === nome ||
-          combos.includes(semRotulo)))
-        return p;
-    }
-    return null;
-  }
-  function analisarBlocoBruto(bloco) {
-    const p = bloco.posto, dados = bloco.dados;
-    const entendido = [], faltando = [];
-    CAMPOS_BRUTOS_GUIADOS.forEach(([k, label]) => {
-      if (txt(dados[k])) entendido.push({ campo: k, label, detalhe: txt(dados[k]).split('\n')[0] });
-      else faltando.push({ campo: k, label, bloqueia: false,
-        motivo: 'não identificado nas anotações — preencha na revisão ou deixe desmarcado' });
-    });
-    const tipo = p ? (p.tipo || 'tubos') : 'tubos';
-    if (tipo === 'parametros') {
-      if ((dados.itensPosto || []).length)
-        entendido.push({ campo: 'itens', label: 'Parâmetros citados',
-          detalhe: dados.itensPosto.map(i => i.nome +
-            (i.valor ? ': ' + i.valor + (i.unidade ? ' ' + i.unidade : '') : '') +
-            (i.status ? ' (' + labelStatus(i.status) + ')' : '')).join('; ') });
-      else faltando.push({ campo: 'itens', label: 'Parâmetros', bloqueia: false,
-        motivo: 'nenhum parâmetro com valor/status reconhecido' });
-    } else if ((dados.tubos || []).length) {
-      entendido.push({ campo: 'tubos', label: 'Tubos',
-        detalhe: dados.tubos.map(t => t.numero + ' — ' + t.situacao +
-          ((t.itens || []).length ? ' (' + t.itens.map(i => i.nome +
-            (i.valor ? ' ' + i.valor + (i.unidade ? ' ' + i.unidade : '') : '') +
-            (i.status ? ' ' + labelStatus(i.status) : '')).join(', ') + ')' : '')).join('; ') });
-      dados.tubos.forEach(t => {
-        if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !txt(t.motivo))
-          faltando.push({ campo: 'tubos', label: 'Tubo ' + t.numero, bloqueia: true,
-            motivo: t.situacao + ' sem motivo/disposição — escreva o motivo na revisão para poder aplicar os tubos' });
-      });
-    } else faltando.push({ campo: 'tubos', label: 'Tubos', bloqueia: false,
-      motivo: 'nenhum número de tubo reconhecido neste bloco' });
-    if (tipo !== 'parametros' && (dados.itensPosto || []).length)
-      entendido.push({ campo: 'itens', label: 'Itens citados sem tubo',
-        detalhe: dados.itensPosto.map(i => i.nome +
-          (i.valor ? ': ' + i.valor + (i.unidade ? ' ' + i.unidade : '') : '') +
-          (i.status ? ' (' + labelStatus(i.status) + ')' : '')).join('; ') +
-          ' — confira: sem número de tubo, não entram em tubo nenhum' });
-    const citados = new Set([].concat((dados.itensPosto || []).map(i => i.nome),
-      ...(dados.tubos || []).map(t => (t.itens || []).map(i => i.nome))));
-    const semCitacao = ((p && p.itens) || []).map(it => nomeItemAtual(it.nome || it))
-      .filter(nome => nome && !citados.has(nome));
-    if (semCitacao.length) faltando.push({ campo: 'checklist', label: 'Checklist', bloqueia: false,
-      motivo: semCitacao.length + ' item(ns) sem valor/status nas anotações: ' +
-        semCitacao.slice(0, 6).join(', ') + (semCitacao.length > 6 ? '…' : '') });
-    if (!p) faltando.unshift({ campo: 'posto', label: 'Posto de destino', bloqueia: true,
-      motivo: 'não identifiquei de qual posto é este bloco — escolha o destino na revisão' });
-    (bloco.naoClassificado || []).forEach(linha =>
-      faltando.push({ campo: 'naoClassificado', label: 'Não classificado', bloqueia: false,
-        motivo: '“' + linha + '” não entrou em campo nenhum — confira e lance manualmente se precisar' }));
-    bloco.entendido = entendido; bloco.faltando = faltando;
-    bloco.completo = !faltando.some(f => f.bloqueia);
-    return bloco;
-  }
-  /* postos: descritores {areaId, plantaId, postoId, area, planta, nome,
-     tipo, itens, noTurno}. opts.atual = descritor do posto em edição. */
-  function parseRawNotesGuided(texto, postos, opts) {
-    opts = opts || {}; postos = postos || [];
-    const blocos = [];
-    let atual = null;
-    const abrir = (posto, titulo) => {
-      atual = { posto: posto || null, tituloDetectado: titulo || '',
-        linhas: [], naoClassificado: [] };
-      blocos.push(atual);
-    };
-    String(texto || '').split(/\r?\n/).forEach(linhaBruta => {
-      const linha = linhaBruta.trim();
-      if (!linha) return;
-      const destino = tituloPostoBruto(linha, postos);
-      if (destino) {
-        const resto = linha.replace(/^[^:]*:\s*/, '');
-        const soTitulo = semAcento(resto) === semAcento(destino.nome || destino.posto || '') ||
-          !resto || resto === linha;
-        abrir(destino, linha.replace(/[:#\s]+$/, ''));
-        if (!soTitulo && resto && semAcento(resto) !== semAcento(linha)) atual.linhas.push(resto);
-        return;
-      }
-      if (!atual) abrir(opts.atual || null, '');
-      const rotulo = linha.match(/^([A-Za-zÀ-ú][A-Za-zÀ-ú ]{2,28})\s*:\s*(.*)$/);
-      if (rotulo && !ROTULOS_CONHECIDOS_BRUTOS.test(semAcento(linha))) {
-        atual.naoClassificado.push(linha);
-        return;
-      }
-      atual.linhas.push(linha);
-    });
-    const fundidos = [];
-    blocos.filter(b => b.linhas.length || b.naoClassificado.length || b.posto)
-      .forEach(b => {
-        const ant = fundidos[fundidos.length - 1];
-        const mesmaChave = x => x ? [x.areaId, x.plantaId, x.postoId].join('/') : '';
-        if (ant && b.posto && mesmaChave(ant.posto) === mesmaChave(b.posto)) {
-          ant.linhas.push(...b.linhas); ant.naoClassificado.push(...b.naoClassificado);
-        } else fundidos.push(b);
-      });
-    if (!fundidos.length) fundidos.push({ posto: opts.atual || null,
-      tituloDetectado: '', linhas: [], naoClassificado: [] });
-    return fundidos.map(b => {
-      const textoBloco = b.linhas.join('\n');
-      const dados = parseRawNotes(textoBloco, { itens: b.posto ? (b.posto.itens || []) : [],
-        tipo: b.posto ? (b.posto.tipo || 'tubos') : 'tubos',
-        area: b.posto ? b.posto.area : '', planta: b.posto ? b.posto.planta : '',
-        posto: b.posto ? (b.posto.nome || b.posto.posto) : '' });
-      return analisarBlocoBruto({ posto: b.posto, tituloDetectado: b.tituloDetectado,
-        texto: textoBloco, naoClassificado: b.naoClassificado, dados });
-    });
-  }
-  /* Só aplica o confirmado e completo: destino escolhido e, se os tubos
-     foram confirmados, nenhum tubo bloqueado sem motivo. */
-  function validarBlocoBruto(bloco, selecao) {
-    selecao = selecao || {};
-    const erros = [];
-    if (!bloco || !bloco.posto) erros.push('Escolha o posto de destino deste bloco.');
-    const campos = selecao.campos || [];
-    if (!campos.length && !selecao.tubos && !selecao.itens)
-      erros.push('Nada confirmado para aplicar neste bloco.');
-    if (selecao.tubos && bloco && bloco.dados)
-      (bloco.dados.tubos || []).forEach(t => {
-        if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !txt(t.motivo))
-          erros.push('Tubo ' + t.numero + ' (' + t.situacao + ') sem motivo/disposição.');
-      });
-    return erros;
-  }
   /* Prévia simples da saída escolhida (Finalizar report): o que vai sair,
      em linhas curtas, antes de gerar PDF ou copiar a mensagem. */
   function previaSaida(rs, escopo, indice) {
@@ -1727,7 +1296,6 @@
       const linha = (titulo, valor) => { if (txt(valor)) H.push('<p style="margin:10px 0 0"><b>' + escHtml(titulo) + '</b><br>' +
         escHtml(valor).replace(/\n/g, '<br>') + '</p>'); };
       H.push('<p style="margin:10px 0 0"><b>Resumo</b><br>' + escHtml(resumoFrase(r)) + '</p>');
-      if (sectionVisible(r, 'resumo')) linha('Descrição do posto', r.descricao);
       const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
       if (mp.length) H.push('<p style="margin:10px 0 4px"><b>Matérias-primas</b></p>' +
         '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Tipo / produto') + th('Lote atual') + th('Data/hora de início') + th('Rastreabilidade (trocas de lote)') + th('Fabricante') + th('Escopo') + '</tr>' +
@@ -1767,7 +1335,6 @@
       if (sectionVisible(r, 'uim')) {
         const uim = registroUIMInfo(r);
         linha('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
-        if (uim.descricao) linha('Descrição p/ UIM', uim.descricao);
       }
       if (sectionVisible(r, 'fotos') && (r.fotos || []).length)
         H.push('<p style="margin:10px 0 0"><b>Fotos:</b> ' + r.fotos.length + ' foto(s) no PDF completo.</p>');
@@ -1790,8 +1357,7 @@
         linhaG('Não conformidades', geral.ncs) + linhaG('Impactos', geral.impactos) +
         linhaG('Paradas', geral.paradas) + linhaG('Segurança', geral.seguranca) +
         linhaG('Pendências (passagem de turno)', geral.pendencias) +
-        linhaG('Registro no UIM', uimG.detalhe.replace(/^Registro no UIM:\s*/i, '')) +
-        linhaG('Descrição p/ UIM', uimG.descricao) + '</div>';
+        linhaG('Registro no UIM', uimG.detalhe.replace(/^Registro no UIM:\s*/i, '')) + '</div>';
       return blocoGeral + lista.map(bloco)
         .join('<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">')
         .replace(/^/, '<hr style="border:0;border-top:1px solid #d7dee5;margin:18px 0">');
@@ -2056,11 +1622,11 @@
         nome: txt(i.nome), codigo: txt(i.codigo),
         validadeCalibracao: dataBR(i.calibracao), status: txt(i.situacao)
       })).filter(i => i.nome || i.codigo) : [],
-      descricao: vis('resumo') ? bullets(r.descricao) : [],
+      descricao: [], /* v52: só o Geral usa esta seção p/ listar os postos */
       ocorrencias, paradasImpactos,
       seguranca: vis('resumo') ? bullets(r.seguranca) : [],
       pendencias, registroUIM: uim, uimDetalhe: vis('uim') ? uim.detalhe : '',
-      uimDescricao: vis('uim') ? uim.descricao : '', uimTom: uim.tom, uimStatus: uim.status,
+      uimTom: uim.tom, uimStatus: uim.status,
       assinatura: txt(r.verificador), fotos,
       fotosTotal: vis('fotos') ? (r.fotos || []).length : 0, completo
     };
@@ -2664,6 +2230,9 @@
     p.tubos = p.tubos.map(t => Object.assign({}, t, {
       checklist: aplicarCalculosChecklist(t && t.checklist) }));
     p.secoesConcluidas = p.secoesConcluidas || {};
+    /* v52: campos removidos não voltam ao salvar/sair; report antigo abre
+       normalmente e o restante fica legível. */
+    delete p.descricao; delete p.dadosBrutos; delete p.descricaoUIM;
     p.registroUIM = normalizarRegistroUIM(p);
     return p;
   }
@@ -2735,15 +2304,16 @@
       nome: nomeItemAtual(c.nome), unidade: c.unidade || '', status: '', valor: '',
       ...(qtdMedicoesItem(c) ? { qtdMedicoes: qtdMedicoesItem(c),
         medicoes: Array(qtdMedicoesItem(c)).fill('') } : {}) }));
-    ['resumo', 'descricao', 'impactos', 'ocorrencias', 'paradas',
-     'seguranca', 'pendencias', 'dadosBrutos'].forEach(k => { copia[k] = ''; });
-    copia.registroUIM = { status: '', observacao: '', descricao: '' };
+    ['resumo', 'impactos', 'ocorrencias', 'paradas',
+     'seguranca', 'pendencias'].forEach(k => { copia[k] = ''; });
+    delete copia.descricao; delete copia.dadosBrutos; delete copia.descricaoUIM;
+    copia.registroUIM = { status: '', observacao: '' };
     copia.secoesConcluidas = {};
     return copia;
   }
 
   /* ---------- v40: modo híbrido — Geral do turno ----------
-     Cada posto continua detalhado (checklist/tubos/parâmetros, descrição,
+     Cada posto continua detalhado (checklist/tubos/parâmetros,
      ocorrências etc. do posto). O Geral do turno compila automaticamente
      resumo, ocorrências, pendências, paradas, segurança, impactos,
      Registro no UIM e NCs de todos os postos. É editável: editar marca
@@ -2825,7 +2395,7 @@
       pendFinal = ehSemRegistro(pendencias) ? linha : pendencias + '\n' + linha;
     }
     if (!ehSemRegistro(pendFinal)) partes.push('com pendências para o próximo turno');
-    /* UIM do turno: pior situação manda; observação/descrição por posto */
+    /* UIM do turno: pior situação manda; observação por posto */
     const regs = postos.map(p => ({ p, reg: normalizarRegistroUIM(p) }));
     const statusUIM = regs.some(x => x.reg.status === 'nao_registrado') ? 'nao_registrado'
       : regs.some(x => x.reg.status === 'registrado') ? 'registrado'
@@ -2848,8 +2418,7 @@
       impactos: compilarCampoGeral(postos, 'impactos'),
       ncs: listaNCs.length ? listaNCs.map(linhaNCGeral).join('\n')
         : 'Sem não conformidades registradas neste turno.',
-      registroUIM: { status: statusUIM, observacao: juntarUIM('observacao'),
-        descricao: juntarUIM('descricao') },
+      registroUIM: { status: statusUIM, observacao: juntarUIM('observacao') },
       editado: false, compiladoEm: new Date().toISOString()
     };
   }
@@ -2878,8 +2447,6 @@
     const fake = Object.assign({}, comum, {
       area: '', planta: '', posto: 'Geral do turno', tipo: 'tubos',
       resumo: geral.resumo,
-      descricao: 'Postos verificados neste turno: ' +
-        postos.map((p, i) => (i + 1) + '. ' + rotuloPostoSaida(p)).join('; ') + '.',
       impactos: geral.impactos, ocorrencias: geral.ocorrencias,
       paradas: geral.paradas, seguranca: geral.seguranca,
       pendencias: geral.pendencias, registroUIM: geral.registroUIM,
@@ -2887,6 +2454,8 @@
       inspetores: [], instrumentos: [], fotos: [], secoesOcultas: []
     });
     const m = flashModel(fake, { completo: opts.completo, ncs: [] });
+    m.descricao = ['Postos verificados neste turno: ' +
+      postos.map((p, i) => (i + 1) + '. ' + rotuloPostoSaida(p)).join('; ') + '.'];
     m.geralTurno = true;
     m.resumoTitulo = 'RESUMO DO TURNO';
     m.descricaoTitulo = 'POSTOS VERIFICADOS NESTE TURNO';
@@ -2920,10 +2489,9 @@
     sec('Pendências (passagem de turno)', geral.pendencias);
     const uim = registroUIMInfo({ registroUIM: geral.registroUIM });
     sec('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
-    if (uim.descricao) sec('Descrição p/ UIM', uim.descricao);
     return L.join('\n');
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, parseRawNotesGuided, validarBlocoBruto, previaSaida, previaTextoExato, CAMPOS_BRUTOS_GUIADOS, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
 });

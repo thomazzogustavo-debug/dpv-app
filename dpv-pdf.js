@@ -481,7 +481,7 @@
         }
       }
       if (m.descricao.length) {
-        secao('3', m.descricaoTitulo || 'DESCRIÇÃO DO POSTO', CORES.navy);
+        secao('3', m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', CORES.navy);
         m.descricao.forEach(linha => paragrafo(linha, { justify:true, after:3 }));
         y += 4;
       }
@@ -504,7 +504,6 @@
         texto(simboloUIM, MX + 8 - measure(simboloUIM, 'bold', 11) / 2, y + 2.5,
           'bold', 11, m.uimStatus === 'nao_aplicavel' ? CORES.cinzaAzul : CORES.branco);
         paragrafo(m.uimDetalhe, { x:MX + 24, font:'bold', color:corUIM, after:4 });
-        if (m.uimDescricao) paragrafo(m.uimDescricao, { justify:true, after:6 });
         y += 8;
       }
       if (m.fotos.length) {

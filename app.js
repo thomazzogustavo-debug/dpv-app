@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v51 · 28/12/2026';
+const APP_VERSION = 'v52 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -76,7 +76,7 @@ function load() {
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', situacoesPersonalizadas: [], rascunho: null };
 }
-let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
+let db = null, draft = null, turnoDraft = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
     faixasSalvasMsg = '', tubosAbertos = new Set(), ultimoRascunhoSalvoEm = null;
 
@@ -264,10 +264,10 @@ function novoDraft() {
   const uidPosto = uid();
   return { id: uidPosto, uidPosto, areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId,
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
-    projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', descricao: '', impactos: '',
+    projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
-    registroUIM: { status: '', observacao: '', descricao: '' },
-    dadosBrutos: '', tubos: [], recebimentos: [], parametros: [],
+    registroUIM: { status: '', observacao: '' },
+    tubos: [], recebimentos: [], parametros: [],
     materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
 }
 /* v38: o rascunho é o report do TURNO; `draft` é o posto ativo dele.
@@ -279,9 +279,10 @@ function prepararPostoDraft(postoR, comum) {
   p.uidPosto = p.uidPosto || uid(); p.id = p.uidPosto;
   ['tubos','recebimentos','parametros','materiasPrimas','inspetores','instrumentos','fotos']
     .forEach(k => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
-  ['resumo','descricao','impactos','ocorrencias','paradas','seguranca','pendencias','dadosBrutos','shiftLeader']
+  ['resumo','impactos','ocorrencias','paradas','seguranca','pendencias','shiftLeader']
     .forEach(k => { p[k] = p[k] || ''; });
   p.secoesConcluidas = p.secoesConcluidas || {};
+  delete p.descricao; delete p.dadosBrutos; delete p.descricaoUIM;
   p.registroUIM = C.normalizarRegistroUIM(p);
   return p;
 }
@@ -349,13 +350,13 @@ function nomePostoDraft(p) {
 }
 function trocarPostoTurno(i) {
   if (!turnoDraft || !turnoDraft.postos[i] || turnoDraft.postos[i] === draft) return;
-  sincronizarComuns(); rawReview = null; checklistAberto = false;
+  sincronizarComuns(); checklistAberto = false;
   draft = turnoDraft.postos[i]; turnoDraft.ativo = i;
   refresh(); window.scrollTo(0, 0);
   toast('Posto ' + (i + 1) + ' de ' + turnoDraft.postos.length + ': ' + nomePostoDraft(draft) + '.');
 }
 function adicionarPostoTurno(duplicar) {
-  sincronizarComuns(); rawReview = null; checklistAberto = false;
+  sincronizarComuns(); checklistAberto = false;
   let novo;
   if (duplicar) {
     novo = prepararPostoDraft(C.duplicarPostoReport(draft, uid()), C.comumDoTurno(turnoDraft));
@@ -380,12 +381,12 @@ function removerPostoTurno() {
     return toast('O turno precisa de pelo menos um posto.');
   const nome = nomePostoDraft(draft);
   const preenchido = (draft.tubos || []).length || (draft.recebimentos || []).length ||
-    (draft.fotos || []).length || String(draft.descricao || '').trim();
+    (draft.fotos || []).length || String(draft.resumo || '').trim();
   if (!confirm('Remover o posto “' + nome + '” deste turno?' +
       (preenchido ? '\n\nEle já tem lançamentos neste rascunho — eles saem junto.' : '') +
       '\n\nOs outros postos do turno ficam.')) return;
   const i = turnoDraft.postos.indexOf(draft);
-  turnoDraft.postos.splice(i, 1); rawReview = null;
+  turnoDraft.postos.splice(i, 1);
   draft = turnoDraft.postos[Math.min(i, turnoDraft.postos.length - 1)];
   refresh(); window.scrollTo(0, 0);
   toast('Posto removido do turno: ' + nome + '.');
@@ -601,12 +602,8 @@ function geralTurnoCard(numero) {
   const geral = geralDoDraft();
   const reg = geral.registroUIM;
   return '<div class="card geral-turno"><h2>' + numero + ' · Geral do turno</h2>' +
-  '<p class="hint">Compilado automaticamente do que foi registrado em <b>todos os postos</b> deste turno ' +
-  '(resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e não conformidades). ' +
-  'Você pode <b>editar</b> aqui sem apagar o detalhe de nenhum posto. ' +
-  (geral.editado ? '<b>Você editou o Geral</b> — recompilar pede confirmação antes de substituir. '
-                 : 'Enquanto não editar, ele acompanha os lançamentos dos postos. ') +
-  'A saída do turno abre com este Geral e depois traz o bloco de cada posto; o report individual continua só com o posto.</p>' +
+  '<p class="hint"><b>Preenchido automaticamente</b> com o que foi lançado nos postos — <b>só confira</b>. ' +
+  'Você não precisa preencher nada aqui; edite apenas se quiser corrigir alguma frase.</p>' +
   '<div class="grid">' +
   campoGeral('resumo', 'Resumo do turno') + campoGeral('ocorrencias', 'Ocorrências do turno') +
   campoGeral('ncs', 'Não conformidades do turno') + campoGeral('impactos', 'Impactos') +
@@ -619,8 +616,6 @@ function geralTurnoCard(numero) {
   '<label>Observação do UIM (turno)<input id="g-uim-observacao" data-geral-uim="observacao" value="' +
   esc(reg.observacao) + '" placeholder="' + (reg.status === 'nao_registrado'
     ? 'Por que não foi registrado no UIM?' : 'Algo relevante sobre o registro') + '"></label></div>' +
-  '<label>Descrição p/ UIM (turno)<textarea id="g-uim-descricao" data-geral-uim="descricao">' +
-  esc(reg.descricao) + '</textarea></label>' +
   '<div class="row"><button type="button" class="act" id="btn-compilar-geral">Gerar/atualizar compilação do turno</button></div></div>';
 }
 /* Captura o Geral exibido como edição manual (preserva o resto compilado). */
@@ -747,7 +742,7 @@ function relatorioHtml(r, completo) {
         esc(typeof i === 'string' ? '' : i.codigo) + '</td><td>' +
         esc(typeof i === 'string' ? '' : i.validadeCalibracao) + '</td><td><b>' +
         esc(typeof i === 'string' ? '' : i.status) + '</b></td></tr>').join('') + '</tbody></table>' : ''));
-  if (m.descricao.length) h += secaoFlash('3', m.descricaoTitulo || 'DESCRIÇÃO DO POSTO', '#0b3d66',
+  if (m.descricao.length) h += secaoFlash('3', m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', '#0b3d66',
     m.descricao.map(l => '<p class="flash-justificado">' + esc(l) + '</p>').join(''));
   h += secaoFlash('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
   h += secaoFlash('5', 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
@@ -758,8 +753,7 @@ function relatorioHtml(r, completo) {
     '<p class="flash-uim" style="color:' + TOM_CSS[m.uimTom] + '"><span class="flash-icone ' +
     (m.uimStatus === 'registrado' ? 'i-conforme' : m.uimStatus === 'nao_aplicavel' ? 'i-nao_aplicavel' : 'i-pendente') + '">' +
     (m.uimStatus === 'registrado' ? '✓' : m.uimStatus === 'nao_aplicavel' ? '—' : '!') + '</span> ' +
-    esc(m.uimDetalhe) + '</p>' +
-    (m.uimDescricao ? '<p class="flash-justificado">' + esc(m.uimDescricao).replace(/\n/g, '<br>') + '</p>' : ''));
+    esc(m.uimDetalhe) + '</p>');
   if (m.fotos.length) h += secaoFlash('9', 'FOTOS', '#cc0066',
     '<div class="flash-fotos">' + m.fotos.map(f =>
       '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
@@ -1041,7 +1035,6 @@ function renderMontar() {
     : '';
   el.innerHTML =
   postosTurnoCard() +
-  dadosBrutosCard() +
   secaoCard('onde', num(), 'Posto verificado — onde você está?',
   '<p class="hint">Área → ' + esc(rotuloPlantaAtual().toLowerCase()) + ' → posto. Não achou a planta/local ou o posto? Use os botões abaixo para cadastrar na hora — fica salvo para os próximos turnos. Para corrigir o nome, toque em Renomear; para tirar da lista, toque em Remover (pede confirmação e não apaga reports antigos). Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado em Cadastros.</p>' +
   '<div class="grid">' +
@@ -1101,8 +1094,8 @@ function renderMontar() {
     (s && C.tipoPosto(s) === 'recebimento') ? recebimentoCard()
     : (s && C.tipoPosto(s) === 'parametros') ? parametrosCard(s) : tubosCard(s)) : '') +
 
-  (vis.resumo ? secaoCard('resumo', num(), 'Resumo e descrição', '<div class="grid">' +
-  campo('resumo', 'Resumo do posto') + campo('descricao', 'Descrição do posto') + campo('impactos', 'Impactos') +
+  (vis.resumo ? secaoCard('resumo', num(), 'Resumo do posto', '<div class="grid">' +
+  campo('resumo', 'Resumo do posto') + campo('impactos', 'Impactos') +
   campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
   campo('pendencias', 'Pendências (passagem de turno)') + '</div>') : '') +
 
@@ -1127,11 +1120,7 @@ function registroUIMCard() {
   '<label>Observação (opcional)<input id="f-uim-observacao" value="' + esc(reg.observacao) +
     '" placeholder="' + (reg.status === 'nao_registrado'
       ? 'Por que não foi registrado no UIM?'
-      : 'Algo relevante sobre o registro') + '"></label></div>' +
-  '<label>Descrição p/ UIM<span class="campo-desc">Texto pronto para lançar no UIM, gerado a partir da descrição do posto. Dá para editar depois.</span>' +
-  '<textarea id="f-uim-descricao" placeholder="Toque em gerar ou escreva aqui">' + esc(reg.descricao) + '</textarea></label>' +
-  '<div class="row"><button type="button" class="preset-sem" id="btn-gerar-descricao-uim">Gerar descrição p/ UIM</button>' +
-  '<button type="button" class="ghost" id="btn-copiar-descricao-uim">Copiar descrição p/ UIM</button></div>';
+      : 'Algo relevante sobre o registro') + '"></label></div>';
 }
 
 /* Evidências: um botão só abre o seletor nativo do iPhone (Fototeca/Tirar Foto/Escolher Arquivos),
@@ -1201,9 +1190,7 @@ function campo(k, label) {
   const preset = C.SEM_NO_TURNO[k], rotuloPreset = (C.BOTOES_SEM_NO_TURNO || {})[k] || preset, descricao = C.DESCRICOES_CAMPOS[k];
   return '<label>' + label + (descricao ? '<span class="campo-desc">' + esc(descricao) + '</span>' : '') +
     '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
-    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') +
-    (k === 'descricao' ? '<span class="campo-desc">Gerada do que você lançou no report, enxuta para o UIM. Dá para editar depois.</span>' +
-      '<button type="button" class="preset-sem" id="btn-gerar-descricao">Gerar/atualizar descrição (UIM)</button>' : '') + '</label>';
+    (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') + '</label>';
 }
 function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.normalizarMateriaPrima(m0);
   return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.tipo) + '</b><span class="hint">' +
@@ -1561,7 +1548,7 @@ function bindMontar() {
   });
   [['#f-verificador','verificador'],['#f-data','data'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
    ['#f-sl','shiftLeader'],['#f-projeto','projeto'],['#f-cliente','cliente'],['#f-dimensoes','dimensoes'],
-   ['#f-resumo','resumo'],['#f-descricao','descricao'],['#f-impactos','impactos'],['#f-ocorrencias','ocorrencias'],
+   ['#f-resumo','resumo'],['#f-impactos','impactos'],['#f-ocorrencias','ocorrencias'],
    ['#f-paradas','paradas'],['#f-seguranca','seguranca'],['#f-pendencias','pendencias']]
    .forEach(([id, k]) => on(id, 'input', e => { draft[k] = e.target.value; persistDraft(); }));
   /* ao escolher um projeto já cadastrado, completa cliente/dimensões conhecidos */
@@ -1574,7 +1561,7 @@ function bindMontar() {
     persistDraft();
   });
   [['#f-uim-status','status'],
-   ['#f-uim-observacao','observacao'],['#f-uim-descricao','descricao']]
+   ['#f-uim-observacao','observacao']]
    .forEach(([id, k]) => on(id, k === 'status' ? 'change' : 'input', e => {
      draft.registroUIM = C.normalizarRegistroUIM(draft);
      draft.registroUIM[k] = e.target.value; persistDraft();
@@ -1585,26 +1572,6 @@ function bindMontar() {
          : 'Algo relevante sobre o registro';
      }
    }));
-  on('#btn-gerar-descricao-uim', 'click', e => {
-    e.preventDefault();
-    const ta = $('#f-uim-descricao'); if (!ta) return;
-    const r = reportDoDraft();
-    const ncs = (db.ncs || []).filter(nc => nc.data === r.data && nc.posto === r.posto && nc.planta === r.planta);
-    const gerada = String(draft.descricao || '').trim() || C.gerarDescricaoPosto(r, ncs);
-    if (!gerada) return toast('Preencha a descrição do posto ou lance tubos/parâmetros primeiro.');
-    const atual = ta.value.trim();
-    if (atual && atual !== gerada && !confirm('Substituir a descrição p/ UIM atual pela descrição do posto? O texto manual será apagado.')) return;
-    draft.registroUIM = C.normalizarRegistroUIM(draft);
-    ta.value = gerada; draft.registroUIM.descricao = gerada; persistDraft();
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    ta.focus(); toast('Descrição p/ UIM gerada.');
-  });
-  on('#btn-copiar-descricao-uim', 'click', e => {
-    e.preventDefault();
-    const texto = ($('#f-uim-descricao') || {}).value || '';
-    if (!texto.trim()) return toast('Gere ou escreva a descrição p/ UIM primeiro.');
-    copiar(texto, 'Descrição p/ UIM copiada.');
-  });
   on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
     tocarSecao('materiaPrima'); draft.materiasPrimas.push(C.normalizarMateriaPrima({ tipo, lote: $('#mp-lote').value.trim(),
       dataHoraInicio: $('#mp-datahora').value, fabricante: $('#mp-fab').value.trim(),
@@ -1871,22 +1838,6 @@ function bindMontar() {
       const prev = $('#previa-texto-exato');
       if (prev && prev.scrollIntoView) prev.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
-  const brutosTexto = $('#brutos-texto');
-  if (brutosTexto) brutosTexto.addEventListener('input', () => {
-    draft.dadosBrutos = brutosTexto.value; persistDraft();
-    if (rawReview) { rawReview = null; const rev = $('#brutos-revisao'); if (rev) rev.remove(); }
-  });
-  on('#brutos-analisar', 'click', () => {
-    draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
-    if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
-    const catalogo = catalogoPostosBrutos();
-    const atual = catalogo.find(p => p.noTurno && p.areaId === draft.areaId &&
-      p.plantaId === draft.plantaId && p.postoId === draft.postoId) || catalogo[0] || null;
-    rawReview = { blocos: C.parseRawNotesGuided(draft.dadosBrutos, catalogo, { atual }) };
-    renderMontar();
-    const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast('Anotações separadas por posto/campo — confira o entendido e o faltando antes de aplicar.');
-  });
   document.querySelectorAll('[data-preset-sem]').forEach(b => b.addEventListener('click', e => {
     e.preventDefault();
     const k = b.dataset.presetSem, ta = $('#f-' + k); if (!ta) return;
@@ -1897,45 +1848,10 @@ function bindMontar() {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     ta.focus();
   }));
-  on('#btn-gerar-descricao', 'click', e => {
-    e.preventDefault();
-    const ta = $('#f-descricao'); if (!ta) return;
-    const r = reportDoDraft();
-    const ncs = (db.ncs || []).filter(nc => nc.data === r.data && nc.posto === r.posto && nc.planta === r.planta);
-    const gerada = C.gerarDescricaoPosto(r, ncs);
-    if (!gerada) return toast('Lance tubos/parâmetros ou preencha o report primeiro.');
-    const atual = ta.value.trim();
-    if (atual && atual !== gerada && !confirm('Substituir a descrição atual pela gerada do report? O texto manual será apagado.')) return;
-    ta.value = gerada; draft.descricao = gerada; persistDraft();
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    ta.focus(); toast('Descrição gerada.');
-  });
-  document.querySelectorAll('[data-aplicar-bloco]').forEach(b =>
-    b.addEventListener('click', () => aplicarBlocoBruto(+b.dataset.aplicarBloco)));
-  document.querySelectorAll('[data-bruto-destino]').forEach(sel =>
-    sel.addEventListener('change', () => {
-      const i = +sel.dataset.brutoDestino, bloco = rawReview && rawReview.blocos[i];
-      if (!bloco) return;
-      capturarBlocoBruto(i);
-      const [areaId, plantaId, postoId] = sel.value.split('/');
-      const destino = descritorPostoBruto(areaId, plantaId, postoId,
-        turnoDraft.postos.some(x => x.areaId === areaId && x.plantaId === plantaId && x.postoId === postoId));
-      if (!destino) { bloco.posto = null; renderMontar(); return; }
-      const reanalisado = C.parseRawNotesGuided(bloco.texto, [destino], { atual: destino })[0];
-      reanalisado.naoClassificado = bloco.naoClassificado || [];
-      /* reanalisa com o não classificado de volta no faltando */
-      rawReview.blocos[i] = C.parseRawNotesGuided(
-        bloco.texto + (reanalisado.naoClassificado.length
-          ? '\n' + reanalisado.naoClassificado.join('\n') : ''),
-        [destino], { atual: destino })[0];
-      renderMontar();
-      const rev = $('#brutos-revisao');
-      if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }));
   on('#nc-nova', 'click', () => abrirNC(null));
   bindBotoesNCTubo(document);
   atualizarEstadosSecoes();
-  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico).')) { rawReview = null; novoTurnoDraft(); refresh(); } });
+  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico).')) { novoTurnoDraft(); refresh(); } });
 }
 function refresh() { persistDraft(); renderMontar(); }
 function salvarReport() {
@@ -1951,7 +1867,6 @@ function salvarReport() {
   turno.salvoEm = new Date().toISOString(); turno.sync = 'pendente';
   const i = db.reports.findIndex(x => x.id === turno.id);
   if (i >= 0) db.reports[i] = turno; else db.reports.unshift(turno);
-  rawReview = null;
   const ctx = { areaId: draft.areaId, plantaId: draft.plantaId, postoId: draft.postoId };
   novoTurnoDraft();
   draft.areaId = ctx.areaId; draft.plantaId = ctx.plantaId; draft.postoId = ctx.postoId;
@@ -2038,224 +1953,6 @@ async function imprimir(rs, completo, escopo) {
   }
 }
 
-/* ---------- Dados brutos guiados (v51): separar por posto/campo,
-   mostrar entendido/faltando e só aplicar o confirmado ---------- */
-function descritorPostoBruto(areaId, plantaId, postoId, noTurno) {
-  const ar = db.estrutura.find(a => a.id === areaId);
-  const pl = ar && (ar.plantas || []).find(x => x.id === plantaId);
-  const st = pl && (pl.postos || []).find(x => x.id === postoId);
-  if (!ar || !pl || !st) return null;
-  return { areaId, plantaId, postoId, area: ar.nome, planta: pl.nome,
-    nome: st.nome, tipo: C.tipoPosto(st), itens: st.itens || [], noTurno: !!noTurno };
-}
-function catalogoPostosBrutos() {
-  const doTurno = (turnoDraft ? turnoDraft.postos : [draft])
-    .map(p => descritorPostoBruto(p.areaId, p.plantaId, p.postoId, true)).filter(Boolean);
-  const chaves = new Set(doTurno.map(p => [p.areaId, p.plantaId, p.postoId].join('/')));
-  const resto = [];
-  db.estrutura.forEach(ar => (ar.plantas || []).forEach(pl => (pl.postos || []).forEach(st => {
-    const d = descritorPostoBruto(ar.id, pl.id, st.id, false);
-    if (d && !chaves.has([d.areaId, d.plantaId, d.postoId].join('/'))) resto.push(d);
-  })));
-  return doTurno.concat(resto);
-}
-function dadosBrutosCard() {
-  let revisao = '';
-  if (rawReview && rawReview.blocos) {
-    const catalogo = catalogoPostosBrutos();
-    const chave = p => p ? [p.areaId, p.plantaId, p.postoId].join('/') : '';
-    const blocosHtml = rawReview.blocos.map((bloco, i) => {
-      if (bloco.aplicado)
-        return '<div class="bruto-bloco bruto-ok"><p><span class="chip bruto-aplicado">✓ Aplicado em ' +
-          esc(bloco.posto ? bloco.posto.planta + ' / ' + bloco.posto.nome : 'posto') +
-          '</span></p></div>';
-      const dados = bloco.dados;
-      const opcoesDestino = '<option value="">— escolha o posto de destino —</option>' +
-        catalogo.map(p => '<option value="' + esc(chave(p)) + '"' +
-          (chave(bloco.posto) === chave(p) ? ' selected' : '') + '>' +
-          esc(p.planta + ' / ' + p.nome + (p.noTurno ? ' (neste turno)' : '')) + '</option>').join('');
-      const entendido = bloco.entendido.length
-        ? '<p class="bruto-entendido"><b>Entendi:</b> ' +
-          bloco.entendido.map(e => '<span class="chip bruto-aplicado">✓ ' + esc(e.label) + '</span>').join(' ') + '</p>'
-        : '<p class="hint">Nada reconhecido neste bloco ainda.</p>';
-      const faltando = bloco.faltando.length
-        ? '<div class="bruto-faltando"><b>Faltou / confira:</b><ul>' +
-          bloco.faltando.map(f => '<li' + (f.bloqueia ? ' class="bruto-bloqueia"' : '') + '>' +
-            (f.bloqueia ? '⛔ ' : '') + '<b>' + esc(f.label) + ':</b> ' + esc(f.motivo) + '</li>').join('') +
-          '</ul></div>'
-        : '<p class="hint">Nada faltando neste bloco.</p>';
-      const campos = C.CAMPOS_BRUTOS_GUIADOS.map(([k, label]) => {
-        const tem = !!String(dados[k] || '').trim();
-        return '<div class="bruto-campo"><label class="bruto-confirm">' +
-          '<input type="checkbox" data-bruto-confirm="' + i + ':' + k + '"' + (tem ? ' checked' : '') +
-          '> Confirmar <b>' + label + '</b>' + (tem ? '' : ' <span class="hint">(não identificado — escreva e marque se quiser aplicar)</span>') +
-          '</label><textarea id="bruto-' + i + '-' + k + '" rows="2">' +
-          esc(dados[k] || '') + '</textarea></div>';
-      }).join('');
-      const tubos = (dados.tubos || []).length
-        ? '<div class="bruto-campo"><label class="bruto-confirm">' +
-          '<input type="checkbox" data-bruto-confirm-tubos="' + i + '" checked> Confirmar <b>Tubos (' +
-          dados.tubos.length + ')</b></label>' +
-          dados.tubos.map((t, j) =>
-            '<div class="bruto-tubo"><b>' + esc(t.numero) + '</b> — ' + esc(t.situacao) +
-            ((t.itens || []).length ? '<br><span class="hint">' + t.itens.map(it =>
-              esc(it.nome) + (it.valor ? ': ' + esc(it.valor) + (it.unidade ? ' ' + esc(it.unidade) : '') : '') +
-              (it.status ? ' (' + esc(C.labelStatus(it.status)) + ')' : '')).join('; ') + '</span>' : '') +
-            ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado')
-              ? '<label>Motivo/disposição (obrigatório)<input id="bruto-' + i + '-motivo-' + j +
-                '" value="' + esc(t.motivo || '') + '" placeholder="Por que ' +
-                esc(t.situacao.toLowerCase()) + ' e qual a disposição"></label>'
-              : (t.motivo ? '<br><span class="hint">' + esc(t.motivo) + '</span>' : '')) +
-            '</div>').join('') + '</div>'
-        : '';
-      const itens = (bloco.posto && bloco.posto.tipo === 'parametros' && (dados.itensPosto || []).length)
-        ? '<div class="bruto-campo"><label class="bruto-confirm">' +
-          '<input type="checkbox" data-bruto-confirm-itens="' + i + '" checked> Confirmar <b>Parâmetros citados</b></label>' +
-          '<p class="hint">' + dados.itensPosto.map(it => esc(it.nome) +
-            (it.valor ? ': ' + esc(it.valor) + (it.unidade ? ' ' + esc(it.unidade) : '') : '') +
-            (it.status ? ' (' + esc(C.labelStatus(it.status)) + ')' : '')).join('; ') + '</p></div>'
-        : '';
-      return '<div class="bruto-bloco" data-bruto-bloco="' + i + '">' +
-        '<h4>Bloco ' + (i + 1) + ' — ' +
-        esc(bloco.posto ? bloco.posto.planta + ' / ' + bloco.posto.nome : 'posto não identificado') +
-        (bloco.posto && !bloco.posto.noTurno ? ' <span class="hint">(será adicionado ao turno ao aplicar)</span>' : '') +
-        '</h4>' +
-        '<label>Posto de destino<select data-bruto-destino="' + i + '">' + opcoesDestino + '</select></label>' +
-        entendido + faltando + campos + tubos + itens +
-        '<div class="row"><button type="button" class="act" data-aplicar-bloco="' + i +
-        '">Aplicar confirmados neste posto</button></div></div>';
-    }).join('');
-    revisao = '<div id="brutos-revisao"><h3>Revisão guiada — confira antes de aplicar</h3>' +
-      '<p class="hint">Nada foi aplicado ainda. Cada bloco mostra o que foi <b>entendido</b> e o que <b>faltou</b>. ' +
-      'Edite o que precisar, desmarque o que não quer e aplique bloco a bloco. ' +
-      'Bloco incompleto (⛔) não aplica até completar. O que já está no report não é apagado nem duplicado.</p>' +
-      blocosHtml + '</div>';
-  }
-  return '<div class="card brutos"><h2>Anotações brutas do turno</h2>' +
-    '<p class="hint">Cole suas anotações do jeito que escreveu — de um posto ou de <b>vários postos do turno</b>. ' +
-    'Para separar por posto, coloque o título de cada posto numa linha própria, ex.: <b>Saída de Fábrica:</b> e depois as anotações dele; ' +
-    'sem título, vale o posto atual (' + esc(nomePostoDraft(draft)) + '). O DPV separa <b>no próprio aparelho, sem IA externa</b>, ' +
-    'por posto e por campo (tubos, valores do checklist, resumo, descrição, impactos, ocorrências, paradas, segurança e pendências), ' +
-    'mostra o que entendeu e o que faltou, e <b>só aplica o que você confirmar</b>. ' +
-    'Rótulos como “Parada:”, “Segurança:”, “Pendência:” ajudam a separar certinho.</p>' +
-    '<label>Anotações brutas<textarea id="brutos-texto" rows="7" placeholder="Saída de Fábrica:&#10;26 4 0001 liberado, luminosidade 800 lux conforme&#10;Pendência: aguardando retorno da qualidade&#10;&#10;Extrusora:&#10;Parada: 40 min manutenção">' +
-    esc(draft.dadosBrutos || '') + '</textarea></label>' +
-    '<div class="row"><button type="button" class="act" id="brutos-analisar">Separar e revisar</button></div>' +
-    revisao + '</div>';
-}
-function capturarBlocoBruto(i) {
-  const bloco = rawReview && rawReview.blocos[i];
-  if (!bloco) return null;
-  const campos = [];
-  C.CAMPOS_BRUTOS_GUIADOS.forEach(([k]) => {
-    const ta = $('#bruto-' + i + '-' + k);
-    if (ta) bloco.dados[k] = ta.value;
-    const cb = document.querySelector('[data-bruto-confirm="' + i + ':' + k + '"]');
-    if (cb && cb.checked && String(bloco.dados[k] || '').trim()) campos.push(k);
-  });
-  (bloco.dados.tubos || []).forEach((t, j) => {
-    const inp = $('#bruto-' + i + '-motivo-' + j);
-    if (inp) t.motivo = inp.value.trim();
-  });
-  const cbTubos = document.querySelector('[data-bruto-confirm-tubos="' + i + '"]');
-  const cbItens = document.querySelector('[data-bruto-confirm-itens="' + i + '"]');
-  return { campos, tubos: !!(cbTubos && cbTubos.checked),
-    itens: !!(cbItens && cbItens.checked) };
-}
-function alvoBlocoBruto(bloco) {
-  const p = bloco.posto;
-  let alvo = turnoDraft.postos.find(x => x.areaId === p.areaId &&
-    x.plantaId === p.plantaId && x.postoId === p.postoId);
-  let adicionado = false;
-  if (!alvo) {
-    alvo = novoDraft();
-    alvo.areaId = p.areaId; alvo.plantaId = p.plantaId; alvo.postoId = p.postoId;
-    alvo.shiftLeader = draft.shiftLeader || '';
-    prepararPostoDraft(alvo, C.comumDoTurno(turnoDraft));
-    turnoDraft.postos.push(alvo);
-    adicionado = true;
-  }
-  return { alvo, adicionado };
-}
-function aplicarBlocoBruto(i) {
-  if (!rawReview || !rawReview.blocos[i]) return;
-  const bloco = rawReview.blocos[i];
-  if (bloco.aplicado) return toast('Este bloco já foi aplicado.');
-  const selecao = capturarBlocoBruto(i);
-  const erros = C.validarBlocoBruto(bloco, selecao);
-  if (erros.length) return toast('Não aplicado: ' + erros.join(' '));
-  const { alvo, adicionado } = alvoBlocoBruto(bloco);
-  selecao.campos.forEach(k => {
-    const novo = String(bloco.dados[k] || '').trim();
-    const atual = String(alvo[k] || '').trim();
-    const linhas = atual ? atual.split('\n') : [];
-    novo.split('\n').forEach(l => { if (l.trim() && !linhas.includes(l)) linhas.push(l); });
-    alvo[k] = linhas.join('\n');
-  });
-  let tubosAdd = 0, tubosAtualizados = 0;
-  if (selecao.tubos) {
-    const st = (() => { const ar = db.estrutura.find(a => a.id === alvo.areaId);
-      const pl = ar && (ar.plantas || []).find(x => x.id === alvo.plantaId);
-      return pl && (pl.postos || []).find(x => x.id === alvo.postoId); })();
-    (bloco.dados.tubos || []).forEach(t => {
-      const aplicarItens = checklist => (t.itens || []).forEach(it => {
-        const item = checklist.find(c => C.nomeItemAtual(c.nome) === it.nome);
-        if (!item) return;
-        if (it.valor) item.valor = it.valor;
-        if (it.medicoes && it.medicoes.length > 1) item.medicoes = it.medicoes.slice();
-        if (it.unidade) item.unidade = it.unidade;
-        if (it.status) item.status = it.status;
-      });
-      const existente = alvo.tubos.find(x => x.numero === t.numero);
-      if (existente) {
-        existente.checklist = existente.checklist || [];
-        aplicarItens(existente.checklist);
-        (t.itensNok || []).forEach(nome => {
-          const item = existente.checklist.find(c => C.nomeItemAtual(c.nome) === nome);
-          if (item && !item.status) item.status = 'nao_conforme';
-        });
-        existente.checklist = C.aplicarCalculosChecklist(existente.checklist);
-        if (!existente.motivo && t.motivo) existente.motivo = t.motivo;
-        tubosAtualizados++;
-      } else {
-        const checklist = (st ? st.itens : []).map(it => ({ nome: C.nomeItemAtual(it.nome),
-          unidade: it.unidade, ...C.faixaFields(it),
-          status: (t.itensNok || []).includes(it.nome) ||
-            (t.itensNok || []).includes(C.nomeItemAtual(it.nome)) ? 'nao_conforme' : '',
-          valor: '' }));
-        aplicarItens(checklist);
-        alvo.tubos.push({ numero: t.numero, situacao: t.situacao,
-          motivo: t.motivo || '', checklist: C.aplicarCalculosChecklist(checklist) });
-        tubosAdd++;
-      }
-    });
-  }
-  if (selecao.itens) {
-    alvo.parametros = alvo.parametros || [];
-    (bloco.dados.itensPosto || []).forEach(it => {
-      let item = alvo.parametros.find(c => C.nomeItemAtual(c.nome) === it.nome);
-      if (!item) { item = { nome: it.nome, unidade: it.unidade || '', valor: '', status: '' };
-        alvo.parametros.push(item); }
-      if (it.valor) item.valor = it.valor;
-      if (it.medicoes && it.medicoes.length > 1) item.medicoes = it.medicoes.slice();
-      if (it.status) item.status = it.status;
-    });
-    alvo.parametros = C.aplicarCalculosChecklist(alvo.parametros);
-  }
-  alvo.secoesConcluidas = alvo.secoesConcluidas || {};
-  delete alvo.secoesConcluidas.resumo; delete alvo.secoesConcluidas.tubos;
-  bloco.aplicado = true;
-  const fechou = rawReview.blocos.every(b => b.aplicado);
-  if (fechou) rawReview = null;
-  refresh();
-  if (!fechou) { const rev = $('#brutos-revisao');
-    if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-  toast('Aplicado em ' + bloco.posto.planta + ' / ' + bloco.posto.nome +
-    (adicionado ? ' (posto adicionado ao turno)' : '') +
-    (tubosAdd ? ' · ' + tubosAdd + ' tubo(s) novo(s)' : '') +
-    (tubosAtualizados ? ' · ' + tubosAtualizados + ' tubo(s) atualizado(s)' : '') +
-    (fechou ? '. Revisão concluída.' : '.'));
-}
 /* ---------- Não conformidades (estrutura do DPV HTML, sem Nº UIM) ---------- */
 let ncNovoTubo = { numero: '', localizacao_pql: '' };
 function persistNcDraft() {
@@ -2671,7 +2368,7 @@ function bindReportCards(el) {
     const salvo = db.reports.find(r => r.id === b.dataset.editarReport);
     if (!salvo) return;
     if (!confirm('Editar este report de turno? O rascunho atual em montagem é substituído por ele (salvar atualiza o mesmo report).')) return;
-    rawReview = null; adotarRascunho(salvo); persistDraft(); renderAll();
+    adotarRascunho(salvo); persistDraft(); renderAll();
     document.querySelectorAll('#tabs button[data-tab]').forEach(x =>
       x.classList.toggle('on', x.dataset.tab === 'montar'));
     ['montar','historico','nc','consulta','cadastros','sync','usuarios','sobre']
@@ -3197,7 +2894,7 @@ function renderSobre() {
     '<p class="hint">Versão do aplicativo: <b>' + APP_VERSION + '</b></p>' +
     '<p>Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>, Inspetor de Verificação e Controle, para digitalizar o processo de verificação da área de Verificação e Controle.</p>' +
     '<p>O DPV transforma o flash report de fim de turno em um registro digital padronizado, feito direto no celular ou tablet pelo verificador, no posto ou no pátio, mesmo sem internet. Nele, o verificador registra a planta e o posto, as matérias-primas em uso, inspetores, instrumentos e responsável da planta, as verificações tubo a tubo com checklist, valores e evidências fotográficas, além de ocorrências, paradas, impactos, segurança e pendências do turno.</p>' +
-    '<p>Ao final, o aplicativo gera o report no padrão da área — resumo, descrição, impactos e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
+    '<p>Ao final, o aplicativo gera o report no padrão da área — resumo, impactos e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
     '<p>O DPV atende todas as áreas da Verificação e Controle — Recebimento, Formação, OCTG, Revestimento e COFI (Conferência Final) — com cadastro simples e indutivo de postos e inspeções pelos próprios verificadores, respeitando os critérios de aceitação da documentação de cada obra.</p>' +
     '<p><b>Objetivo:</b> padronizar o report, dar rastreabilidade às verificações, preservar evidências e transformar o registro de cada turno em informação para a gestão.</p>' +
     '<h3>Marcos do DPV</h3>' +
@@ -3209,7 +2906,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v31</b> — Não conformidade na estrutura completa: classificação Minor/NC, Severidade/Ocorrência/Detecção, tubos afetados com PQL, fotos próprias e PDF padrão.</li>' +
     '<li><b>25/12/2026 · v32</b> — Fotos em armazenamento maior com medidor de espaço, pacote de estrutura oficial compartilhável e senhas com reset/recuperação.</li>' +
     '<li><b>25/12/2026 · v33</b> — Botões e alvos de toque maiores para uso com luva e sol forte, navegação mais visível no celular e este registro de marcos.</li>' +
-    '<li><b>25/12/2026 · v34</b> — Registro no UIM sem número/código: situação, observação e descrição p/ UIM.</li>' +
+    '<li><b>25/12/2026 · v34</b> — Registro no UIM sem número/código: situação e observação.</li>' +
     '<li><b>25/12/2026 · v35</b> — Rápidos da auditoria: data local do turno, último posto lembrado, aviso de calibração, filtros na Consulta, lixeira recuperável e backup datado com lembrete.</li>' +
     '<li><b>25/12/2026 · v36</b> — Acesso direto nesta fase: cadastro novo entra como Verificador, sem aprovação pendente; administradores existentes e gestão de usuários preservados.</li>' +
     '<li><b>25/12/2026 · v37</b> — Plantas/locais editáveis em todas as áreas: adicionar, renomear e remover (com confirmação e aviso dos postos), sem apagar reports antigos; estrutura oficial acompanha.</li>' +
@@ -3223,7 +2920,8 @@ function renderSobre() {
     '<li><b>28/12/2026 · v48</b> — Matéria-prima com hora de início do lote e troca de lote com hora durante o turno: linha do tempo do lote inicial ao atual, com rastreabilidade no relatório/PDF, e-mail, WhatsApp, CSV e Consulta.</li>' +
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
-    '<li><b>28/12/2026 · v51</b> — Anotações brutas guiadas: separa por posto e por campo, mostra o que entendeu e o que faltou, e só aplica o confirmado (bloco incompleto não aplica). Saída final redesenhada em “Finalizar report”, com três escolhas grandes — enviar report do turno, enviar só este posto ou salvar e fechar — e prévia simples do que vai sair antes do PDF/copiar.</li>' +
+    '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v51</b> — Saída final redesenhada em “Finalizar report”, com três escolhas grandes — enviar report do turno, enviar só este posto ou salvar e fechar — e prévia simples do que vai sair antes do PDF/copiar.</li>' +
     '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +
     '<li><b>28/12/2026 · v46</b> — Botões do checklist padronizados no celular: Conforme, Não conforme, Pendente e Não aplicável com texto inteiro, sem quebrar palavra, no mesmo tamanho e alinhamento — inclusive no editor do tubo já lançado, igual ao preenchimento.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
@@ -3257,7 +2955,6 @@ function mostrarApp(logado) {
   $('#tabbtn-usuarios').hidden = !(logado && A.canApprove(sessionUser));
 }
 async function entrar(user) {
-  rawReview = null; /* revisão de dados brutos nunca é reutilizada ao reabrir */
   sessionUser = user;
   if (user.trocaObrigatoria) { mostrarApp(false); renderAuth('troca-obrigatoria'); return; }
   try { localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: user.id })); } catch (e) {}
@@ -3272,7 +2969,6 @@ async function entrar(user) {
   toast('Bem-vindo, ' + user.nome + '.');
 }
 function sair() {
-  rawReview = null;
   if (db && draft) persistDraft();
   if (db) persistNcDraft();
   sessionUser = null; db = null; draft = null; turnoDraft = null; ncDraft = null;
