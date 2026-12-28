@@ -283,7 +283,7 @@ button.preset-sem{min-height:50px;padding:12px 16px;font-size:15px;border:1.5px 
 .check-titulo{font-size:16px}
 .check .val input,.check .uni input{min-height:52px;padding:12px 10px;font-size:16px}
 .seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
-.seg button{min-height:56px;padding:9px 4px;font-size:14px;line-height:1.25;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;border:1.5px solid #8fa6ba;color:var(--azul2);background:#f4f8fb}
+.seg button{min-height:56px;padding:9px 4px;font-size:14px;line-height:1.25;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:normal;word-break:keep-all;hyphens:none;border:1.5px solid #8fa6ba;color:var(--azul2);background:#f4f8fb}
 .seg button.on-conforme,.seg button.on-nao_conforme,.seg button.on-pendente,.seg button.on-nao_aplicavel{color:#fff}
 .nc-opcao{min-height:56px;padding:14px 10px;font-size:16px;border:1.5px solid #8fa6ba}
 button.nc-chip{min-height:50px}
@@ -354,3 +354,16 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
 .rascunho-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#eef7ee;border:1px solid #bfe3bf;border-radius:12px;padding:10px 12px;margin:10px 0}
 .rascunho-status{font-weight:800;color:#006633;font-size:14px}
 .rascunho-bar button{min-height:48px}
+
+/* v46: botões do checklist padronizados — texto inteiro, sem quebrar palavra.
+   Quatro opções iguais numa linha; "Não conforme"/"Não aplicável" quebram
+   só no espaço. Fonte fluida evita "Conform/e" no celular. */
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%}
+.seg button{display:flex;align-items:center;justify-content:center;text-align:center;
+  min-width:0;min-height:58px;padding:8px 2px;font-size:clamp(12px,3.25vw,14px);
+  line-height:1.2;letter-spacing:-.02em;white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:normal;word-break:keep-all;hyphens:none}
+@media (max-width:380px){
+  .seg{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .seg button{min-height:56px;padding:9px 6px;font-size:15px;letter-spacing:0}
+}
