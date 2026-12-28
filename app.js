@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v52 · 28/12/2026';
+const APP_VERSION = 'v53 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -661,12 +661,15 @@ function relatorioHtml(r, completo) {
     '<b style="color:' + TOM_CSS[s.tom] + '">' + esc(s.valor) + '</b></div>').join('') + '</div>';
   if (m.resumo) h += secaoFlash('1', m.resumoTitulo || 'RESUMO', '#0b3d66',
     '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
-  if (m.materiaPrima.length) h += secaoFlash('1B', 'MATÉRIA-PRIMA', '#006b6b',
-    '<table class="flash-tabela"><thead><tr><th>Tipo</th><th>Lote atual</th><th>Data/hora início</th><th>Rastreabilidade (trocas de lote)</th><th>Escopo</th></tr></thead><tbody>' +
-    m.materiaPrima.map(mp => '<tr><td>' + esc(mp.tipo + (mp.obs ? ' — ' + mp.obs : '')) + '</td><td>' +
-      esc(mp.lote) + '</td><td>' + esc(mp.horaInicio) + '</td><td>' + esc(mp.rastreabilidade) + '</td><td>' +
-      esc(mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo) + '</td></tr>').join('') +
-    '</tbody></table>');
+  if (m.materiaPrima.length) { const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
+    h += secaoFlash('1B', 'MATÉRIA-PRIMA', '#006b6b',
+    '<table class="flash-tabela"><thead><tr><th>Produto</th><th>Lote</th><th>Fabricante</th><th>Data e hora</th><th>Troca</th>' +
+    (comPosto ? '<th>Posto</th>' : '') + '</tr></thead><tbody>' +
+    m.materiaPrima.map(mp => '<tr><td>' + esc(mp.produto + (mp.obs ? ' — ' + mp.obs : '')) + '</td><td>' +
+      esc(mp.lote) + '</td><td>' + esc(mp.fabricante) + '</td><td>' + esc(mp.dataHora) + '</td><td>' +
+      esc(mp.troca).replace(/\n/g, '<br>') + '</td>' +
+      (comPosto ? '<td>' + esc(mp.posto) + '</td>' : '') + '</tr>').join('') +
+    '</tbody></table>'); }
   if (m.verificacoes) {
     const v = m.verificacoes;
     let corpo = '<p class="flash-contagem">' + esc(v.linha) + '</p>';
@@ -1066,12 +1069,12 @@ function renderMontar() {
   '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
-  '<p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto. Informe a data e hora de início do lote; se trocar durante o turno, use “Trocar lote” no item para guardar a rastreabilidade.</p>' +
+  '<p class="hint">Informe produto, lote, fabricante e data e hora. Se o lote trocar durante o turno, use “Trocar lote” no item. Só marque “Só neste posto” quando a matéria-prima for específica dele.</p>' +
   '<div id="mp-list">' + chipsMP() + '</div><div class="grid">' +
-  '<label>Tipo / produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
+  '<label>Produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
     C.MP_REV06.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
-  '<label>Lote<input id="mp-lote"></label><label>Data e hora de início do lote<input type="datetime-local" id="mp-datahora"></label><label>Fabricante<input id="mp-fab"></label>' +
-  '<label>Escopo<select id="mp-escopo"><option value="geral">Geral da planta</option><option value="posto">Específica do posto</option></select></label>' +
+  '<label>Lote<input id="mp-lote"></label><label>Fabricante<input id="mp-fab"></label><label>Data e hora<input type="datetime-local" id="mp-datahora"></label>' +
+  '<label>Onde usa<select id="mp-escopo"><option value="geral">Geral</option><option value="posto">Só neste posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
   '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div>') : '') +
 
@@ -1192,11 +1195,13 @@ function campo(k, label) {
     '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
     (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') + '</label>';
 }
-function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.normalizarMateriaPrima(m0);
-  return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.tipo) + '</b><span class="hint">' +
-    (m.escopo === 'posto' ? 'específica do posto' : 'geral da planta') + '</span>' +
+function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.materiaPrimaSaida(m0, (posto() || {}).nome);
+  return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.produto) + '</b>' +
+    (m.especificaPosto ? '<span class="hint">' + esc(m.posto || 'Só neste posto') + '</span>' : '') +
     '<button type="button" class="mp-del" data-delmp="' + i + '" aria-label="Remover matéria-prima">×</button></div>' +
-    '<p class="mp-tempo">' + esc(C.linhaTempoMateriaPrima(m) || 'lote não informado') + '</p>' +
+    '<p class="mp-tempo">' + esc([m.lote ? 'Lote ' + m.lote : 'lote não informado',
+      m.fabricante, m.dataHora, m.troca ? 'Troca: ' + m.troca.replace(/\n/g, '; ') : '']
+      .filter(Boolean).join(' · ')) + '</p>' +
     '<div class="grid mp-troca"><label>Novo lote<input data-mp-novo-lote="' + i + '" placeholder="Lote que entra"></label>' +
     '<label>Data e hora da troca<input type="datetime-local" data-mp-troca-datahora="' + i + '"></label></div>' +
     '<div class="row"><button type="button" class="ghost" data-trocar-lote="' + i + '">Trocar lote</button></div></div>'; }).join('') ||
@@ -2327,7 +2332,7 @@ function reportCard(r0) {
     ' — ' + postos.length + ' posto(s): ' + esc(nomes) +
     ' <span class="hint">(' + tubos + ' tubos' + (params ? ' · ' + params + ' parâmetros' : '') +
     ' · ' + esc(r.verificador || '') + ' · UIM registrado em ' + uimReg + '/' + postos.length +
-    ' posto(s) · sync: ' + esc(r.sync || 'pendente') + ')</span></summary>' +
+    ' posto(s) · ' + esc(r.sync === 'sincronizado' ? 'sincronizado' : 'salvo neste aparelho') + ')</span></summary>' +
     '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
     '<div class="row"><button class="ghost" data-editar-report="' + r.id + '">Editar turno</button>' +
     '<button class="danger" data-delreport="' + r.id + '">excluir</button></div>' +
@@ -2921,6 +2926,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v53</b> — Matéria-prima simples nas saídas: Produto, Lote, Fabricante, Data e hora e Troca; posto só aparece quando a matéria-prima é específica dele. No Histórico, “salvo neste aparelho” no lugar de sync pendente.</li>' +
     '<li><b>28/12/2026 · v51</b> — Saída final redesenhada em “Finalizar report”, com três escolhas grandes — enviar report do turno, enviar só este posto ou salvar e fechar — e prévia simples do que vai sair antes do PDF/copiar.</li>' +
     '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +
     '<li><b>28/12/2026 · v46</b> — Botões do checklist padronizados no celular: Conforme, Não conforme, Pendente e Não aplicável com texto inteiro, sem quebrar palavra, no mesmo tamanho e alinhamento — inclusive no editor do tubo já lançado, igual ao preenchimento.</li>' +

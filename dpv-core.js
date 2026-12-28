@@ -590,6 +590,32 @@
     n.trocasLote = n.historicoLotes.length - 1;
     return { ok: true, materia: n };
   }
+  /* v53: saída simples da matéria-prima — Produto | Lote | Fabricante |
+     Data e hora | Troca. A linha principal é o lote inicial; trocas ficam
+     só na coluna Troca. Posto só aparece quando a MP é específica dele. */
+  const quandoSaidaLote = x => x && x.dataHora ? fmtDataHora(x.dataHora)
+    : (x && x.hora ? x.hora : '');
+  function materiaPrimaSaida(m0, postoNome) {
+    const m = normalizarMateriaPrima(m0), hist = m.historicoLotes;
+    const inicial = hist[0] || { lote: txt(m.lote), fabricante: txt(m.fabricante),
+      dataHora: m.dataHoraInicio, hora: m.horaInicio };
+    const troca = hist.slice(1).map(x => {
+      const partes = ['Lote ' + (x.lote || '—')];
+      if (txt(x.fabricante) && txt(x.fabricante) !== txt(inicial.fabricante))
+        partes.push(txt(x.fabricante));
+      if (quandoSaidaLote(x)) partes.push(quandoSaidaLote(x));
+      return partes.join(' · ');
+    }).join('\n');
+    const especificaPosto = m.escopo === 'posto';
+    return { produto: txt(m.tipo), lote: txt(inicial.lote) || txt(m.lote),
+      loteAtual: txt(m.lote), fabricante: txt(inicial.fabricante) || txt(m.fabricante),
+      dataHora: quandoSaidaLote(inicial), troca, trocasLote: m.trocasLote,
+      especificaPosto, posto: especificaPosto ? txt(postoNome) : '', obs: txt(m.obs) };
+  }
+  function materiasPrimasSaida(r) {
+    return (sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [])
+      .map(m => materiaPrimaSaida(m, r.posto));
+  }
   /* Registro no UIM do report: só situação e observação (v52).
      Sem número/código e sem descrição p/ UIM; dados antigos continuam
      legíveis, mas esses campos removidos não voltam às telas/saídas. */
@@ -654,7 +680,10 @@
       if (!mp.length) faltando.push('adicionar ao menos uma matéria-prima (ou oculte a seção se a área não usa)');
       mp.forEach((m, i) => { if (!txt(m.tipo)) faltando.push('matéria-prima ' + (i + 1) + ': informar o tipo/produto'); });
       resumo = mp.length ? plural(mp.length, 'matéria-prima', 'matérias-primas') + ': ' +
-        mp.map(m => txt(m.tipo) + (linhaTempoMateriaPrima(m) ? ' (' + linhaTempoMateriaPrima(m) + ')' : '')).filter(Boolean).join(', ') : '';
+        mp.map(m0 => { const m = materiaPrimaSaida(m0, r.posto);
+          return [m.produto, m.lote ? 'lote ' + m.lote : '', m.fabricante, m.dataHora,
+            m.troca ? 'troca: ' + m.troca.replace(/\n/g, '; ') : '', m.posto]
+            .filter(Boolean).join(' · '); }).filter(Boolean).join(', ') : '';
     } else if (id === 'inspetores') {
       const lista = r.inspetores || [];
       if (!lista.length) faltando.push('adicionar ao menos um inspetor (ou oculte a seção se a área não usa)');
@@ -843,8 +872,13 @@
     if (r.supervisor) L.push(b + 'Supervisor da área:' + b + ' ' + r.supervisor);
     if (sectionVisible(r, 'turnoProjeto') && r.shiftLeader) L.push(b + 'Shift Leader / responsável:' + b + ' ' + r.shiftLeader);
     if (sectionVisible(r, 'turnoProjeto') && (r.projeto || r.cliente || r.dimensoes)) L.push(b + 'Projeto:' + b + ' ' + (r.projeto || '') + ' | ' + b + 'Cliente:' + b + ' ' + (r.cliente || '') + ' | ' + b + 'Dimensões:' + b + ' ' + (r.dimensoes || ''));
-    const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
-    if (mp.length) { L.push('', b + 'Matérias-primas' + b); mp.forEach(m0 => { const m = normalizarMateriaPrima(m0); L.push('- ' + m.tipo + (linhaTempoMateriaPrima(m) ? ' | ' + linhaTempoMateriaPrima(m) : '') + ' (' + (m.escopo === 'posto' ? 'do posto' : 'geral da planta') + ')' + (m.obs ? ' — ' + m.obs : '')); }); }
+    const mp = materiasPrimasSaida(r);
+    if (mp.length) { const comPosto = mp.some(m => m.especificaPosto);
+      L.push('', b + 'Matérias-primas' + b,
+        b + 'Produto | Lote | Fabricante | Data e hora | Troca' + (comPosto ? ' | Posto' : '') + b);
+      mp.forEach(m => L.push('- ' + [m.produto + (m.obs ? ' — ' + m.obs : ''), m.lote,
+        m.fabricante, m.dataHora, m.troca.replace(/\n/g, '; ')]
+        .concat(comPosto ? [m.posto] : []).join(' | '))); }
     if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length) {
       L.push('', b + 'Inspetores do posto' + b, b + 'Nome | Matrícula' + b);
       r.inspetores.forEach(i => L.push('- ' + txt(i.nome) + ' | ' + txt(i.matricula)));
@@ -887,7 +921,7 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice','medicoes_espessura','ponto_orvalho','delta_t','alertas_faixa','materias_primas_rastreabilidade','trocas_de_lote']];
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice','medicoes_espessura','ponto_orvalho','delta_t','alertas_faixa','materias_primas','trocas_de_lote']];
     expandirPostos(reports || []).forEach(r => { const uim = registroUIMInfo(r);
       const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.observacao];
       const calculadas = linhasMedicoesCalculadas(r);
@@ -900,9 +934,10 @@
           (l.faixa ? ' (' + l.faixa + ')' : '')).join(' | ');
       const alertas = calculadas.filter(l => l.foraFaixa)
         .map(l => l.origem + ' — ' + l.nome + ': ' + l.alertaFaixa).join(' | ');
-      const mpsCsv = (sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [])
-        .map(normalizarMateriaPrima);
-      const rastreabilidade = mpsCsv.map(m => txt(m.tipo) + ': ' + linhaTempoMateriaPrima(m)).join(' | ');
+      const mpsCsv = materiasPrimasSaida(r);
+      const rastreabilidade = mpsCsv.map(m => [m.produto, m.lote, m.fabricante,
+        m.dataHora, m.troca ? 'Troca: ' + m.troca.replace(/\n/g, '; ') : '', m.posto]
+        .filter(Boolean).join(' | ')).join(' || ');
       const trocasCsv = mpsCsv.reduce((a, m) => a + m.trocasLote, 0);
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
         rows.push(base.concat(['', '', '', nomeItemAtual(c.nome), valorExibicao(c), c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1, espessuras, orvalhos, deltas, alertas, rastreabilidade, trocasCsv])));
@@ -1282,7 +1317,7 @@
   function emailHtml(rs, opts) {
     opts = opts || {};
     const lista = asReports(rs);
-    const td = (v, style) => '<td style="border:1px solid #d7dee5;padding:6px 8px;' + (style || '') + '">' + escHtml(v || '') + '</td>';
+    const td = (v, style) => '<td style="border:1px solid #d7dee5;padding:6px 8px;' + (style || '') + '">' + escHtml(v || '').replace(/\n/g, '<br>') + '</td>';
     const th = v => '<th style="border:1px solid #003366;background:#003366;color:#fff;padding:6px 8px;text-align:left">' + escHtml(v) + '</th>';
     const bloco = r => {
       const H = ['<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a;font-size:14px;line-height:1.5">'];
@@ -1296,10 +1331,11 @@
       const linha = (titulo, valor) => { if (txt(valor)) H.push('<p style="margin:10px 0 0"><b>' + escHtml(titulo) + '</b><br>' +
         escHtml(valor).replace(/\n/g, '<br>') + '</p>'); };
       H.push('<p style="margin:10px 0 0"><b>Resumo</b><br>' + escHtml(resumoFrase(r)) + '</p>');
-      const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
-      if (mp.length) H.push('<p style="margin:10px 0 4px"><b>Matérias-primas</b></p>' +
-        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Tipo / produto') + th('Lote atual') + th('Data/hora de início') + th('Rastreabilidade (trocas de lote)') + th('Fabricante') + th('Escopo') + '</tr>' +
-        mp.map(m0 => { const m = normalizarMateriaPrima(m0); return '<tr>' + td(m.tipo) + td(m.lote) + td(fmtDataHora(m.dataHoraInicio) || m.horaInicio) + td(linhaTempoMateriaPrima(m)) + td(m.fabricante) + td(m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</tr>'; }).join('') + '</table>');
+      const mp = materiasPrimasSaida(r);
+      if (mp.length) { const comPosto = mp.some(m => m.especificaPosto);
+        H.push('<p style="margin:10px 0 4px"><b>Matérias-primas</b></p>' +
+        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Produto') + th('Lote') + th('Fabricante') + th('Data e hora') + th('Troca') + (comPosto ? th('Posto') : '') + '</tr>' +
+        mp.map(m => '<tr>' + td(m.produto + (m.obs ? ' — ' + m.obs : '')) + td(m.lote) + td(m.fabricante) + td(m.dataHora) + td(m.troca) + (comPosto ? td(m.posto) : '') + '</tr>').join('') + '</table>'); }
       if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
         H.push('<p style="margin:10px 0 4px"><b>Inspetores do posto</b></p>' +
           '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Nome') + th('Matrícula') + '</tr>' +
@@ -1579,14 +1615,7 @@
         ...(vis('uim') ? [{ rotulo: 'REGISTRO NO UIM', valor: uim.texto, tom: uim.tom }] : [])
       ],
       resumo: vis('resumo') ? (txt(r.resumo) || resumoFrase(r)) : '',
-      materiaPrima: vis('materiaPrima') ? (r.materiasPrimas || []).map(m0 => { const m = normalizarMateriaPrima(m0); return {
-        tipo: txt(m.tipo), lote: txt(m.lote), fabricante: txt(m.fabricante),
-        horaInicio: fmtDataHora(m.dataHoraInicio) || m.horaInicio,
-        dataHoraInicio: m.dataHoraInicio, historicoLotes: m.historicoLotes, trocasLote: m.trocasLote,
-        rastreabilidade: linhaTempoMateriaPrima(m),
-        escopo: m.escopo === 'posto' ? 'Do posto' : 'Geral da planta', obs: txt(m.obs),
-        dataSistema: txt(m.dataSistema || m.data)
-      }; }) : [],
+      materiaPrima: vis('materiaPrima') ? materiasPrimasSaida(r) : [],
       verificacoes: vis('tubos') ? {
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
         parametros: aplicarCalculosChecklist(parametros).filter(c => !ehNaoAplicavel(c))
@@ -2493,5 +2522,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });

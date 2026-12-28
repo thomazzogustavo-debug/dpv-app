@@ -334,13 +334,17 @@
       }
       if (m.materiaPrima.length) {
         secao('1B', 'MATÉRIA-PRIMA', CORES.teal);
-        tabela([
-          { rotulo:'Tipo', w:118 }, { rotulo:'Lote atual', w:78 },
-          { rotulo:'Data/hora início', w:82 }, { rotulo:'Rastreabilidade', w:CW - 360 },
-          { rotulo:'Escopo', w:82 }
-        ], m.materiaPrima.map(mp => ({ celulas: [
-          mp.tipo + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.horaInicio || '',
-          mp.rastreabilidade || '', mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo ] })));
+        const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
+        const colunas = [
+          { rotulo:'Produto', w:comPosto ? 112 : 132 }, { rotulo:'Lote', w:82 },
+          { rotulo:'Fabricante', w:comPosto ? 92 : 112 },
+          { rotulo:'Data e hora', w:82 }, { rotulo:'Troca', w:comPosto ? 104 : CW - 408 }
+        ];
+        if (comPosto) colunas.push({ rotulo:'Posto', w:CW - 472 });
+        tabela(colunas, m.materiaPrima.map(mp => ({ celulas: [
+          mp.produto + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.fabricante,
+          mp.dataHora || '', mp.troca || ''
+        ].concat(comPosto ? [mp.posto || ''] : []) })));
       }
       if (m.verificacoes) {
         const v = m.verificacoes;
