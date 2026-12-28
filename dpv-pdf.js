@@ -336,7 +336,7 @@
         secao('1B', 'MATÉRIA-PRIMA', CORES.teal);
         tabela([
           { rotulo:'Tipo', w:118 }, { rotulo:'Lote atual', w:78 },
-          { rotulo:'Hora início', w:60 }, { rotulo:'Rastreabilidade', w:CW - 338 },
+          { rotulo:'Data/hora início', w:82 }, { rotulo:'Rastreabilidade', w:CW - 360 },
           { rotulo:'Escopo', w:82 }
         ], m.materiaPrima.map(mp => ({ celulas: [
           mp.tipo + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.horaInicio || '',

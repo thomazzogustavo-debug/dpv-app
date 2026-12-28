@@ -496,25 +496,45 @@
   const trunc = (v, n) => { const t = txt(v).replace(/\s+/g, ' '); return t.length > (n || 90) ? t.slice(0, (n || 90) - 1) + '…' : t; };
   const plural = (n, um, muitos) => n + ' ' + (n === 1 ? um : muitos);
 
-  /* v48: matéria-prima com hora de início e troca de lote (rastreabilidade).
-     historicoLotes = linha do tempo [{lote, fabricante, hora}]; o lote atual
-     continua em m.lote (compatibilidade) e a hora inicial em m.horaInicio. */
+  /* v49: matéria-prima com data+hora de início e troca de lote (rastreabilidade).
+     historicoLotes = linha do tempo [{lote, fabricante, dataHora, hora}];
+     dataHora = 'AAAA-MM-DDTHH:MM' (input datetime-local); hora fica como
+     compatibilidade (dados v48 só com hora continuam legíveis: 'às HH:MM').
+     O lote atual continua em m.lote; início em m.dataHoraInicio/m.horaInicio. */
   const horaValida = h => /^([01]\d|2[0-3]):[0-5]\d$/.test(txt(h));
+  function dataHoraValida(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d$/.exec(txt(v));
+    if (!m) return false;
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3];
+  }
+  const fmtDataHora = v => dataHoraValida(v)
+    ? v.slice(8, 10) + '/' + v.slice(5, 7) + '/' + v.slice(0, 4) + ' ' + v.slice(11, 16) : '';
+  const quandoLote = x => x.dataHora
+    ? ' em ' + fmtDataHora(x.dataHora).replace(' ', ' às ')
+    : (x.hora ? ' às ' + x.hora : '');
+  function entradaLote(x) {
+    x = x || {};
+    const dataHora = dataHoraValida(x.dataHora) ? txt(x.dataHora).slice(0, 16) : '';
+    return { lote: txt(x.lote), fabricante: txt(x.fabricante), dataHora,
+      hora: dataHora ? dataHora.slice(11, 16) : (horaValida(x.hora) ? txt(x.hora) : '') };
+  }
   function normalizarMateriaPrima(m) {
     m = Object.assign({}, m || {});
-    let hist = Array.isArray(m.historicoLotes) ? m.historicoLotes
-      .map(x => ({ lote: txt(x && x.lote), fabricante: txt(x && x.fabricante),
-        hora: horaValida(x && x.hora) ? txt(x.hora) : '' }))
-      .filter(x => x.lote || x.hora) : [];
-    if (!hist.length && (txt(m.lote) || horaValida(m.horaInicio)))
-      hist = [{ lote: txt(m.lote), fabricante: txt(m.fabricante),
-        hora: horaValida(m.horaInicio) ? txt(m.horaInicio) : '' }];
+    let hist = Array.isArray(m.historicoLotes) ? m.historicoLotes.map(entradaLote)
+      .filter(x => x.lote || x.dataHora || x.hora) : [];
+    if (!hist.length && (txt(m.lote) || dataHoraValida(m.dataHoraInicio) || horaValida(m.horaInicio)))
+      hist = [entradaLote({ lote: m.lote, fabricante: m.fabricante,
+        dataHora: m.dataHoraInicio, hora: m.horaInicio })];
     if (hist.length) {
       if (!txt(m.lote)) m.lote = hist[hist.length - 1].lote;
       if (!txt(m.fabricante)) m.fabricante = hist[hist.length - 1].fabricante;
+      if (!dataHoraValida(m.dataHoraInicio) && hist[0].dataHora) m.dataHoraInicio = hist[0].dataHora;
       if (!horaValida(m.horaInicio) && hist[0].hora) m.horaInicio = hist[0].hora;
     }
-    m.horaInicio = horaValida(m.horaInicio) ? txt(m.horaInicio) : '';
+    m.dataHoraInicio = dataHoraValida(m.dataHoraInicio) ? txt(m.dataHoraInicio).slice(0, 16) : '';
+    m.horaInicio = m.dataHoraInicio ? m.dataHoraInicio.slice(11, 16)
+      : (horaValida(m.horaInicio) ? txt(m.horaInicio) : '');
     m.historicoLotes = hist;
     m.trocasLote = Math.max(0, hist.length - 1);
     return m;
@@ -523,18 +543,21 @@
     const n = normalizarMateriaPrima(m), hist = n.historicoLotes;
     if (!hist.length) return txt(n.lote) ? 'lote ' + txt(n.lote) : '';
     return hist.map((x, i) => (i === 0
-      ? 'iniciou' + (x.hora ? ' às ' + x.hora : '') + ' com lote ' + (x.lote || '—')
-      : 'trocou' + (x.hora ? ' às ' + x.hora : '') + ' para lote ' + (x.lote || '—')) +
+      ? 'iniciou' + quandoLote(x) + ' com lote ' + (x.lote || '—')
+      : 'trocou' + quandoLote(x) + ' para lote ' + (x.lote || '—')) +
       (x.fabricante ? ' (' + x.fabricante + ')' : '')).join(' → ');
   }
   function trocarLoteMateriaPrima(m, troca) {
     const n = normalizarMateriaPrima(m), t = troca || {};
-    const loteNovo = txt(t.loteNovo || t.lote), hora = txt(t.hora);
+    const loteNovo = txt(t.loteNovo || t.lote);
+    const dataHora = txt(t.dataHora), hora = txt(t.hora);
     if (!loteNovo) return { ok: false, erro: 'Informe o novo lote.' };
-    if (!horaValida(hora)) return { ok: false, erro: 'Informe a hora da troca.' };
+    if (dataHora ? !dataHoraValida(dataHora) : !horaValida(hora))
+      return { ok: false, erro: 'Informe a data e hora da troca.' };
     if (loteNovo === txt(n.lote)) return { ok: false, erro: 'O novo lote é igual ao lote atual.' };
     const fabricanteNovo = txt(t.fabricanteNovo || t.fabricante) || txt(n.fabricante);
-    n.historicoLotes = n.historicoLotes.concat([{ lote: loteNovo, fabricante: fabricanteNovo, hora }]);
+    n.historicoLotes = n.historicoLotes.concat([entradaLote(
+      { lote: loteNovo, fabricante: fabricanteNovo, dataHora, hora })]);
     n.lote = loteNovo; n.fabricante = fabricanteNovo;
     n.trocasLote = n.historicoLotes.length - 1;
     return { ok: true, materia: n };
@@ -1397,8 +1420,8 @@
       if (sectionVisible(r, 'resumo')) linha('Descrição do posto', r.descricao);
       const mp = sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : [];
       if (mp.length) H.push('<p style="margin:10px 0 4px"><b>Matérias-primas</b></p>' +
-        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Tipo / produto') + th('Lote atual') + th('Hora de início') + th('Rastreabilidade (trocas de lote)') + th('Fabricante') + th('Escopo') + '</tr>' +
-        mp.map(m0 => { const m = normalizarMateriaPrima(m0); return '<tr>' + td(m.tipo) + td(m.lote) + td(m.horaInicio) + td(linhaTempoMateriaPrima(m)) + td(m.fabricante) + td(m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</tr>'; }).join('') + '</table>');
+        '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Tipo / produto') + th('Lote atual') + th('Data/hora de início') + th('Rastreabilidade (trocas de lote)') + th('Fabricante') + th('Escopo') + '</tr>' +
+        mp.map(m0 => { const m = normalizarMateriaPrima(m0); return '<tr>' + td(m.tipo) + td(m.lote) + td(fmtDataHora(m.dataHoraInicio) || m.horaInicio) + td(linhaTempoMateriaPrima(m)) + td(m.fabricante) + td(m.escopo === 'posto' ? 'Do posto' : 'Geral da planta') + '</tr>'; }).join('') + '</table>');
       if (sectionVisible(r, 'inspetores') && (r.inspetores || []).length)
         H.push('<p style="margin:10px 0 4px"><b>Inspetores do posto</b></p>' +
           '<table style="border-collapse:collapse;width:100%;max-width:760px"><tr>' + th('Nome') + th('Matrícula') + '</tr>' +
@@ -1682,7 +1705,8 @@
       resumo: vis('resumo') ? (txt(r.resumo) || resumoFrase(r)) : '',
       materiaPrima: vis('materiaPrima') ? (r.materiasPrimas || []).map(m0 => { const m = normalizarMateriaPrima(m0); return {
         tipo: txt(m.tipo), lote: txt(m.lote), fabricante: txt(m.fabricante),
-        horaInicio: m.horaInicio, historicoLotes: m.historicoLotes, trocasLote: m.trocasLote,
+        horaInicio: fmtDataHora(m.dataHoraInicio) || m.horaInicio,
+        dataHoraInicio: m.dataHoraInicio, historicoLotes: m.historicoLotes, trocasLote: m.trocasLote,
         rastreabilidade: linhaTempoMateriaPrima(m),
         escopo: m.escopo === 'posto' ? 'Do posto' : 'Geral da planta', obs: txt(m.obs),
         dataSistema: txt(m.dataSistema || m.data)
@@ -2591,5 +2615,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
 });

@@ -384,3 +384,5 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
 .mp-del{border:0;background:none;cursor:pointer;color:var(--magenta);font-weight:700;min-width:44px;min-height:44px;font-size:18px}
 .mp-tempo{margin:4px 0 8px;color:#234}
 .mp-troca{margin-top:4px}
+
+input[type="datetime-local"],input[type="date"],input[type="time"]{box-sizing:border-box;max-width:100%;min-width:0}
