@@ -207,7 +207,7 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
   #printArea{display:block!important}
   #printArea .flash-scroll{overflow:visible;margin:0;padding:0}
   #printArea .flash-sheet{min-width:0;width:auto;border:0;box-shadow:none;
-    padding:12mm 14mm;font-size:11pt;page-break-after:always}
+    padding:12mm 14mm;font-size:11pt;page-break-after:auto}
   #printArea .flash-titulo{font-size:28pt}
   #printArea .flash-tabela{font-size:9.5pt}
   #printArea .flash-fotos img{height:62mm}

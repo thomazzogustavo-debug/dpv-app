@@ -2314,15 +2314,36 @@
   }
   function modelosFlashTurno(r, opts) {
     opts = opts || {};
-    const modelos = selecionarPostosSaida(r, opts.selecao).map(postoR => flashModel(postoR, {
-      completo: opts.completo,
-      ncs: typeof opts.ncsDoPosto === 'function' ? opts.ncsDoPosto(postoR)
-        : (opts.ncs || [])
-    }));
     const ehTurno = opts.selecao === undefined || opts.selecao === null ||
       opts.selecao === '' || opts.selecao === 'todos' || opts.selecao === 'turno';
-    if (ehTurno && ehReportTurno(r) && (r.postos.length > 1 || opts.geral))
+    const postosSaida = selecionarPostosSaida(r, opts.selecao);
+    const modelos = postosSaida.map((postoR, i) => {
+      const m = flashModel(postoR, {
+        completo: opts.completo,
+        ncs: typeof opts.ncsDoPosto === 'function' ? opts.ncsDoPosto(postoR)
+          : (opts.ncs || [])
+      });
+      /* v54: no PDF do turno, cada posto entra como bloco detalhado depois
+         do Geral — inclusive quando o turno tem um posto só. */
+      if (ehTurno && ehReportTurno(r)) {
+        m.detalhePostoTurno = true;
+        m.postoIndice = i;
+        m.totalPostosTurno = postosSaida.length;
+        m.postoNome = txt(postoR.posto) || 'Posto';
+        m.postoTitulo = rotuloPostoSaida(postoR);
+        m.shiftLeader = txt(postoR.shiftLeader);
+        m.resumoTitulo = 'RESUMO DO POSTO';
+      }
+      return m;
+    });
+    /* v54: saída do turno sempre abre com o Geral e depois traz o bloco
+       detalhado de cada posto; só sai sem Geral se pedirem explicitamente. */
+    if (ehTurno && ehReportTurno(r) && opts.geral !== false)
       modelos.unshift(modeloGeralTurno(r, { completo: opts.completo, ncs: opts.ncs }));
+    /* Assinatura só fecha o documento: no turno, não assina o Geral nem os
+       postos intermediários. */
+    if (ehTurno && modelos.length > 1)
+      modelos.forEach((m, i) => { if (i < modelos.length - 1) m.assinatura = ''; });
     return modelos;
   }
   function duplicarPostoReport(postoR, novoUid) {

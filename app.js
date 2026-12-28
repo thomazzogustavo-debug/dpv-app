@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v53 · 28/12/2026';
+const APP_VERSION = 'v54 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -646,23 +646,37 @@ function bulletsHtml(lista, cor) {
       .map(b => '<li>' + esc(b) + '</li>').join('') + '</ul>';
 }
 /* Prévia em folha A4, mesmo padrão visual do PDF de referência do flash report. */
-function relatorioHtml(r, completo) {
-  const m = C.flashModel(r, { completo, ncs: ncsDoReport(r) });
-  let h = '<article class="flash-sheet"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
+function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
+  const m = modeloPronto || C.flashModel(r, { completo, ncs: ncsDoReport(r) });
+  /* v54: numeração sequencial sem pular (sem 1B/2B), contínua entre o
+     Geral do turno e o bloco detalhado de cada posto. */
+  const contador = contadorSecoes || { n: 1 };
+  const proxSecao = () => String(contador.n++);
+  const continuaTurno = !!m.detalhePostoTurno && contador.n > 1;
+  let h = '<article class="flash-sheet' + (continuaTurno ? ' flash-detalhe-turno' : '') + '">' +
+    (continuaTurno ? '' : '<div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
     '<div class="flash-head"><div><div class="flash-titulo">FLASH REPORT</div>' +
     '<div class="flash-sub">Verificação e Controle</div></div>' +
     '<div class="flash-head-dir"><div class="flash-turno">' + esc(m.turno) + '</div>' +
     '<div class="flash-data">' + esc(m.data) + '</div></div></div>' +
     '<table class="flash-quadro"><tbody>' +
     m.campos.map(([rotulo, valor]) => '<tr><th>' + esc(rotulo) + '</th><td>' + esc(valor) + '</td></tr>').join('') +
-    '</tbody></table>';
-  if (m.status.length) h += '<div class="flash-status">' + m.status.map(s =>
+    '</tbody></table>') ;
+  if (!continuaTurno && m.status.length) h += '<div class="flash-status">' + m.status.map(s =>
     '<div style="border-top-color:' + TOM_CSS[s.tom] + '"><span>' + esc(s.rotulo) + '</span>' +
     '<b style="color:' + TOM_CSS[s.tom] + '">' + esc(s.valor) + '</b></div>').join('') + '</div>';
-  if (m.resumo) h += secaoFlash('1', m.resumoTitulo || 'RESUMO', '#0b3d66',
+  if (m.detalhePostoTurno) h += secaoFlash(proxSecao(),
+    'DETALHE DO POSTO ' + ((m.postoIndice || 0) + 1) + ' DE ' +
+    (m.totalPostosTurno || 1) + ' — ' + String(m.postoNome || 'POSTO').toUpperCase(),
+    '#006b6b', '<p class="flash-justificado">' +
+    esc((m.postoTitulo || m.postoNome || 'Posto') +
+      (m.shiftLeader ? ' · Shift Leader: ' + m.shiftLeader : '') +
+      ' — verificações realizadas (matriz e detalhe), matéria-prima, ' +
+      'inspetores e instrumentos deste posto.') + '</p>');
+  if (m.resumo) h += secaoFlash(proxSecao(), m.resumoTitulo || 'RESUMO', '#0b3d66',
     '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
   if (m.materiaPrima.length) { const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
-    h += secaoFlash('1B', 'MATÉRIA-PRIMA', '#006b6b',
+    h += secaoFlash(proxSecao(), 'MATÉRIA-PRIMA', '#006b6b',
     '<table class="flash-tabela"><thead><tr><th>Produto</th><th>Lote</th><th>Fabricante</th><th>Data e hora</th><th>Troca</th>' +
     (comPosto ? '<th>Posto</th>' : '') + '</tr></thead><tbody>' +
     m.materiaPrima.map(mp => '<tr><td>' + esc(mp.produto + (mp.obs ? ' — ' + mp.obs : '')) + '</td><td>' +
@@ -730,10 +744,10 @@ function relatorioHtml(r, completo) {
           '<td><b style="color:' + cor + '">' + esc(d.status) + '</b></td>' +
           '<td style="color:' + cor + '">' + esc(d.disposicao) + '</td></tr>';
       }).join('') + '</tbody></table>';
-    h += secaoFlash('2', 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
+    h += secaoFlash(proxSecao(), 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
       '#006b6b', corpo);
   }
-  if ((m.inspetores || []).length || (m.instrumentos || []).length) h += secaoFlash('2B',
+  if ((m.inspetores || []).length || (m.instrumentos || []).length) h += secaoFlash(proxSecao(),
     'INSPETORES E INSTRUMENTOS DO POSTO', '#006b6b',
     ((m.inspetores || []).length ? '<div class="flash-detalhe-titulo">INSPETORES</div>' +
       '<table class="flash-tabela"><thead><tr><th>Nome</th><th>Matrícula</th></tr></thead><tbody>' +
@@ -745,19 +759,19 @@ function relatorioHtml(r, completo) {
         esc(typeof i === 'string' ? '' : i.codigo) + '</td><td>' +
         esc(typeof i === 'string' ? '' : i.validadeCalibracao) + '</td><td><b>' +
         esc(typeof i === 'string' ? '' : i.status) + '</b></td></tr>').join('') + '</tbody></table>' : ''));
-  if (m.descricao.length) h += secaoFlash('3', m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', '#0b3d66',
+  if (m.descricao.length) h += secaoFlash(proxSecao(), m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', '#0b3d66',
     m.descricao.map(l => '<p class="flash-justificado">' + esc(l) + '</p>').join(''));
-  h += secaoFlash('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
-  h += secaoFlash('5', 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
-  h += secaoFlash('6', 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
-  h += secaoFlash('7', 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
+  h += secaoFlash(proxSecao(), 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
+  h += secaoFlash(proxSecao(), 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
+  h += secaoFlash(proxSecao(), 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
+  h += secaoFlash(proxSecao(), 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
     bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
-  if (m.uimDetalhe) h += secaoFlash('8', 'REGISTRO NO UIM', '#000099',
+  if (m.uimDetalhe) h += secaoFlash(proxSecao(), 'REGISTRO NO UIM', '#000099',
     '<p class="flash-uim" style="color:' + TOM_CSS[m.uimTom] + '"><span class="flash-icone ' +
     (m.uimStatus === 'registrado' ? 'i-conforme' : m.uimStatus === 'nao_aplicavel' ? 'i-nao_aplicavel' : 'i-pendente') + '">' +
     (m.uimStatus === 'registrado' ? '✓' : m.uimStatus === 'nao_aplicavel' ? '—' : '!') + '</span> ' +
     esc(m.uimDetalhe) + '</p>');
-  if (m.fotos.length) h += secaoFlash('9', 'FOTOS', '#cc0066',
+  if (m.fotos.length) h += secaoFlash(proxSecao(), 'FOTOS', '#cc0066',
     '<div class="flash-fotos">' + m.fotos.map(f =>
       '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
       esc(f.legenda) + '</figcaption></figure>').join('') + '</div>');
@@ -765,8 +779,9 @@ function relatorioHtml(r, completo) {
     ' foto(s) entram no PDF completo.</p>';
   if (m.assinatura) h += '<div class="flash-assinatura"><b>' + esc(m.assinatura) +
     '</b><span>Verificação e Controle</span></div>';
-  h += '<div class="flash-rodape"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
-    '<span>Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia</span></div></article>';
+  if (!continuaTurno) h += '<div class="flash-rodape"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
+    '<span>Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia</span></div>';
+  h += '</article>';
   return '<div class="flash-scroll">' + h + '</div>';
 }
 /* v51: Finalizar report — 3 escolhas grandes, prévia simples do que vai
@@ -1951,9 +1966,13 @@ async function imprimir(rs, completo, escopo) {
     toast('PDF gerado: ' + nome);
   } catch (e) {
     /* reserva: impressão do navegador com a mesma folha do relatório */
-    $('#printArea').innerHTML = ((escopo === 'turno' && turnoObj)
-      ? '<pre class="email">' + esc(C.textoGeralTurno(turnoObj, false, ncsDoTurno(turnoObj))) + '</pre>' : '') +
-      lista.map(r => relatorioHtml(r, completo)).join('');
+    const contadorSecoes = { n: 1 };
+    $('#printArea').innerHTML = (escopo === 'turno' && turnoObj)
+      ? C.modelosFlashTurno(C.montarReportTurno(turnoObj, preparados),
+          { completo, selecao: 'todos', geral: true,
+            ncs: ncsDoTurno(turnoObj), ncsDoPosto: r => ncsDoReport(r) })
+          .map(m => relatorioHtml(null, completo, m, contadorSecoes)).join('')
+      : lista.map(r => relatorioHtml(r, completo, null, contadorSecoes)).join('');
     window.print();
   }
 }
@@ -2926,6 +2945,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v54</b> — PDF do turno completo: abre com o Geral do turno e depois traz o bloco detalhado de cada posto verificado — verificações realizadas com matriz e detalhe, matéria-prima, inspetores e instrumentos — inclusive com um posto só. Numeração das seções sequencial, sem pular nem repetir.</li>' +
     '<li><b>28/12/2026 · v53</b> — Matéria-prima simples nas saídas: Produto, Lote, Fabricante, Data e hora e Troca; posto só aparece quando a matéria-prima é específica dele. No Histórico, “salvo neste aparelho” no lugar de sync pendente.</li>' +
     '<li><b>28/12/2026 · v51</b> — Saída final redesenhada em “Finalizar report”, com três escolhas grandes — enviar report do turno, enviar só este posto ou salvar e fechar — e prévia simples do que vai sair antes do PDF/copiar.</li>' +
     '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +

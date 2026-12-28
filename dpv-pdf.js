@@ -244,10 +244,18 @@
       y += 8;
     }
 
-    models.forEach(m => {
+    let numeroSecao = 1;
+    const secaoNumerada = (titulo, cor, extra) =>
+      secao(String(numeroSecao++), titulo, cor, extra);
+    models.forEach((m, indiceModelo) => {
       modelo = m;
-      novaPagina(true);
+      /* v54: bloco detalhado do posto segue no mesmo documento, logo depois
+         do Geral — sem repetir cabeçalho/quadro/cartões nem deixar página
+         quase vazia entre o Geral e o detalhe. */
+      const continuaTurno = indiceModelo > 0 && !!m.detalhePostoTurno;
+      if (!continuaTurno) novaPagina(true);
       /* quadro inicial */
+      if (!continuaTurno) {
       const linhasQuadro = m.campos.map(([rotulo, valor]) => ({
         rotulo, linhas: wrap(valor, 'regular', 10.5, CW - 170) }));
       const hQuadro = linhasQuadro.reduce((s, l) => s + Math.max(15, l.linhas.length * 14), 0) + 20;
@@ -277,6 +285,7 @@
             'bold', tam, tomCor(s.tom)));
         });
         y += 64;
+      }
       }
       if (m.tipo === 'nc') {
         let nSec = 1;
@@ -329,11 +338,20 @@
         return;
       }
       if (m.resumo) {
-        secao('1', m.resumoTitulo || 'RESUMO', CORES.navy);
+        if (m.detalhePostoTurno) {
+          secaoNumerada('DETALHE DO POSTO ' + ((m.postoIndice || 0) + 1) + ' DE ' +
+            (m.totalPostosTurno || 1) + ' — ' + String(m.postoNome || 'POSTO').toUpperCase(),
+            CORES.teal);
+          paragrafo((m.postoTitulo || m.postoNome || 'Posto') +
+            (m.shiftLeader ? ' · Shift Leader: ' + m.shiftLeader : '') +
+            ' — verificações realizadas (matriz e detalhe), matéria-prima, ' +
+            'inspetores e instrumentos deste posto.', { after:6 });
+        }
+        secaoNumerada(m.resumoTitulo || 'RESUMO', CORES.navy);
         paragrafo(m.resumo, { justify:true, after:6 });
       }
       if (m.materiaPrima.length) {
-        secao('1B', 'MATÉRIA-PRIMA', CORES.teal);
+        secaoNumerada('MATÉRIA-PRIMA', CORES.teal);
         const comPosto = m.materiaPrima.some(mp => mp.especificaPosto);
         const colunas = [
           { rotulo:'Produto', w:comPosto ? 112 : 132 }, { rotulo:'Lote', w:82 },
@@ -348,7 +366,7 @@
       }
       if (m.verificacoes) {
         const v = m.verificacoes;
-        secao('2', 'VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
+        secaoNumerada('VERIFICAÇÕES REALIZADAS' + (v.posto ? ' — ' + v.posto.toUpperCase() : ''),
           CORES.teal, v.itens.length ? 150 : 30);
         paragrafo(v.linha, { font:'bold', after:8 });
         if (v.itens.length) {
@@ -458,7 +476,7 @@
         }
       }
       if ((m.inspetores || []).length || (m.instrumentos || []).length) {
-        secao('2B', 'INSPETORES E INSTRUMENTOS DO POSTO', CORES.teal);
+        secaoNumerada('INSPETORES E INSTRUMENTOS DO POSTO', CORES.teal);
         if ((m.inspetores || []).length) {
           texto('INSPETORES', MX, y + 2, 'bold', 11.5, CORES.navy); y += 22;
           tabela([
@@ -485,20 +503,20 @@
         }
       }
       if (m.descricao.length) {
-        secao('3', m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', CORES.navy);
+        secaoNumerada(m.descricaoTitulo || 'POSTOS VERIFICADOS NESTE TURNO', CORES.navy);
         m.descricao.forEach(linha => paragrafo(linha, { justify:true, after:3 }));
         y += 4;
       }
-      secao('4', 'OCORRÊNCIAS / NÃO CONFORMIDADES', CORES.vermelho);
+      secaoNumerada('OCORRÊNCIAS / NÃO CONFORMIDADES', CORES.vermelho);
       bullets(m.ocorrencias, CORES.vermelho);
-      secao('5', 'PARADAS E IMPACTOS', CORES.laranja);
+      secaoNumerada('PARADAS E IMPACTOS', CORES.laranja);
       bullets(m.paradasImpactos, CORES.laranja);
-      secao('6', 'SEGURANÇA', CORES.verdeEscuro);
+      secaoNumerada('SEGURANÇA', CORES.verdeEscuro);
       bullets(m.seguranca, CORES.verdeEscuro);
-      secao('7', 'PENDÊNCIAS / PASSAGEM DE TURNO', CORES.roxo);
+      secaoNumerada('PENDÊNCIAS / PASSAGEM DE TURNO', CORES.roxo);
       bullets(m.pendencias.length ? m.pendencias : ['Sem pendências.'], CORES.roxo);
       if (m.uimDetalhe) {
-        secao('8', 'REGISTRO NO UIM', CORES.azul);
+        secaoNumerada('REGISTRO NO UIM', CORES.azul);
         const corUIM = tomCor(m.uimTom);
         const simboloUIM = m.uimStatus === 'registrado' ? '✓'
           : m.uimStatus === 'nao_aplicavel' ? '—' : '!';
@@ -511,7 +529,7 @@
         y += 8;
       }
       if (m.fotos.length) {
-        secao('9', 'FOTOS', CORES.magenta, 215 + (m.assinatura && m.fotos.length <= 2 ? 80 : 0));
+        secaoNumerada('FOTOS', CORES.magenta, 215 + (m.assinatura && m.fotos.length <= 2 ? 80 : 0));
         const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
         for (let i = 0; i < m.fotos.length; i += 2) {
           /* última linha reserva espaço p/ assinatura fechar na mesma página */
