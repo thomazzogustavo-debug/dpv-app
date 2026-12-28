@@ -367,3 +367,13 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
   .seg{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
   .seg button{min-height:56px;padding:9px 6px;font-size:15px;letter-spacing:0}
 }
+
+/* v46 (editor): checklist do tubo lançado com a MESMA largura do
+   preenchimento normal. O editor fica dentro do cartão do tubo (padding
+   lateral), então no celular ele devolve esse respiro só no checklist:
+   resumo/campos mantêm o recuo e os botões ficam iguais aos do lançamento. */
+@media (max-width:640px){
+  .tube-edit{padding-left:0;padding-right:0}
+  .tube-edit summary,.tube-edit-body>.grid,.tube-edit-body>.row{margin-left:12px;margin-right:12px}
+  .tube-edit-check{margin-left:0;margin-right:0}
+}
