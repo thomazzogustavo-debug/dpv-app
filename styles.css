@@ -340,3 +340,12 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
 .faixas-salvar-btn{width:100%;min-height:58px;font-size:17px}
 .faixas-salvar-btn:disabled{opacity:.45;cursor:not-allowed}
 .faixas-confirmacao{margin:0;background:#e9f7ee;border:1.5px solid var(--verde);color:#00551f;border-radius:10px;padding:11px 13px;font-size:15px;font-weight:700;line-height:1.45}
+
+/* v44: tubo lançado editável; seção concluída bloqueia até desfazer */
+.tube-edit summary{min-height:52px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tube-edit-acao{margin-left:auto;font-size:12px;font-weight:800;color:var(--teal);white-space:nowrap}
+.tube-edit-body{border-top:1px dashed var(--line);margin-top:10px;padding-top:4px}
+.tube-edit-check{margin-top:6px}
+.tubo-bloqueio{margin:8px 0 12px}
+.tube-edit input:disabled,.tube-edit select:disabled,.tube-edit button:disabled{opacity:.55;cursor:not-allowed}
+@media (max-width:480px){.tube-edit summary{font-size:15px}.tube-edit-acao{font-size:11px}}

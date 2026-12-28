@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v43 · 28/12/2026';
+const APP_VERSION = 'v44 · 28/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -63,7 +63,7 @@ function load() {
 }
 let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
-    faixasSalvasMsg = '';
+    faixasSalvasMsg = '', tubosAbertos = new Set();
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -469,7 +469,7 @@ function pintarSecao(card) {
   if (resumo) { resumo.textContent = st.resumo; resumo.hidden = !(min && st.resumo); }
   const status = card.querySelector('[data-sec-status]');
   if (status) status.innerHTML = concl
-    ? '<b>✓ Seção concluída.</b> Toque para expandir e conferir; editar qualquer campo reabre a seção.'
+    ? (id === 'tubos' ? '<b>✓ Seção concluída — edição bloqueada.</b> Toque no tubo para conferir; para corrigir, toque em “Desfazer conclusão”.' : '<b>✓ Seção concluída.</b> Toque para expandir e conferir; editar qualquer campo reabre a seção.')
     : st.valida ? '<b>Preenchida e válida</b> — pode concluir para minimizar com resumo.'
     : 'Para concluir falta: ' + st.faltando.map(esc).join('; ') + '. <span class="hint">O rascunho salva sozinho, sem travar.</span>';
   const btn = card.querySelector('[data-concluir-secao]');
@@ -502,6 +502,7 @@ function concluirSecao(id) {
   if (card) { const body = card.querySelector('.sec-body'); if (body) body.hidden = true;
     const b = card.querySelector('[data-min-secao]');
     if (b) { b.textContent = '▸'; b.setAttribute('aria-expanded', 'false'); b.title = 'Expandir'; } }
+  if (id === 'tubos') { refresh(); toast('Seção concluída — edição dos tubos bloqueada.'); return; }
   atualizarEstadosSecoes();
   toast('Seção concluída.');
 }
@@ -1124,19 +1125,20 @@ function itemChecklistHtml(it, i, o) {
   o = o || {};
   const nome = C.nomeItemAtual(it.nome);
   const qtd = C.qtdMedicoesItem(it);
+  const dis = o.disabled ? ' disabled' : '';
   const seg = '<span class="seg" ' + (o.segAttr || 'data-seg') + '="' + i + '">' +
     ['conforme','nao_conforme','pendente','nao_aplicavel'].map(st =>
-      '<button type="button" data-st="' + st + '"' + (o.status === st ? ' class="on-' + st + '"' : '') + '>' +
+      '<button type="button" data-st="' + st + '"' + dis + (o.status === st ? ' class="on-' + st + '"' : '') + '>' +
       C.labelStatus(st) + '</button>').join('') + '</span>' + (o.extra || '');
-  const unidade = '<span class="uni"><input ' + (o.unidadeAttr || 'data-unidade') + '="' + i +
-    '" placeholder="unid." value="' + esc(it.unidade || '') +
+  const unidade = '<span class="uni"><input ' + (o.unidadeAttr || 'data-unidade') + '="' + i + '"' + dis +
+    ' placeholder="unid." value="' + esc(it.unidade || '') +
     '" aria-label="Unidade de ' + esc(nome) + '"></span>';
   const faixaTxt = C.textoFaixa(it);
   const faixaHtml = faixaTxt ? ' <span class="faixa-selo">' + esc(faixaTxt) + '</span>' : '';
   const entradaAtual = { nome, unidade: it.unidade, valor: o.valor, medicoes: o.medicoes,
     status: o.status, ...C.faixaFields(it) };
   const alertaAtual = C.alertaFaixaTexto(entradaAtual);
-  const alertaHtml = '<p class="alerta-faixa" data-alerta-faixa="' + i + '" role="alert"' +
+  const alertaHtml = '<p class="alerta-faixa" ' + (o.alertaAttr || 'data-alerta-faixa') + '="' + i + '" role="alert"' +
     (alertaAtual ? '' : ' hidden') + '>' + esc(alertaAtual) + '</p>';
   if (qtd) {
     const valores = Array.isArray(o.medicoes) ? o.medicoes : [];
@@ -1147,9 +1149,9 @@ function itemChecklistHtml(it, i, o) {
       faixaHtml + '</div>' + unidade + '</div>' +
       '<div class="medicoes-grid">' + Array.from({ length: qtd }, (_, j) =>
         '<label><span>' + (j + 1) + '</span><input ' + attr + '="' + i + ':' + j +
-        '" placeholder="' + (j + 1) + '" inputmode="decimal" value="' + esc(valores[j] || '') +
+        '" placeholder="' + (j + 1) + '" inputmode="decimal"' + dis + ' value="' + esc(valores[j] || '') +
         '" aria-label="' + esc(nome) + ', medição ' + (j + 1) + ' de ' + qtd + '"></label>').join('') +
-      '</div><p class="hint medicoes-resumo" data-resumo-medicoes="' + i + '">' +
+      '</div><p class="hint medicoes-resumo" ' + (o.resumoAttr || 'data-resumo-medicoes') + '="' + i + '">' +
       (resumo ? '<b>' + esc(resumo.texto) + '</b>' : 'Preencha os ' + qtd +
         ' pontos: menor, maior e média calculam sozinhos.') + '</p>' + alertaHtml + seg + '</div>';
   }
@@ -1159,7 +1161,7 @@ function itemChecklistHtml(it, i, o) {
     (calculado ? ' <span class="hint">(automático)</span>' : '') + faixaHtml + '</div>' +
     '<span class="val"><input ' + (o.valAttr || 'data-val') + '="' + i + '" placeholder="' +
     (calculado ? 'calculado' : 'valor') + '" inputmode="decimal"' +
-    (calculado ? ' readonly' : '') +
+    (calculado ? ' readonly' : '') + dis +
     (o.valor !== undefined ? ' value="' + esc(o.valor || '') + '"' : '') +
     ' aria-label="Valor de ' + esc(nome) + '"></span>' + unidade + '</div>' +
     (orvalho ? '<p class="hint">Calculado da Temperatura Ambiente e da URA (fórmula de Magnus). ' +
@@ -1205,52 +1207,99 @@ function atualizarCalculosTela(prefixoParam) {
   if (prefixoParam) persistDraft();
 }
 
+const chaveTuboAberto = i => (draft.uidPosto || draft.id || '') + ':' + i;
+const tubosBloqueados = () => secaoConcluida('tubos');
+function botoesNCTuboHtml(t, i, bloqueado) {
+  return (t.checklist || []).filter(c => c.status === 'nao_conforme')
+    .map(c => '<button type="button" class="alt" data-nc-tubo="' + i + '" data-nc-item="' + esc(c.nome) +
+      '"' + (bloqueado ? ' disabled' : '') + '>Registrar não conformidade — ' + esc(c.nome) + '</button>').join('');
+}
+function atualizarCalculosTuboEdit(ti) {
+  const t = draft.tubos[ti]; if (!t) return;
+  t.checklist = C.aplicarCalculosChecklist(t.checklist || []);
+  const box = document.querySelector('[data-tubo-edit="' + ti + '"]'); if (!box) return;
+  t.checklist.forEach((c, i) => {
+    if (C.ehPontoOrvalho(c.nome) || C.ehDeltaT(c.nome)) {
+      const inp = box.querySelector('[data-edit-val="' + ti + ':' + i + '"]');
+      if (inp) inp.value = c.valor || '';
+    }
+    const resumoEl = box.querySelector('[data-edit-resumo="' + ti + ':' + i + '"]');
+    if (resumoEl) {
+      const resumo = C.resumoMedicoes(c);
+      resumoEl.innerHTML = resumo ? '<b>' + esc(resumo.texto) + '</b>'
+        : 'Preencha os ' + C.qtdMedicoesItem(c) + ' pontos: menor, maior e média calculam sozinhos.';
+    }
+    const alertaEl = box.querySelector('[data-edit-alerta="' + ti + ':' + i + '"]');
+    if (alertaEl) {
+      const alerta = C.alertaFaixaTexto(c);
+      alertaEl.textContent = alerta;
+      alertaEl.hidden = !alerta;
+    }
+  });
+  persistDraft(); atualizarEstadosSecoes();
+}
 function tubosCard(s) {
   if (!s) return '<p class="hint">Cadastre um posto acima para começar a lançar tubos.</p>';
-  const itens = s.itens;
+  const itens = s.itens, bloqueado = tubosBloqueados(), dis = bloqueado ? ' disabled' : '';
   return '' +
+  (bloqueado
+    ? '<div class="err tubo-bloqueio" role="alert"><b>Seção concluída — edição bloqueada.</b> ' +
+      'Toque em um tubo para conferir. Para corrigir algum valor, toque em <b>Desfazer conclusão</b> no fim desta seção.</div>'
+    : '<p class="hint tubo-editar-hint"><b>Errou algum valor?</b> Toque no tubo já lançado para abrir e corrigir número, situação e checklist. ' +
+      'Depois de concluir esta seção, a edição fica bloqueada até desfazer a conclusão.</p>') +
   '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
-  '<div class="tubo-numero"><label>Prefixo<input id="t-prefixo" placeholder="Ex.: 26 4" value="' + esc(db.prefixoTubo || '') + '"></label>' +
-  '<label>Número do tubo<input id="t-numero" placeholder="Ex.: 18276"></label></div>' +
+  '<div class="tubo-numero"><label>Prefixo<input id="t-prefixo" placeholder="Ex.: 26 4" value="' + esc(db.prefixoTubo || '') + '"' + dis + '></label>' +
+  '<label>Número do tubo<input id="t-numero" placeholder="Ex.: 18276"' + dis + '></label></div>' +
   '<div class="grid">' +
-  '<label>Situação<select id="t-situacao">' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
-  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"></label></div>' +
-  '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i)).join('') + '</div>' +
-  '<div class="row"><button class="ghost" id="t-todos">Marcar todos conforme</button>' +
-  '<button class="ghost" id="nc-nova">+ Nova não conformidade</button>' +
-  '<button class="act" id="t-add">Adicionar tubo</button></div>' +
-  '<div id="t-list">' + draft.tubos.map((t, i) =>
-    '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
-    (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
-    '<p class="hint">' + C.aplicarCalculosChecklist(t.checklist || [])
-      .filter(c => c.status || C.resumoMedicoes(c) ||
-        ((C.ehPontoOrvalho(c.nome) || C.ehDeltaT(c.nome)) && c.valor) || C.alertaFaixaTexto(c))
-      .map(c => esc(c.nome) + (c.status ? ': ' + C.labelStatus(c.status) : '') +
-        (C.valorExibicao(c) ? ' (' + esc(C.valorExibicao(c)) +
-          (!C.resumoMedicoes(c) && c.unidade ? ' ' + esc(c.unidade) : '') + ')' : '') +
-        (C.textoFaixa(c) ? ' [' + esc(C.textoFaixa(c)) + ']' : '') +
-        (C.alertaFaixaTexto(c) ? ' <b>' + esc(C.alertaFaixaTexto(c)) + '</b>' : '')).join(' · ') + '</p>' +
-    '<span class="row" style="margin:0">' + (t.checklist || []).filter(c => c.status === 'nao_conforme')
-      .map(c => '<button class="alt" data-nc-tubo="' + i + '" data-nc-item="' + esc(c.nome) +
-        '">Registrar não conformidade — ' + esc(c.nome) + '</button>').join('') +
-    '<button class="danger" data-deltubo="' + i + '">remover tubo</button></span></details>').join('') + '</div>';
+  '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
+  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
+  '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i, { disabled: bloqueado })).join('') + '</div>' +
+  '<div class="row"><button class="ghost" id="t-todos"' + dis + '>Marcar todos conforme</button>' +
+  '<button class="ghost" id="nc-nova"' + dis + '>+ Nova não conformidade</button>' +
+  '<button class="act" id="t-add"' + dis + '>Adicionar tubo</button></div>' +
+  '<div id="t-list">' + draft.tubos.map((t, i) => {
+    const aberto = tubosAbertos.has(chaveTuboAberto(i));
+    const checklist = C.aplicarCalculosChecklist(t.checklist || []);
+    return '<details class="tube tube-edit" data-tubo-edit="' + i + '"' + (aberto ? ' open' : '') + '>' +
+    '<summary><span data-tubo-resumo-numero="' + i + '">' + esc(t.numero) + '</span> ' +
+    '<span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') +
+    '" data-tubo-resumo-situacao="' + i + '">' + esc(t.situacao) + '</span>' +
+    '<span class="tube-edit-acao">' + (bloqueado ? 'toque para conferir' : 'toque para editar') + '</span></summary>' +
+    '<div class="tube-edit-body">' +
+    '<div class="grid">' +
+    '<label>Número do tubo<input data-edit-numero="' + i + '" value="' + esc(t.numero) + '"' + dis + '></label>' +
+    '<label>Situação<select data-edit-situacao="' + i + '"' + dis + '>' +
+      C.SITUACOES.map(x => '<option' + (x === t.situacao ? ' selected' : '') + '>' + x + '</option>').join('') +
+      (C.SITUACOES.includes(t.situacao) ? '' : '<option selected>' + esc(t.situacao) + '</option>') + '</select></label>' +
+    '<label data-edit-motivo-wrap="' + i + '"' + (['Reprovado','Sucateado'].includes(t.situacao) ? '' : ' hidden') +
+      '>Motivo / disposição (obrigatório)<input data-edit-motivo="' + i + '" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
+    '<div class="tube-edit-check">' + checklist.map((c, ci) => itemChecklistHtml(c, i + ':' + ci, {
+      disabled: bloqueado, valor: c.valor, status: c.status, medicoes: c.medicoes,
+      valAttr: 'data-edit-val', unidadeAttr: 'data-edit-unidade', segAttr: 'data-edit-seg',
+      medicaoAttr: 'data-edit-medicao', alertaAttr: 'data-edit-alerta', resumoAttr: 'data-edit-resumo'
+    })).join('') + '</div>' +
+    '<span class="row" style="margin:0"><span data-nc-area="' + i + '">' + botoesNCTuboHtml(t, i, bloqueado) + '</span>' +
+    '<button type="button" class="danger" data-deltubo="' + i + '"' + dis + '>remover tubo</button></span>' +
+    '</div></details>';
+  }).join('') + '</div>';
 }
 function parametrosCard(s) {
   if (!s) return '<p class="hint">Cadastre um posto acima para lançar os parâmetros.</p>';
-  const itens = draft.parametros || [];
+  const itens = draft.parametros || [], bloqueado = tubosBloqueados(), dis = bloqueado ? ' disabled' : '';
   return '<p class="hint">Neste posto não se inspecionam tubos, e sim os <b>parâmetros</b>: ' +
     'preencha valor, unidade e situação de cada item. As medições salvam sozinhas no rascunho ' +
     'e vão no report ao salvar — sem prefixo, número ou situação de tubo.</p>' +
     (itens.length ? '' : '<p class="hint">Checklist vazio — adicione inspeções/parâmetros no botão do passo 1.</p>') +
-    '<div id="p-check">' + itens.map((it, i) => itemChecklistHtml(it, i, {
+    (bloqueado ? '<div class="err tubo-bloqueio" role="alert"><b>Seção concluída — edição bloqueada.</b> Para corrigir, toque em <b>Desfazer conclusão</b> no fim desta seção.</div>' : '') +
+    '<div id="p-check">' + itens.map((it, i) => itemChecklistHtml(it, i, { disabled: bloqueado,
       valAttr: 'data-param-val', unidadeAttr: 'data-param-unidade', segAttr: 'data-param-seg',
       medicaoAttr: 'data-param-medicao', medicoes: it.medicoes,
       valor: it.valor, status: it.status,
       extra: it.status === 'nao_conforme'
-        ? '<div class="row" style="margin:6px 0 0"><button type="button" class="alt" data-nc-param="' + i + '">Registrar não conformidade</button></div>' : ''
+        ? '<div class="row" style="margin:6px 0 0"><button type="button" class="alt" data-nc-param="' + i + '"' + dis + '>Registrar não conformidade</button></div>' : ''
     })).join('') + '</div>' +
-    '<div class="row"><button class="ghost" id="p-todos">Marcar todos conforme</button>' +
-    '<button class="ghost" id="nc-nova">+ Nova não conformidade</button></div>';
+    '<div class="row"><button class="ghost" id="p-todos"' + dis + '>Marcar todos conforme</button>' +
+    '<button class="ghost" id="nc-nova"' + dis + '>+ Nova não conformidade</button></div>';
 }
 function recebimentoCard() {
   return '' +
@@ -1264,6 +1313,13 @@ function recebimentoCard() {
     '<p class="hint">' + [x.fornecedor, x.lote && 'Lote ' + x.lote, x.quantidade && 'Qtd. ' + x.quantidade, x.certificado].filter(Boolean).map(esc).join(' · ') +
     (x.motivo ? '<br><b>Motivo:</b> ' + esc(x.motivo) : '') + '</p>' +
     '<button class="danger" data-delrec="' + i + '">remover</button></details>').join('');
+}
+function bindBotoesNCTubo(raiz) {
+  (raiz || document).querySelectorAll('[data-nc-tubo]').forEach(b => b.addEventListener('click', () => {
+    if (tubosBloqueados()) return toast('Seção concluída — desfaça a conclusão para editar.');
+    const tubo = draft.tubos[+b.dataset.ncTubo]; if (!tubo) return;
+    abrirNC(tubo, (tubo.checklist || []).find(c => c.nome === b.dataset.ncItem) || null);
+  }));
 }
 function bindMontar() {
   const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, fn); };
@@ -1280,7 +1336,14 @@ function bindMontar() {
   }));
   document.querySelectorAll('[data-concluir-secao]').forEach(b => b.addEventListener('click', () => concluirSecao(b.dataset.concluirSecao)));
   document.querySelectorAll('[data-desfazer-secao]').forEach(b => b.addEventListener('click', () => {
-    tocarSecao(b.dataset.desfazerSecao); atualizarEstadosSecoes(); toast('Seção reaberta para editar.');
+    const id = b.dataset.desfazerSecao;
+    tocarSecao(id);
+    if (id === 'tubos') {
+      db.secoesMinimizadas = db.secoesMinimizadas || {};
+      db.secoesMinimizadas[(draft.uidPosto || draft.id) + ':tubos'] = false;
+      refresh(); toast('Seção reaberta — já pode editar os tubos.'); return;
+    }
+    atualizarEstadosSecoes(); toast('Seção reaberta para editar.');
   }));
   /* tocar no título/resumo de seção minimizada expande para conferir/editar */
   document.querySelectorAll('#tab-montar [data-secao]').forEach(card => {
@@ -1292,8 +1355,9 @@ function bindMontar() {
     const tit = card.querySelector('[data-sec-titulo]'); if (tit) tit.addEventListener('click', expandir);
     const res = card.querySelector('[data-sec-resumo]'); if (res) res.addEventListener('click', expandir);
     /* qualquer edição dentro da seção concluída reabre o estado (exige concluir de novo) */
-    card.addEventListener('input', () => { tocarSecao(card.dataset.secao); atualizarEstadosSecoes(); });
+    card.addEventListener('input', () => { if (card.dataset.secao === 'tubos' && tubosBloqueados()) return; tocarSecao(card.dataset.secao); atualizarEstadosSecoes(); });
     card.addEventListener('change', e => { if (e.target.closest && e.target.closest('input,select,textarea')) {
+      if (card.dataset.secao === 'tubos' && tubosBloqueados()) return;
       tocarSecao(card.dataset.secao); atualizarEstadosSecoes(); } });
   });
   document.querySelectorAll('[data-hide-secao]').forEach(b => b.addEventListener('click', () => setSecaoArea(b.dataset.hideSecao, false)));
@@ -1468,13 +1532,72 @@ function bindMontar() {
     estado[seg.dataset.seg] = b.dataset.st;
     seg.querySelectorAll('button').forEach(x => x.className = x === b ? 'on-' + b.dataset.st : '');
   }));
-  on('#t-todos', 'click', () => document.querySelectorAll('[data-seg]').forEach(seg => {
+  on('#t-todos', 'click', () => { if (tubosBloqueados()) return toast('Seção concluída — desfaça a conclusão para editar.'); document.querySelectorAll('[data-seg]').forEach(seg => {
     estado[seg.dataset.seg] = 'conforme';
     seg.querySelectorAll('button').forEach(x => x.className = x.dataset.st === 'conforme' ? 'on-conforme' : '');
+  }); });
+  document.querySelectorAll('[data-tubo-edit]').forEach(det => det.addEventListener('toggle', () => {
+    const chave = chaveTuboAberto(+det.dataset.tuboEdit);
+    if (det.open) tubosAbertos.add(chave); else tubosAbertos.delete(chave);
   }));
-  on('#t-prefixo', 'input', e => { db.prefixoTubo = e.target.value; save(); });
+  document.querySelectorAll('[data-edit-numero]').forEach(inp => inp.addEventListener('input', () => {
+    if (tubosBloqueados()) return;
+    const i = +inp.dataset.editNumero, t = draft.tubos[i]; if (!t) return;
+    t.numero = inp.value;
+    const resumo = document.querySelector('[data-tubo-resumo-numero="' + i + '"]');
+    if (resumo) resumo.textContent = inp.value || '(sem número)';
+    persistDraft(); atualizarEstadosSecoes();
+  }));
+  document.querySelectorAll('[data-edit-situacao]').forEach(sel => sel.addEventListener('change', () => {
+    if (tubosBloqueados()) return;
+    const i = +sel.dataset.editSituacao, t = draft.tubos[i]; if (!t) return;
+    t.situacao = sel.value;
+    const chip = document.querySelector('[data-tubo-resumo-situacao="' + i + '"]');
+    if (chip) { chip.textContent = sel.value;
+      chip.className = 'sit s-' + (C.SITUACOES.includes(sel.value) ? sel.value.replace(/ /g, '-') : 'outra'); }
+    const wrap = document.querySelector('[data-edit-motivo-wrap="' + i + '"]');
+    if (wrap) wrap.hidden = !['Reprovado','Sucateado'].includes(sel.value);
+    persistDraft(); atualizarEstadosSecoes();
+  }));
+  document.querySelectorAll('[data-edit-motivo]').forEach(inp => inp.addEventListener('input', () => {
+    if (tubosBloqueados()) return;
+    const t = draft.tubos[+inp.dataset.editMotivo]; if (!t) return;
+    t.motivo = inp.value; persistDraft(); atualizarEstadosSecoes();
+  }));
+  document.querySelectorAll('[data-edit-val]').forEach(inp => inp.addEventListener('input', () => {
+    if (tubosBloqueados()) return;
+    const [ti, ci] = inp.dataset.editVal.split(':').map(Number);
+    const c = draft.tubos[ti] && draft.tubos[ti].checklist[ci]; if (!c) return;
+    c.valor = inp.value; atualizarCalculosTuboEdit(ti);
+  }));
+  document.querySelectorAll('[data-edit-unidade]').forEach(inp => inp.addEventListener('input', () => {
+    if (tubosBloqueados()) return;
+    const [ti, ci] = inp.dataset.editUnidade.split(':').map(Number);
+    const c = draft.tubos[ti] && draft.tubos[ti].checklist[ci]; if (!c) return;
+    c.unidade = inp.value; atualizarCalculosTuboEdit(ti);
+  }));
+  document.querySelectorAll('[data-edit-medicao]').forEach(inp => inp.addEventListener('input', () => {
+    if (tubosBloqueados()) return;
+    const [ti, ci, j] = inp.dataset.editMedicao.split(':').map(Number);
+    const c = draft.tubos[ti] && draft.tubos[ti].checklist[ci]; if (!c) return;
+    c.medicoes = Array.isArray(c.medicoes) ? c.medicoes : [];
+    c.medicoes[j] = inp.value; atualizarCalculosTuboEdit(ti);
+  }));
+  document.querySelectorAll('[data-edit-seg]').forEach(seg => seg.addEventListener('click', e => {
+    if (tubosBloqueados()) return;
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    const [ti, ci] = seg.dataset.editSeg.split(':').map(Number);
+    const t = draft.tubos[ti], c = t && t.checklist[ci]; if (!c) return;
+    c.status = c.status === b.dataset.st ? '' : b.dataset.st;
+    seg.querySelectorAll('button').forEach(x => x.className = x.dataset.st === c.status ? 'on-' + c.status : '');
+    const areaNC = document.querySelector('[data-nc-area="' + ti + '"]');
+    if (areaNC) { areaNC.innerHTML = botoesNCTuboHtml(t, ti, false); bindBotoesNCTubo(areaNC); }
+    atualizarCalculosTuboEdit(ti);
+  }));
+  on('#t-prefixo', 'input', e => { if (tubosBloqueados()) return; db.prefixoTubo = e.target.value; save(); });
   on('#t-situacao', 'change', e => { $('#t-motivo-wrap').hidden = !['Reprovado','Sucateado'].includes(e.target.value); });
   on('#t-add', 'click', () => {
+    if (tubosBloqueados()) return toast('Seção concluída — desfaça a conclusão para editar.');
     const prefixo = ($('#t-prefixo') || {}).value || '';
     db.prefixoTubo = prefixo.trim(); save();
     const numero = C.numeroCompleto(prefixo, $('#t-numero').value), situacao = $('#t-situacao').value, motivo = ($('#t-motivo') || {}).value || '';
@@ -1516,7 +1639,9 @@ function bindMontar() {
     .forEach(b => b.addEventListener('click', () => {
       const map = { delmp: 'materiasPrimas', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'recebimentos', delfoto: 'fotos' };
       const secMap = { delmp: 'materiaPrima', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'tubos', delfoto: 'fotos' };
-      for (const k in map) if (b.dataset[k] !== undefined) { tocarSecao(secMap[k]); draft[map[k]].splice(+b.dataset[k], 1); }
+      for (const k in map) if (b.dataset[k] !== undefined) {
+        if (secMap[k] === 'tubos' && tubosBloqueados()) return toast('Seção concluída — desfaça a conclusão para editar.');
+        tocarSecao(secMap[k]); draft[map[k]].splice(+b.dataset[k], 1); }
       refresh();
     }));
   document.querySelectorAll('[data-geral-campo],[data-geral-uim]').forEach(el =>
@@ -1597,10 +1722,7 @@ function bindMontar() {
   document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
   on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
   on('#nc-nova', 'click', () => abrirNC(null));
-  document.querySelectorAll('[data-nc-tubo]').forEach(b => b.addEventListener('click', () => {
-    const tubo = draft.tubos[+b.dataset.ncTubo];
-    abrirNC(tubo, (tubo.checklist || []).find(c => c.nome === b.dataset.ncItem) || null);
-  }));
+  bindBotoesNCTubo(document);
   atualizarEstadosSecoes();
   on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico).')) { rawReview = null; novoTurnoDraft(); refresh(); } });
 }
@@ -2778,6 +2900,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v41</b> — OCTG definida (Fábrica 06, SCON 1 e SCON 2); no Rev. 06, Espessura do Adesivo, do Primer e do Revestimento Total com 12 medições e menor/maior/média automáticos; Ponto de Orvalho calculado da Temperatura Ambiente e da URA.</li>' +
     '<li><b>28/12/2026 · v42</b> — Delta T automático (temperatura do tubo/superfície menos o Ponto de Orvalho, mínimo 3 °C) e validação de faixa mínimo/máximo em todas as inspeções de todos os postos: fora da faixa acende alerta e sugere Não conforme, sem decidir nem travar.</li>' +
     '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
+    '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +
