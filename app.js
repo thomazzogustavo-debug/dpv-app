@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v41 · 28/12/2026';
+const APP_VERSION = 'v42 · 28/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -62,7 +62,7 @@ function load() {
            inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', rascunho: null };
 }
 let db = null, draft = null, turnoDraft = null, rawReview = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
-    checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null;
+    checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null;
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -375,7 +375,9 @@ function sincronizarParametros() {
       antigos[String(it.nome || '').toLowerCase()] || {};
     return { nome: C.nomeItemAtual(it.nome),
       unidade: a.unidade !== undefined && a.unidade !== '' ? a.unidade : (it.unidade || ''),
-      status: a.status || '', valor: a.valor || '', calculado: !!a.calculado,
+      status: a.status || '', valor: a.valor || '',
+      calculado: !!a.calculado || C.ehPontoOrvalho(it.nome) || C.ehDeltaT(it.nome),
+      ...C.faixaFields(it),
       ...(C.qtdMedicoesItem(it) ? { qtdMedicoes: C.qtdMedicoesItem(it),
         medicoes: Array.isArray(a.medicoes) ? a.medicoes : [] } : {}) };
   }));
@@ -646,8 +648,10 @@ function relatorioHtml(r, completo) {
     if (v.tipo === 'parametros') {
       corpo += '<table class="flash-tabela"><thead><tr><th>Parâmetro</th><th>Valor</th>' +
         '<th>Unidade</th><th>Status</th></tr></thead><tbody>' +
-        (v.parametros.length ? v.parametros.map(c => '<tr><td>' + esc(c.nome) + '</td><td>' +
-          esc(c.valor) + '</td><td>' + esc(c.unidade) + '</td><td>' +
+        (v.parametros.length ? v.parametros.map(c => '<tr><td>' + esc(c.nome) +
+          (c.faixa ? '<br><small>' + esc(c.faixa) + '</small>' : '') + '</td><td>' +
+          (c.alertaFaixa ? '<b>' + esc(c.alertaFaixa) + '</b>' : esc(c.valor)) +
+          '</td><td>' + esc(c.unidade) + '</td><td>' +
           (c.status ? iconeHtml(c.status) + ' <b>' + esc(c.statusLabel) + '</b>' : '') +
           '</td></tr>').join('')
           : '<tr><td colspan="4">Nenhum parâmetro no checklist do posto.</td></tr>') +
@@ -663,7 +667,9 @@ function relatorioHtml(r, completo) {
       '<div class="flash-detalhe-titulo">MEDIÇÕES CALCULADAS</div>' +
       '<table class="flash-tabela"><thead><tr><th>Origem</th><th>Item</th><th>Resultado</th><th>Status</th></tr></thead><tbody>' +
       v.medicoesCalculadas.map(l => '<tr><td>' + esc(l.origem) + '</td><td>' + esc(l.nome) +
-        '</td><td>' + esc(l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '')) +
+        (l.faixa ? '<br><small>' + esc(l.faixa) + '</small>' : '') +
+        '</td><td>' + (l.alertaFaixa ? '<b>' + esc(l.alertaFaixa) + '</b>'
+          : esc(l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : ''))) +
         '</td><td>' + esc(l.statusLabel || '') + '</td></tr>').join('') + '</tbody></table>';
     if (v.detalhe.length) corpo += '<div class="flash-detalhe-titulo">DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS</div>' +
       '<table class="flash-tabela flash-detalhe"><thead><tr><th>' + (v.tipo === 'parametros' ? 'Posto' : 'Tubo') + '</th><th>Item</th><th>Status</th>' +
@@ -772,10 +778,12 @@ function checklistCard() {
     '<label>1. Escolha o posto / atividade<select id="check-posto">' +
     (opcoes || '<option value="">— cadastre um posto primeiro —</option>') + '</select></label>' +
     '<p class="hint">O posto atual já vem selecionado; troque se as inspeções forem para outro posto. ' +
-    'Depois escreva uma inspeção por linha, no modelo <b>Item;Unidade</b> (unidade opcional), ' +
-    'ou importe um arquivo Excel (.xlsx) ou CSV com essas duas colunas. ' +
-    'Confira e edite a prévia antes de salvar — itens repetidos não duplicam e entram só no posto escolhido.</p>' +
-    '<label>2. Itens do checklist<textarea id="check-texto" placeholder="Item;Unidade&#10;Luminosidade;lux&#10;Visual da superfície&#10;Espessura;mm">' +
+    'Depois escreva uma inspeção por linha, no modelo <b>Item;Unidade;Mínimo;Máximo</b> ' +
+    '(unidade e faixa opcionais), ou importe um arquivo Excel (.xlsx) ou CSV com essas colunas. ' +
+    'A <b>faixa</b> vale para todas as inspeções: valor fora dela acende alerta e sugere Não conforme, ' +
+    'sem decidir nem travar. Confira e edite a prévia antes de salvar — itens repetidos não duplicam ' +
+    '(a faixa é atualizada) e entram só no posto escolhido.</p>' +
+    '<label>2. Itens do checklist<textarea id="check-texto" placeholder="Item;Unidade;Mínimo;Máximo&#10;Luminosidade;lux&#10;Visual da superfície&#10;Espessura;mm;10;12">' +
     esc(checklistTexto || (prev && prev.texto ? prev.texto : '')) + '</textarea></label>' +
     '<div class="row"><button type="button" class="ghost" id="check-previa">Ver prévia</button>' +
     '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar Excel / CSV' +
@@ -784,12 +792,16 @@ function checklistCard() {
     (prev ? '<h3>3. Prévia editável (' + prev.itens.length + ' item(ns))' +
       (destino ? ' para ' + esc(destino.posto.nome) : '') + '</h3>' +
       (prev.itens.length ? prev.itens.map((it, i) =>
-        '<div class="check-linha"><span class="check-titulo"><input data-check-nome="' + i +
+        '<div class="check-linha check-previa-linha"><span class="check-titulo"><input data-check-nome="' + i +
         '" value="' + esc(it.nome) + '" aria-label="Item"></span>' +
         '<span class="uni"><input data-check-unidade="' + i + '" value="' + esc(it.unidade || '') +
         '" placeholder="unid." aria-label="Unidade"></span>' +
+        '<span class="faixa-campo"><input data-check-faixa-min="' + i + '" value="' + esc(it.faixaMin || '') +
+        '" placeholder="mín." inputmode="decimal" aria-label="Faixa mínima de ' + esc(it.nome) + '"></span>' +
+        '<span class="faixa-campo"><input data-check-faixa-max="' + i + '" value="' + esc(it.faixaMax || '') +
+        '" placeholder="máx." inputmode="decimal" aria-label="Faixa máxima de ' + esc(it.nome) + '"></span>' +
         '<button type="button" class="danger" data-check-del="' + i + '">remover</button></div>').join('')
-        : '<p class="hint">Nenhum item reconhecido. Confira o modelo Item;Unidade.</p>') +
+        : '<p class="hint">Nenhum item reconhecido. Confira o modelo Item;Unidade;Mínimo;Máximo.</p>') +
       '<div class="row"><button type="button" class="act" id="check-salvar">Salvar inspeções' +
       (destino ? ' em ' + esc(destino.posto.nome) : ' no posto') + '</button>' +
       '<button type="button" class="ghost" id="check-cancelar">Cancelar</button></div>'
@@ -1118,31 +1130,42 @@ function itemChecklistHtml(it, i, o) {
   const unidade = '<span class="uni"><input ' + (o.unidadeAttr || 'data-unidade') + '="' + i +
     '" placeholder="unid." value="' + esc(it.unidade || '') +
     '" aria-label="Unidade de ' + esc(nome) + '"></span>';
+  const faixaTxt = C.textoFaixa(it);
+  const faixaHtml = faixaTxt ? ' <span class="faixa-selo">' + esc(faixaTxt) + '</span>' : '';
+  const entradaAtual = { nome, unidade: it.unidade, valor: o.valor, medicoes: o.medicoes,
+    status: o.status, ...C.faixaFields(it) };
+  const alertaAtual = C.alertaFaixaTexto(entradaAtual);
+  const alertaHtml = '<p class="alerta-faixa" data-alerta-faixa="' + i + '" role="alert"' +
+    (alertaAtual ? '' : ' hidden') + '>' + esc(alertaAtual) + '</p>';
   if (qtd) {
     const valores = Array.isArray(o.medicoes) ? o.medicoes : [];
     const resumo = C.resumoMedicoes({ nome, unidade: it.unidade, qtdMedicoes: qtd, medicoes: valores });
     const attr = o.medicaoAttr || 'data-medicao';
     return '<div class="check check-medicoes"><div class="check-linha">' +
-      '<div class="check-titulo">' + esc(nome) + ' <span class="hint">(' + qtd + ' medições)</span></div>' +
-      unidade + '</div>' +
+      '<div class="check-titulo">' + esc(nome) + ' <span class="hint">(' + qtd + ' medições)</span>' +
+      faixaHtml + '</div>' + unidade + '</div>' +
       '<div class="medicoes-grid">' + Array.from({ length: qtd }, (_, j) =>
         '<label><span>' + (j + 1) + '</span><input ' + attr + '="' + i + ':' + j +
         '" placeholder="' + (j + 1) + '" inputmode="decimal" value="' + esc(valores[j] || '') +
         '" aria-label="' + esc(nome) + ', medição ' + (j + 1) + ' de ' + qtd + '"></label>').join('') +
       '</div><p class="hint medicoes-resumo" data-resumo-medicoes="' + i + '">' +
       (resumo ? '<b>' + esc(resumo.texto) + '</b>' : 'Preencha os ' + qtd +
-        ' pontos: menor, maior e média calculam sozinhos.') + '</p>' + seg + '</div>';
+        ' pontos: menor, maior e média calculam sozinhos.') + '</p>' + alertaHtml + seg + '</div>';
   }
-  const orvalho = C.ehPontoOrvalho(nome);
+  const orvalho = C.ehPontoOrvalho(nome), delta = C.ehDeltaT(nome);
+  const calculado = orvalho || delta;
   return '<div class="check"><div class="check-linha"><div class="check-titulo">' + esc(nome) +
-    (orvalho ? ' <span class="hint">(automático)</span>' : '') + '</div>' +
+    (calculado ? ' <span class="hint">(automático)</span>' : '') + faixaHtml + '</div>' +
     '<span class="val"><input ' + (o.valAttr || 'data-val') + '="' + i + '" placeholder="' +
-    (orvalho ? 'calculado' : 'valor') + '" inputmode="decimal"' +
-    (orvalho ? ' readonly' : '') +
+    (calculado ? 'calculado' : 'valor') + '" inputmode="decimal"' +
+    (calculado ? ' readonly' : '') +
     (o.valor !== undefined ? ' value="' + esc(o.valor || '') + '"' : '') +
     ' aria-label="Valor de ' + esc(nome) + '"></span>' + unidade + '</div>' +
     (orvalho ? '<p class="hint">Calculado da Temperatura Ambiente e da URA (fórmula de Magnus). ' +
-      'Confira o valor e marque a situação.</p>' : '') + seg + '</div>';
+      'Confira o valor e marque a situação.</p>' : '') +
+    (delta ? '<p class="hint">Temperatura do tubo/superfície menos o Ponto de Orvalho. ' +
+      'Tem que ficar no mínimo 3 °C acima: abaixo disso o alerta acende e sugere Não conforme — ' +
+      'quem decide é o verificador.</p>' : '') + alertaHtml + seg + '</div>';
 }
 function atualizarCalculosTela(prefixoParam) {
   const s = posto(); if (!s) return;
@@ -1153,7 +1176,8 @@ function atualizarCalculosTela(prefixoParam) {
     return { nome: it.nome,
       unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(),
       valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '',
-      calculado: C.ehPontoOrvalho(it.nome),
+      calculado: C.ehPontoOrvalho(it.nome) || C.ehDeltaT(it.nome),
+      ...C.faixaFields(it),
       ...(qtd ? { qtdMedicoes: qtd, medicoes: Array.from({ length: qtd }, (_, j) =>
         (document.querySelector('[data-medicao="' + i + ':' + j + '"]') || {}).value || '') } : {}) };
   });
@@ -1166,9 +1190,15 @@ function atualizarCalculosTela(prefixoParam) {
       resumoEl.innerHTML = resumo ? '<b>' + esc(resumo.texto) + '</b>'
         : 'Preencha os ' + C.qtdMedicoesItem(c) + ' pontos: menor, maior e média calculam sozinhos.';
     }
-    if (C.ehPontoOrvalho(c.nome)) {
+    if (C.ehPontoOrvalho(c.nome) || C.ehDeltaT(c.nome)) {
       const inp = document.querySelector((prefixoParam ? '[data-param-val="' : '[data-val="') + i + '"]');
       if (inp) inp.value = c.valor || '';
+    }
+    const alertaEl = document.querySelector('[data-alerta-faixa="' + i + '"]');
+    if (alertaEl) {
+      const alerta = C.alertaFaixaTexto(c);
+      alertaEl.textContent = alerta;
+      alertaEl.hidden = !alerta;
     }
   });
   if (prefixoParam) persistDraft();
@@ -1192,10 +1222,13 @@ function tubosCard(s) {
     '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
     (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
     '<p class="hint">' + C.aplicarCalculosChecklist(t.checklist || [])
-      .filter(c => c.status || C.resumoMedicoes(c) || (C.ehPontoOrvalho(c.nome) && c.valor))
+      .filter(c => c.status || C.resumoMedicoes(c) ||
+        ((C.ehPontoOrvalho(c.nome) || C.ehDeltaT(c.nome)) && c.valor) || C.alertaFaixaTexto(c))
       .map(c => esc(c.nome) + (c.status ? ': ' + C.labelStatus(c.status) : '') +
         (C.valorExibicao(c) ? ' (' + esc(C.valorExibicao(c)) +
-          (!C.resumoMedicoes(c) && c.unidade ? ' ' + esc(c.unidade) : '') + ')' : '')).join(' · ') + '</p>' +
+          (!C.resumoMedicoes(c) && c.unidade ? ' ' + esc(c.unidade) : '') + ')' : '') +
+        (C.textoFaixa(c) ? ' [' + esc(C.textoFaixa(c)) + ']' : '') +
+        (C.alertaFaixaTexto(c) ? ' <b>' + esc(C.alertaFaixaTexto(c)) + '</b>' : '')).join(' · ') + '</p>' +
     '<span class="row" style="margin:0">' + (t.checklist || []).filter(c => c.status === 'nao_conforme')
       .map(c => '<button class="alt" data-nc-tubo="' + i + '" data-nc-item="' + esc(c.nome) +
         '">Registrar não conformidade — ' + esc(c.nome) + '</button>').join('') +
@@ -1302,12 +1335,13 @@ function bindMontar() {
     checklistPreview = { texto, itens: C.parseChecklistText(texto) }; refresh();
   });
   on('#check-modelo', 'click', () =>
-    baixar('modelo-checklist-dpv.csv', 'Item;Unidade\nLuminosidade;lux\nVisual da superfície;\nEspessura;mm\n', 'text/csv'));
+    baixar('modelo-checklist-dpv.csv', 'Item;Unidade;Mínimo;Máximo\nLuminosidade;lux;;\nVisual da superfície;;;\nEspessura;mm;10;12\n', 'text/csv'));
   on('#check-arquivo', 'change', async e => {
     const arquivo = e.target.files && e.target.files[0]; if (!arquivo) return;
     try {
       const itens = await importarChecklistArquivo(arquivo);
-      checklistTexto = itens.map(i => i.nome + (i.unidade ? ';' + i.unidade : '')).join('\n');
+      checklistTexto = itens.map(i => [i.nome, i.unidade || '', i.faixaMin || '', i.faixaMax || '']
+        .join(';').replace(/;+$/, '')).join('\n');
       checklistPreview = { texto: checklistTexto, itens };
       refresh(); toast(itens.length + ' item(ns) na prévia. Confira e salve.');
     } catch (err) { toast(err.message || 'Não consegui ler o arquivo.'); }
@@ -1317,6 +1351,12 @@ function bindMontar() {
   }));
   document.querySelectorAll('[data-check-unidade]').forEach(inp => inp.addEventListener('input', () => {
     if (checklistPreview) checklistPreview.itens[+inp.dataset.checkUnidade].unidade = inp.value;
+  }));
+  document.querySelectorAll('[data-check-faixa-min]').forEach(inp => inp.addEventListener('input', () => {
+    if (checklistPreview) checklistPreview.itens[+inp.dataset.checkFaixaMin].faixaMin = inp.value;
+  }));
+  document.querySelectorAll('[data-check-faixa-max]').forEach(inp => inp.addEventListener('input', () => {
+    if (checklistPreview) checklistPreview.itens[+inp.dataset.checkFaixaMax].faixaMax = inp.value;
   }));
   document.querySelectorAll('[data-check-del]').forEach(b => b.addEventListener('click', () => {
     if (checklistPreview) checklistPreview.itens.splice(+b.dataset.checkDel, 1); refresh();
@@ -1331,7 +1371,8 @@ function bindMontar() {
     checklistAberto = false; save();
     tocarSecao('tubos'); refresh();
     toast(r.adicionados + ' inspeção(ões) salva(s) em ' + st.nome +
-      (r.duplicados ? '; ' + r.duplicados + ' repetida(s) ignorada(s).' : '.'));
+      (r.faixasAtualizadas ? '; ' + r.faixasAtualizadas + ' faixa(s) atualizada(s)' : '') +
+      (r.duplicados ? '; ' + r.duplicados + ' repetida(s) sem duplicar.' : '.'));
   });
   [['#f-verificador','verificador'],['#f-data','data'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
    ['#f-sl','shiftLeader'],['#f-projeto','projeto'],['#f-cliente','cliente'],['#f-dimensoes','dimensoes'],
@@ -1446,7 +1487,8 @@ function bindMontar() {
           unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(),
           status: estado[i] || '',
           valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '',
-          calculado: C.ehPontoOrvalho(it.nome),
+          calculado: C.ehPontoOrvalho(it.nome) || C.ehDeltaT(it.nome),
+          ...C.faixaFields(it),
           ...(qtd ? { qtdMedicoes: qtd, medicoes: Array.from({ length: qtd }, (_, j) =>
             (document.querySelector('[data-medicao="' + i + ':' + j + '"]') || {}).value || '') } : {}) };
       })) });
@@ -1765,6 +1807,7 @@ function aplicarBrutosTubos() {
     if (draft.tubos.some(x => x.numero === t.numero)) { pulados.push(t.numero); return; }
     draft.tubos.push({ numero: t.numero, situacao: t.situacao, motivo: t.motivo || '',
       checklist: C.aplicarCalculosChecklist(st.itens.map(it => ({ nome: C.nomeItemAtual(it.nome), unidade: it.unidade,
+        ...C.faixaFields(it),
         status: t.itensNok.includes(it.nome) || t.itensNok.includes(C.nomeItemAtual(it.nome)) ? 'nao_conforme' : '', valor: '' }))) });
     add++;
   });
@@ -2321,6 +2364,59 @@ function baixar(nome, conteudo, tipo) {
   a.href = URL.createObjectURL(new Blob([conteudo], { type: tipo })); a.download = nome; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+
+/* v42: faixas de aceitação por item/posto — cadastro fácil em Cadastros.
+   Vale p/ TODAS as inspeções de TODOS os postos; em branco = sem validação.
+   Fora da faixa só alerta e sugere Não conforme (não decide nem trava). */
+function postoFaixaSelecionado() {
+  const d = faixaDestino || checklistDestinoPadrao();
+  if (!d) return null;
+  const a = db.estrutura.find(x => x.id === d.areaId);
+  const pl = a && a.plantas.find(x => x.id === d.plantaId);
+  const st = pl && pl.postos.find(x => x.id === d.postoId);
+  return a && pl && st ? { area: a, planta: pl, posto: st } : null;
+}
+function faixasCardHtml() {
+  const destino = postoFaixaSelecionado();
+  const opcoes = db.estrutura.map(a => {
+    const itens = a.plantas.flatMap(pl => pl.postos.map(st => {
+      const valor = [a.id, pl.id, st.id].map(encodeURIComponent).join('|');
+      const selecionado = destino && destino.area.id === a.id &&
+        destino.planta.id === pl.id && destino.posto.id === st.id;
+      return '<option value="' + valor + '"' + (selecionado ? ' selected' : '') + '>' +
+        esc(pl.nome + ' — ' + st.nome) + '</option>';
+    })).join('');
+    return itens ? '<optgroup label="' + esc(a.nome) + '">' + itens + '</optgroup>' : '';
+  }).join('');
+  const linhas = destino && destino.posto.itens.length
+    ? destino.posto.itens.map((it, i) => {
+        const nome = C.nomeItemAtual(it.nome);
+        const f = C.faixaItem(it);
+        return '<div class="check-linha faixa-linha"><span class="check-titulo">' + esc(nome) +
+          (it.unidade ? ' <span class="hint">(' + esc(it.unidade) + ')</span>' : '') +
+          (C.ehDeltaT(nome) ? ' <span class="hint">automático · mínimo 3 °C</span>' : '') + '</span>' +
+          '<span class="faixa-campo"><input data-faixa-min="' + i + '" value="' +
+          esc(it.faixaMin !== undefined && it.faixaMin !== '' ? it.faixaMin
+            : (C.ehDeltaT(nome) ? '3' : '')) +
+          '" placeholder="mín." inputmode="decimal" aria-label="Faixa mínima de ' + esc(nome) + '"></span>' +
+          '<span class="faixa-campo"><input data-faixa-max="' + i + '" value="' + esc(it.faixaMax || '') +
+          '" placeholder="máx." inputmode="decimal" aria-label="Faixa máxima de ' + esc(nome) + '"></span>' +
+          (f.min !== null || f.max !== null
+            ? '<span class="faixa-selo">' + esc(C.textoFaixa(it)) + '</span>' : '') +
+          '</div>';
+      }).join('')
+    : '<p class="hint">Este posto ainda não tem inspeções — adicione em Montar report → ' +
+      '+ Adicionar Inspeções / Check List (dá para já informar mínimo/máximo lá).</p>';
+  return '<div class="card"><h2>Faixas de aceitação — mínimo / máximo</h2>' +
+    '<p class="hint">Cadastre uma vez por <b>item de cada posto</b> (vale para <b>todas as inspeções</b>). ' +
+    'Ao digitar o valor, fora da faixa acende <b>alerta</b> e sugere Não conforme — ' +
+    'quem decide continua sendo o verificador, e nada trava. Em branco = sem validação naquele lado. ' +
+    'Nas 12 medições, qualquer ponto fora alerta mostrando menor/maior/média. ' +
+    'O <b>Delta T</b> já nasce com mínimo de 3 °C. Salva ao sair do campo.</p>' +
+    '<label>Posto / atividade<select id="faixa-posto">' +
+    (opcoes || '<option value="">— cadastre um posto primeiro —</option>') + '</select></label>' +
+    linhas + '</div>';
+}
 /* ---------- Cadastros ---------- */
 function renderCadastros() {
   const el = $('#tab-cadastros');
@@ -2362,6 +2458,7 @@ function renderCadastros() {
           : '<span class="hint">sem postos ainda — cadastre ao montar o primeiro report</span>') + '</p>').join('')
         : '<p class="hint">sem ' + esc(C.rotuloPlanta(ar).toLowerCase()) +
           ' cadastrado ainda — use “+ Cadastrar Planta/Local” acima ou ao montar o report</p>')).join('') + '</div>' +
+    faixasCardHtml() +
     '<div class="card"><h2>Estrutura oficial (compartilhar entre aparelhos)</h2>' +
     '<p class="hint">Exporte áreas, plantas/locais, postos, checklists, tipos e seções ' +
     'num arquivo JSON e importe nos outros aparelhos: todo mundo trabalha com a mesma ' +
@@ -2417,6 +2514,36 @@ function renderCadastros() {
     if (db.secoesConfig) delete db.secoesConfig[cfgKey(el.dataset.escopo || 'area')];
     save(); renderMontar(); renderCadastros(); toast('Ajuste limpo neste nível.');
   };
+  const faixaSel = $('#faixa-posto');
+  if (faixaSel) faixaSel.onchange = e => {
+    const [areaId, plantaId, postoId] = e.target.value.split('|').map(decodeURIComponent);
+    faixaDestino = { areaId, plantaId, postoId };
+    renderCadastros();
+  };
+  el.querySelectorAll('[data-faixa-min],[data-faixa-max]').forEach(inp =>
+    inp.addEventListener('change', () => {
+      const destino = postoFaixaSelecionado(); if (!destino) return;
+      const isMin = inp.dataset.faixaMin !== undefined;
+      const idx = +(isMin ? inp.dataset.faixaMin : inp.dataset.faixaMax);
+      const it = destino.posto.itens[idx]; if (!it) return;
+      const campo = isMin ? 'faixaMin' : 'faixaMax';
+      const anterior = it[campo];
+      const valor = inp.value.trim();
+      if (valor && C.parseNumero(valor) === null) {
+        toast('Faixa precisa ser número (ex.: 10 ou 10,5).');
+        inp.value = anterior || ''; return;
+      }
+      if (valor) it[campo] = valor; else delete it[campo];
+      const f = C.faixaItem(it);
+      if (f.min !== null && f.max !== null && f.min > f.max) {
+        if (anterior === undefined) delete it[campo]; else it[campo] = anterior;
+        toast('Mínimo não pode ser maior que o máximo.');
+        renderCadastros(); return;
+      }
+      save(); sincronizarParametros(); renderMontar(); renderCadastros();
+      toast('Faixa de ' + C.nomeItemAtual(it.nome) + ' salva em ' + destino.posto.nome +
+        (C.textoFaixa(it) ? ' (' + C.textoFaixa(it) + ').' : ' (sem validação).'));
+    }));
   const estExport = $('#est-export');
   if (estExport) estExport.onclick = () => {
     const pacote = C.pacoteEstrutura(db, { exportadoPor: sessionUser ? sessionUser.nome : '',
@@ -2594,6 +2721,7 @@ function renderSobre() {
     '<li><b>26/12/2026 · v38</b> — Report do turno com vários postos: o verificador adiciona, duplica, remove e troca de posto no mesmo turno; PDF/e-mail/WhatsApp consolidados por posto e reports antigos migrados como turno de um posto.</li>' +
     '<li><b>26/12/2026 · v39</b> — Duas opções de saída em PDF/e-mail/WhatsApp: report do turno com todos os postos ou report individual do posto escolhido, no Montar report e no Histórico.</li>' +
     '<li><b>28/12/2026 · v41</b> — OCTG definida (Fábrica 06, SCON 1 e SCON 2); no Rev. 06, Espessura do Adesivo, do Primer e do Revestimento Total com 12 medições e menor/maior/média automáticos; Ponto de Orvalho calculado da Temperatura Ambiente e da URA.</li>' +
+    '<li><b>28/12/2026 · v42</b> — Delta T automático (temperatura do tubo/superfície menos o Ponto de Orvalho, mínimo 3 °C) e validação de faixa mínimo/máximo em todas as inspeções de todos os postos: fora da faixa acende alerta e sugere Não conforme, sem decidir nem travar.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +

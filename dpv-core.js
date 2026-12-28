@@ -6,9 +6,9 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   const REV06 = {
-    'Entrada de Fábrica': [['Luminosidade','lux'],['Visual da Superfície',''],['Ensaio de Cloreto','µg/cm²'],["Ensaio Quebra D'água",''],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Temperatura de Secagem do Tubo','°C']],
-    'Pós Jato I': [['Luminosidade','lux'],['Visual da Superfície',''],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Espessura do Local Esmerilhado','mm']],
-    'Pós Jato II': [['Luminosidade','lux'],['Condutividade da Granalha Jato I','µS/cm'],['Condutividade da Granalha Jato II','µS/cm'],['Contaminação da Granalha','%'],['Visual do Jateamento',''],['Grau de Limpeza do Jateamento',''],['Contaminação da Superfície','ISO 8502-3 — Classe/Rating'],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Ensaio de Cloreto','µg/cm²'],['Altura da Solda Externa','mm'],['Rugosidade','µm']],
+    'Entrada de Fábrica': [['Luminosidade','lux'],['Visual da Superfície',''],['Ensaio de Cloreto','µg/cm²'],["Ensaio Quebra D'água",''],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Delta T','°C'],['Temperatura de Secagem do Tubo','°C']],
+    'Pós Jato I': [['Luminosidade','lux'],['Visual da Superfície',''],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Delta T','°C'],['Espessura do Local Esmerilhado','mm']],
+    'Pós Jato II': [['Luminosidade','lux'],['Condutividade da Granalha Jato I','µS/cm'],['Condutividade da Granalha Jato II','µS/cm'],['Contaminação da Granalha','%'],['Visual do Jateamento',''],['Grau de Limpeza do Jateamento',''],['Contaminação da Superfície','ISO 8502-3 — Classe/Rating'],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Delta T','°C'],['Ensaio de Cloreto','µg/cm²'],['Altura da Solda Externa','mm'],['Rugosidade','µm']],
     'Dimensional': [['Luminosidade','lux'],['Visual do Revestimento',''],['Espessura do Adesivo','µm',12],['Sobreposição do Adesivo','mm'],['Espessura do Primer','µm',12],['Espessura do Revestimento Total','mm',12],['Visual do Rough Coat',''],['Rugosidade do Rough Coat','µm'],['Temperatura Após Resfriamento','°C']],
     'Holiday': [['Visual do Revestimento',''],['Ensaio de Holiday','kV'],['Magnetismo Residual','G']],
     'Saída de Fábrica': [['Luminosidade','lux'],['Visual do Cutback',''],['FBE Tail','mm'],['FBE Tail + Aço Escovado','mm'],['Ângulo do Chanfro','°'],['Ângulo do Bisel','°'],['Limpeza Interna',''],['Chapelona Interna',''],['End Seal Tape','mm'],['Verniz',''],['Marcação Externa',''],['Tipagem',''],['Etiquetas','']],
@@ -117,6 +117,112 @@
     return isFinite(orvalho) ? Math.round(orvalho * 10) / 10 : null;
   }
   const ehPontoOrvalho = nome => chaveNomeItem(nome) === 'ponto de orvalho';
+  /* v42: Delta T (temperatura do tubo/superfície − ponto de orvalho, mínimo
+     3 °C) e validação de faixa em TODAS as inspeções de TODOS os postos:
+     mínimo/máximo cadastrados por item/posto; fora da faixa acende alerta e
+     sugere Não conforme, sem decidir nem travar — quem decide é o verificador. */
+  const ehDeltaT = nome => ['delta t', 'delta-t', 'deltat'].includes(chaveNomeItem(nome));
+  const DELTA_T_MINIMO = 3;
+  function deltaTC(temperaturaTubo, pontoOrvalho) {
+    const t = parseNumero(temperaturaTubo), o = parseNumero(pontoOrvalho);
+    if (t === null || o === null) return null;
+    return Math.round((t - o) * 10) / 10;
+  }
+  /* Temperatura do tubo: superfície primeiro; depois tubo/secagem/resfriamento.
+     Nunca ambiente, primer, adesivo ou PE/PP. */
+  function itemTemperaturaTubo(lista) {
+    const itens = Array.isArray(lista) ? lista : [];
+    const preferencias = [
+      n => n === 'temperatura da superficie' || n === 'temperatura da superficie do tubo',
+      n => n === 'temperatura do tubo',
+      n => n.includes('temperatura') && n.includes('tubo') && !n.includes('ambiente'),
+      n => n === 'temperatura apos resfriamento'];
+    for (const pred of preferencias) {
+      const achado = itens.find(c => pred(chaveNomeItem(c && c.nome)));
+      if (achado) return achado;
+    }
+    return null;
+  }
+  const temDeltaTAplicavel = lista => (Array.isArray(lista) ? lista : [])
+    .some(c => ehPontoOrvalho(c && c.nome)) && !!itemTemperaturaTubo(lista);
+  /* Faixa do item: faixaMin/faixaMax cadastrados (texto ou número, vírgula ok).
+     Delta T nasce com mínimo 3 °C quando nada foi cadastrado. */
+  function faixaItem(it) {
+    if (!it) return { min: null, max: null };
+    let min = parseNumero(it.faixaMin), max = parseNumero(it.faixaMax);
+    if (min === null && ehDeltaT(it.nome)) min = DELTA_T_MINIMO;
+    return { min, max };
+  }
+  const temFaixa = it => { const f = faixaItem(it); return f.min !== null || f.max !== null; };
+  function textoFaixa(it) {
+    const f = faixaItem(it);
+    if (f.min === null && f.max === null) return '';
+    const unidade = String((it && it.unidade) || '').trim();
+    const sufixo = unidade ? ' ' + unidade : '';
+    if (f.min !== null && f.max !== null)
+      return 'faixa: ' + fmtNumero(f.min) + ' a ' + fmtNumero(f.max) + sufixo;
+    if (f.min !== null) return 'faixa: mínimo ' + fmtNumero(f.min) + sufixo;
+    return 'faixa: máximo ' + fmtNumero(f.max) + sufixo;
+  }
+  /* Valida o valor (ou cada uma das medições) contra a faixa. Item Não
+     aplicável ou sem valor não alerta. Nas 12 medições, qualquer ponto fora
+     alerta, mostrando menor/maior/média p/ o verificador decidir. */
+  function validarFaixa(c) {
+    if (!c || ehNaoAplicavel(c)) return null;
+    const f = faixaItem(c);
+    if (f.min === null && f.max === null) return null;
+    if (f.min !== null && f.max !== null && f.min > f.max)
+      return { temFaixa: true, min: f.min, max: f.max, invalida: true, fora: false,
+        dentro: false, textoFaixa: textoFaixa(c),
+        alerta: '⚠ Faixa cadastrada inválida (mínimo maior que o máximo) — confira em Cadastros.' };
+    const medicoes = ((c.medicoes) || []).map(parseNumero).filter(v => v !== null);
+    const valores = medicoes.length ? medicoes
+      : (parseNumero(c.valor) !== null ? [parseNumero(c.valor)] : []);
+    if (!valores.length) return { temFaixa: true, min: f.min, max: f.max,
+      fora: false, dentro: false, semValor: true, textoFaixa: textoFaixa(c), alerta: '' };
+    const foraValores = valores.filter(v =>
+      (f.min !== null && v < f.min) || (f.max !== null && v > f.max));
+    const fora = foraValores.length > 0;
+    const unidade = String(c.unidade || '').trim();
+    const sufixo = unidade ? ' ' + unidade : '';
+    let detalhe = '';
+    if (medicoes.length) {
+      const resumo = resumoMedicoes(c);
+      detalhe = (resumo ? resumo.texto + ' · ' : '') +
+        foraValores.length + ' de ' + valores.length + ' medição(ões) fora';
+    } else {
+      detalhe = 'valor ' + fmtNumero(valores[0]) + sufixo;
+    }
+    const alerta = fora
+      ? '⚠ Fora da faixa (' + textoFaixa(c).replace(/^faixa: /, '') + '): ' + detalhe +
+        ' — sugere Não conforme; quem decide é o verificador.'
+      : '';
+    return { temFaixa: true, min: f.min, max: f.max, fora, dentro: !fora,
+      valores, foraValores, quantidadeFora: foraValores.length,
+      textoFaixa: textoFaixa(c), detalhe, alerta };
+  }
+  const alertaFaixaTexto = c => { const v = validarFaixa(c); return v && v.fora ? v.alerta : ''; };
+  /* Campos de faixa p/ espalhar em item/checklist sem perder o cadastro. */
+  function faixaFields(it) {
+    if (!it) return {};
+    const out = {};
+    if (parseNumero(it.faixaMin) !== null) out.faixaMin = String(it.faixaMin).trim();
+    else if (ehDeltaT(it.nome)) out.faixaMin = String(DELTA_T_MINIMO);
+    if (parseNumero(it.faixaMax) !== null) out.faixaMax = String(it.faixaMax).trim();
+    return out;
+  }
+  /* Garante o item Delta T num checklist de posto onde ele se aplica. */
+  function garantirDeltaT(itens) {
+    const lista = Array.isArray(itens) ? itens : [];
+    if (!temDeltaTAplicavel(lista) || lista.some(it => ehDeltaT(it && it.nome)))
+      return { itens: lista, adicionado: false };
+    const tempTubo = itemTemperaturaTubo(lista);
+    const out = lista.slice();
+    out.splice(out.indexOf(tempTubo) + 1, 0,
+      { nome: 'Delta T', unidade: '°C', faixaMin: String(DELTA_T_MINIMO) });
+    return { itens: out, adicionado: true };
+  }
+
   function aplicarCalculosChecklist(lista) {
     const out = (Array.isArray(lista) ? lista : []).map(c0 => {
       const c = Object.assign({}, c0 || {});
@@ -142,6 +248,28 @@
         c.valor = fmtNumero(calculado, 1); c.unidade = c.unidade || '°C'; c.calculado = true;
       } else if (c.calculado) { c.valor = ''; c.calculado = false; }
     });
+    /* v42 Delta T: onde há ponto de orvalho + temperatura do tubo/superfície.
+       Se o item não existir (report antigo/posto manual), entra calculado;
+       a situação continua marcada pelo verificador e < 3 °C alerta. */
+    const orvalhoItem = out.find(c => ehPontoOrvalho(c.nome));
+    const tempTubo = itemTemperaturaTubo(out);
+    if (orvalhoItem && tempTubo) {
+      let delta = out.find(c => ehDeltaT(c.nome));
+      if (!delta) {
+        delta = { nome: 'Delta T', unidade: '°C', status: '', valor: '',
+          faixaMin: String(DELTA_T_MINIMO), calculado: true, deltaT: true };
+        out.splice(out.indexOf(tempTubo) + 1, 0, delta);
+      }
+      const calculado = deltaTC(tempTubo.valor, orvalhoItem.valor);
+      delta.unidade = delta.unidade || '°C';
+      if (parseNumero(delta.faixaMin) === null) delta.faixaMin = String(DELTA_T_MINIMO);
+      if (calculado !== null) {
+        delta.valor = fmtNumero(calculado, 1); delta.calculado = true; delta.deltaT = true;
+      } else if (delta.calculado) { delta.valor = ''; delta.calculado = false; }
+    } else {
+      out.filter(c => ehDeltaT(c.nome) && c.calculado)
+        .forEach(c => { c.valor = ''; c.calculado = false; });
+    }
     return out;
   }
   function valorExibicao(c) {
@@ -153,10 +281,14 @@
     const linhas = [];
     const coletar = (origem, lista) => aplicarCalculosChecklist(lista || []).forEach(c => {
       if (ehNaoAplicavel(c)) return;
-      if (resumoMedicoes(c) || (ehPontoOrvalho(c.nome) && String(c.valor || '').trim()))
+      const validacao = validarFaixa(c);
+      if (resumoMedicoes(c) || ((ehPontoOrvalho(c.nome) || ehDeltaT(c.nome)) &&
+          String(c.valor || '').trim()) || (validacao && validacao.fora))
         linhas.push({ origem, nome: c.nome, valor: valorExibicao(c),
           unidade: c.unidade || '', status: c.status || '',
-          statusLabel: c.status ? labelStatus(c.status) : '' });
+          statusLabel: c.status ? labelStatus(c.status) : '',
+          faixa: textoFaixa(c), foraFaixa: !!(validacao && validacao.fora),
+          alertaFaixa: validacao && validacao.fora ? validacao.alerta : '' });
     });
     if (ehParametros(r)) coletar('Parâmetros do posto', parametrosDe(r));
     else (r && r.tubos || []).forEach(t => coletar('Tubo ' + String(t.numero || ''), t.checklist));
@@ -231,6 +363,13 @@
           if (ar.id === 'revestimento' && (pl.id === 'rev-06' || /rev\.?\s*06/i.test(pl.nome || '')) &&
               st.nome === 'Dimensional' && ehEspessura12(it.nome)) it.medicoes = 12;
         });
+      }));
+      /* v42: Delta T entra onde já há ponto de orvalho + temperatura do
+         tubo/superfície (uma vez por posto; faixas cadastradas ficam). */
+      ar.plantas.forEach(pl => (pl.postos || []).forEach(st => {
+        if (!st || st.deltaTV42) return;
+        st.itens = garantirDeltaT(st.itens || []).itens;
+        st.deltaTV42 = true;
       }));
       ar.plantas.forEach(pl => (pl.postos || []).forEach(st => {
         if (st.semTubos || (ar.id === 'revestimento' && pl.id === 'rev-06' &&
@@ -540,8 +679,12 @@
     return s;
   }
   function tubeLine(t) {
-    const nok = (t.checklist || []).filter(c => c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel')
-      .map(c => nomeItemAtual(c.nome) + ': ' + labelStatus(c.status) + (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && c.unidade ? ' ' + c.unidade : '') + ')' : ''));
+    const nok = aplicarCalculosChecklist(t.checklist || [])
+      .filter(c => (c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel') || alertaFaixaTexto(c))
+      .map(c => nomeItemAtual(c.nome) + ': ' +
+        (c.status && c.status !== 'conforme' ? labelStatus(c.status) : 'fora da faixa (sugere Não conforme)') +
+        (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && c.unidade ? ' ' + c.unidade : '') + ')' : '') +
+        (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''));
     return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (nok.length ? ' — ' + nok.join('; ') : '');
   }
   /* Prefixo do tubo (ex.: "26 4"): número completo sem duplicar se já vier completo. */
@@ -601,10 +744,12 @@
     tubos.filter(t => txt(t.motivo)).forEach(t =>
       L.push('Tubo ' + txt(t.numero) + ' (' + txt(t.situacao).toLowerCase() + '): ' + txt(t.motivo) + '.'));
     const nok = [];
-    tubos.forEach(t => (t.checklist || []).forEach(c => {
-      if (c.status === 'nao_conforme' || c.status === 'pendente')
-        nok.push(txt(t.numero) + ' — ' + nomeItemAtual(c.nome) + ': ' + labelStatus(c.status).toLowerCase() +
-          (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : ''));
+    tubos.forEach(t => aplicarCalculosChecklist(t.checklist || []).forEach(c => {
+      if (c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c))
+        nok.push(txt(t.numero) + ' — ' + nomeItemAtual(c.nome) + ': ' +
+          (c.status ? labelStatus(c.status).toLowerCase() : 'fora da faixa (sugere não conforme)') +
+          (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : '') +
+          (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''));
     }));
     const listaNC = (ncs && ncs.length ? ncs : (r.ncs || []));
     if (listaNC.length) L.push('Não conformidades: ' + listaNC.map(nc0 => { const nc = normalizeNC(nc0);
@@ -616,7 +761,9 @@
       (c.status ? ' (' + labelStatus(c.status).toLowerCase() + ')' : '')).join('; ') + '.');
     linhasMedicoesCalculadas(r).forEach(l => L.push(l.origem + ' — ' + l.nome + ': ' + l.valor +
       (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
-      (l.status ? ' (' + l.statusLabel.toLowerCase() + ')' : '') + '.'));
+      (l.faixa ? ' (' + l.faixa + ')' : '') +
+      (l.status ? ' (' + l.statusLabel.toLowerCase() + ')' : '') +
+      (l.alertaFaixa ? ' — ' + l.alertaFaixa : '') + '.'));
     if (recs.length) {
       const por = {}; recs.forEach(x => por[txt(x.resultado) || 'Sem resultado'] = (por[txt(x.resultado) || 'Sem resultado'] || 0) + 1);
       L.push('Recebimentos: ' + Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.');
@@ -647,9 +794,11 @@
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
     if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length) {
       L.push('', b + 'Parâmetros do posto' + b);
-      parametrosVisiveis(r).forEach(c => L.push('- ' + nomeItemAtual(c.nome) +
+      aplicarCalculosChecklist(parametrosDe(r)).filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).forEach(c => L.push('- ' + nomeItemAtual(c.nome) +
         (valorExibicao(c) ? ': ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
-        (c.status ? ' — ' + labelStatus(c.status) : ''))); }
+        (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
+        (c.status ? ' — ' + labelStatus(c.status) : '') +
+        (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''))); }
     if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
       SITUACOES.concat([...new Set(r.tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
         .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
@@ -659,7 +808,9 @@
       L.push('', b + 'Medições calculadas' + b);
       linhasMedicoesCalculadas(r).forEach(l => L.push('- ' + l.origem + ' — ' + l.nome + ': ' +
         l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
-        (l.status ? ' — ' + l.statusLabel : '')));
+        (l.faixa ? ' (' + l.faixa + ')' : '') +
+        (l.status ? ' — ' + l.statusLabel : '') +
+        (l.alertaFaixa ? ' — ' + l.alertaFaixa : '')));
     }
     if (sectionVisible(r, 'resumo')) { sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
@@ -674,7 +825,7 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice','medicoes_espessura','ponto_orvalho']];
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice','medicoes_espessura','ponto_orvalho','delta_t','alertas_faixa']];
     expandirPostos(reports || []).forEach(r => { const uim = registroUIMInfo(r);
       const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.observacao];
       const calculadas = linhasMedicoesCalculadas(r);
@@ -682,11 +833,18 @@
         .map(l => l.origem + ' — ' + l.nome + ': ' + l.valor).join(' | ');
       const orvalhos = calculadas.filter(l => ehPontoOrvalho(l.nome))
         .map(l => l.origem + ': ' + l.valor + (l.unidade ? ' ' + l.unidade : '')).join(' | ');
+      const deltas = calculadas.filter(l => ehDeltaT(l.nome))
+        .map(l => l.origem + ': ' + l.valor + (l.unidade ? ' ' + l.unidade : '') +
+          (l.faixa ? ' (' + l.faixa + ')' : '')).join(' | ');
+      const alertas = calculadas.filter(l => l.foraFaixa)
+        .map(l => l.origem + ' — ' + l.nome + ': ' + l.alertaFaixa).join(' | ');
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
-        rows.push(base.concat(['', '', '', nomeItemAtual(c.nome), valorExibicao(c), c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1, espessuras, orvalhos])));
+        rows.push(base.concat(['', '', '', nomeItemAtual(c.nome), valorExibicao(c), c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1, espessuras, orvalhos, deltas, alertas])));
       else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1,
         calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehEspessura12(l.nome)).map(l => l.nome + ': ' + l.valor).join(' | '),
-        calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehPontoOrvalho(l.nome)).map(l => l.valor + (l.unidade ? ' ' + l.unidade : '')).join(' | ')]))); });
+        calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehPontoOrvalho(l.nome)).map(l => l.valor + (l.unidade ? ' ' + l.unidade : '')).join(' | '),
+        calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehDeltaT(l.nome)).map(l => l.valor + (l.unidade ? ' ' + l.unidade : '') + (l.faixa ? ' (' + l.faixa + ')' : '')).join(' | '),
+        calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && l.foraFaixa).map(l => l.nome + ': ' + l.alertaFaixa).join(' | ')]))); });
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
@@ -963,8 +1121,11 @@
     if (!tubos.length && !parametros && txt(tubo.numero))
       tubos = [{ numero: txt(tubo.numero), localizacao_pql: '', incluir: true }];
     const numeros = tubos.map(t => t.numero).filter(Boolean);
-    const valorTxt = txt(escolhido.valor)
-      ? valorExibicao(escolhido) + (!resumoMedicoes(escolhido) && txt(escolhido.unidade) ? ' ' + txt(escolhido.unidade) : '') : '';
+    const escolhidoCalc = aplicarCalculosChecklist([escolhido])[0] || escolhido;
+    const valorTxt = txt(escolhidoCalc.valor)
+      ? valorExibicao(escolhidoCalc) + (!resumoMedicoes(escolhidoCalc) && txt(escolhidoCalc.unidade) ? ' ' + txt(escolhidoCalc.unidade) : '') +
+        (textoFaixa(escolhidoCalc) ? ' (' + textoFaixa(escolhidoCalc) + ')' : '') +
+        (alertaFaixaTexto(escolhidoCalc) ? ' — ' + alertaFaixaTexto(escolhidoCalc) : '') : '';
     const descricao = nomeItem
       ? 'Durante a verificação em ' + [txt(r.planta), txt(r.area)].filter(Boolean).join(' — ') +
         ', no posto ' + txt(r.posto) + ', foi identificado o item ' + nomeItem + ' não conforme' +
@@ -985,7 +1146,8 @@
       projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
       titulo: nomeItem ? nomeItem + ' não conforme — ' + txt(r.posto) +
         (txt(r.area) ? ' (' + txt(r.area) + ')' : '') : '',
-      item: nomeItemAtual(nomeItem), valor_medido: valorExibicao(escolhido), unidade: txt(escolhido.unidade),
+      item: nomeItemAtual(nomeItem), valor_medido: valorExibicao(escolhidoCalc) +
+        (textoFaixa(escolhidoCalc) ? ' (' + textoFaixa(escolhidoCalc) + ')' : ''), unidade: txt(escolhidoCalc.unidade),
       resultadoItem: escolhido.status ? labelStatus(escolhido.status) : '',
       descricao_evento: descricao, requisito_referencia: '', tubos, fotos,
       disposicao: txt(tubo.motivo), acao_imediata: '', responsavel: '',
@@ -1180,9 +1342,12 @@
         linha('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
           (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
       if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length)
-        linha('Parâmetros do posto', parametrosVisiveis(r).map(c => nomeItemAtual(c.nome) +
+        linha('Parâmetros do posto', aplicarCalculosChecklist(parametrosDe(r))
+          .filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).map(c => nomeItemAtual(c.nome) +
           (valorExibicao(c) ? ': ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
-          (c.status ? ' — ' + labelStatus(c.status) : '')).join('\n'));
+          (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
+          (c.status ? ' — ' + labelStatus(c.status) : '') +
+          (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : '')).join('\n'));
       if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) {
         H.push('<p style="margin:10px 0 0"><b>Tubos (' + r.tubos.length + ')</b></p>');
         tubosPorSituacao(r).forEach(g => H.push('<p style="margin:6px 0 0"><b>' + escHtml(g.situacao) +
@@ -1195,7 +1360,9 @@
         linha('Medições calculadas', linhasMedicoesCalculadas(r).map(l =>
           l.origem + ' — ' + l.nome + ': ' + l.valor +
           (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
-          (l.status ? ' — ' + l.statusLabel : '')).join('\n'));
+          (l.faixa ? ' (' + l.faixa + ')' : '') +
+          (l.status ? ' — ' + l.statusLabel : '') +
+          (l.alertaFaixa ? ' — ' + l.alertaFaixa : '')).join('\n'));
       if (sectionVisible(r, 'resumo')) { linha('Impactos', r.impactos); linha('Ocorrências', r.ocorrencias);
         linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
       if (sectionVisible(r, 'uim')) {
@@ -1265,7 +1432,7 @@
     'visual da superficie': 'VSUP', 'visual do revestimento': 'VREV',
     'visual do jateamento': 'VJAT', 'visual da aplicacao': 'VAPL',
     'temperatura ambiente': 'TAMB', 'determinacao da ura': 'URA',
-    'ponto de orvalho': 'ORV', 'temperatura da superficie': 'TSUP',
+    'ponto de orvalho': 'ORV', 'delta t': 'DT', 'temperatura da superficie': 'TSUP',
     'espessura do adesivo': 'EAD', 'espessura do primer': 'EPR',
     'espessura do revestimento total': 'ERT',
     'ensaio de cloreto': 'CLOR', 'ensaio de holiday': 'HOL',
@@ -1334,12 +1501,14 @@
       (vis('resumo') && !ehSemRegistro(r.pendencias));
     const uim = registroUIMInfo(r, ncs);
     /* verificações: matriz tubo x item, como no flash report */
+    const tubosCalc = tubos.map(t => Object.assign({}, t,
+      { checklist: aplicarCalculosChecklist(t.checklist || []) }));
     const itensNomes = [];
-    tubos.forEach(t => (t.checklist || []).forEach(c => {
+    tubosCalc.forEach(t => (t.checklist || []).forEach(c => {
       if (txt(c.nome) && !itensNomes.includes(txt(c.nome))) itensNomes.push(txt(c.nome));
     }));
     /* Coluna some quando o item é Não aplicável em todos os tubos. */
-    const itensVisiveis = itensNomes.filter(nome => !tubos.length || !tubos.every(t => {
+    const itensVisiveis = itensNomes.filter(nome => !tubosCalc.length || !tubosCalc.every(t => {
       const c = (t.checklist || []).find(x => txt(x.nome) === nome);
       return ehNaoAplicavel(c);
     }));
@@ -1348,7 +1517,7 @@
     const grupos = ORDEM_GRUPOS.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))]
       .filter(x => !ORDEM_GRUPOS.includes(x)))
       .map(sit => {
-        const lista = tubos.filter(t => (t.situacao || 'Sem situação') === sit);
+        const lista = tubosCalc.filter(t => (t.situacao || 'Sem situação') === sit);
         if (!lista.length) return null;
         const [rotulo, cor] = GRUPO_TUBOS[sit] || [String(sit).toUpperCase(), 'cinza'];
         return { situacao: sit, rotulo, cor, tubos: lista.map(t => ({
@@ -1357,19 +1526,24 @@
           celulas: itens.map(it => {
             const c = (t.checklist || []).find(x => txt(x.nome) === it.nome) || {};
             return ehNaoAplicavel(c) ? { status: '', valor: '', unidade: '' }
-              : { status: c.status || '', valor: valorExibicao(c), unidade: txt(c.unidade) };
+              : { status: c.status || '', valor: valorExibicao(c), unidade: txt(c.unidade),
+                  faixa: textoFaixa(c), foraFaixa: !!alertaFaixaTexto(c),
+                  alertaFaixa: alertaFaixaTexto(c) };
           })
         })) };
       }).filter(Boolean);
     const detalhe = [];
-    tubos.forEach(t => {
+    tubosCalc.forEach(t => {
       const excecoes = (t.checklist || []).filter(c =>
-        c.status === 'nao_conforme' || c.status === 'pendente');
+        c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c));
       if (excecoes.length) excecoes.forEach(c => detalhe.push({
         tubo: txt(t.numero), item: txt(c.nome),
-        status: labelStatus(c.status),
-        disposicao: [valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) +
-          (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '', txt(t.motivo)]
+        status: c.status && c.status !== 'conforme' ? labelStatus(c.status)
+          : 'Fora da faixa (sugere Não conforme)',
+        disposicao: [alertaFaixaTexto(c) || (valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) +
+          (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') +
+          (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') : ''),
+          txt(t.motivo)]
           .filter(Boolean).join(' — ') || '—'
       }));
       else if (t.situacao && t.situacao !== 'Liberado') detalhe.push({
@@ -1379,9 +1553,15 @@
           : t.situacao === 'Pendente' ? 'Aguardando retorno ou definição.' : '—')
       });
     });
-    parametros.filter(c => c.status === 'nao_conforme' || c.status === 'pendente')
-      .forEach(c => detalhe.push({ tubo: '—', item: txt(c.nome), status: labelStatus(c.status),
-        disposicao: valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '—' }));
+    aplicarCalculosChecklist(parametros)
+      .filter(c => c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c))
+      .forEach(c => detalhe.push({ tubo: '—', item: txt(c.nome),
+        status: c.status && c.status !== 'conforme' ? labelStatus(c.status)
+          : 'Fora da faixa (sugere Não conforme)',
+        disposicao: [alertaFaixaTexto(c) || (valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) +
+          (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') +
+          (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') : '')]
+          .filter(Boolean).join(' — ') || '—' }));
     const contagem = lista => {
       const por = {};
       lista.forEach(x => por[x] = (por[x] || 0) + 1);
@@ -1441,9 +1621,12 @@
       })) : [],
       verificacoes: vis('tubos') ? {
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
-        parametros: parametros.filter(c => !ehNaoAplicavel(c)).map(c => ({ nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
+        parametros: aplicarCalculosChecklist(parametros).filter(c => !ehNaoAplicavel(c))
+          .map(c => ({ nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
           unidade: txt(c.unidade), status: c.status || '',
-          statusLabel: c.status ? labelStatus(c.status) : '' })),
+          statusLabel: c.status ? labelStatus(c.status) : '',
+          faixa: textoFaixa(c), foraFaixa: !!alertaFaixaTexto(c),
+          alertaFaixa: alertaFaixaTexto(c) })),
         linha: ehParametros(r)
           ? (parametrosVisiveis(r).length
             ? plural(parametrosVisiveis(r).length, 'parâmetro verificado', 'parâmetros verificados') +
@@ -1484,13 +1667,17 @@
      Modelo simples de colunas: Item;Unidade (unidade opcional).
      Aceita uma inspeção por linha, separada por ; | ou tabulação. */
   const chaveItem = nome => semAcento(nome).trim().replace(/\s+/g, ' ');
-  function limparItemChecklist(nome, unidade) {
+  function limparItemChecklist(nome, unidade, faixaMin, faixaMax) {
     nome = txt(nome).replace(/^[-•*\d.)\s]+/, '').trim();
     unidade = txt(unidade);
     if (!nome || /^(item|inspe[cç][aã]o|checklist|nome)$/i.test(nome)) return null;
     if (/^(unidade|unid\.?)$/i.test(unidade)) unidade = '';
     nome = nomeItemAtual(nome);
-    return { nome, unidade, ...(ehEspessura12(nome) ? { medicoes: 12 } : {}) };
+    const itemLimpo = { nome, unidade, ...(ehEspessura12(nome) ? { medicoes: 12 } : {}) };
+    if (parseNumero(faixaMin) !== null) itemLimpo.faixaMin = String(faixaMin).trim();
+    else if (ehDeltaT(nome)) itemLimpo.faixaMin = String(DELTA_T_MINIMO);
+    if (parseNumero(faixaMax) !== null) itemLimpo.faixaMax = String(faixaMax).trim();
+    return itemLimpo;
   }
   function parseChecklistText(texto) {
     const itens = [], vistos = new Set();
@@ -1503,32 +1690,47 @@
         const c = linha.split(',').map(x => x.trim());
         if (c.length === 2 && c[1].length <= 20) { nome = c[0]; unidade = c[1]; }
       }
-      const it = limparItemChecklist(nome, unidade);
+      const it = limparItemChecklist(nome, unidade, partes[2], partes[3]);
       if (it && !vistos.has(chaveItem(it.nome))) { vistos.add(chaveItem(it.nome)); itens.push(it); }
     });
-    return itens;
+    return garantirDeltaT(itens).itens;
   }
   function itensDeLinhasPlanilha(linhas) {
     const itens = [], vistos = new Set();
     (linhas || []).forEach(cols => {
       if (!cols || !cols.length) return;
-      const it = limparItemChecklist(cols[0], cols[1] || '');
+      const it = limparItemChecklist(cols[0], cols[1] || '', cols[2], cols[3]);
       if (it && !vistos.has(chaveItem(it.nome))) { vistos.add(chaveItem(it.nome)); itens.push(it); }
     });
-    return itens;
+    return garantirDeltaT(itens).itens;
   }
   /* Mescla sem duplicar (ignora maiúsculas/acentos/espaços); existente prevalece. */
-  function mergeChecklist(existentes, novos) {
+  /* opcoes.atualizarFaixa=false (pacote oficial): faixa do aparelho prevalece,
+     pacote só preenche faixa vazia. Importação direta atualiza a faixa. */
+  function mergeChecklist(existentes, novos, opcoes) {
     const out = (existentes || []).map(i => ({ nome: nomeItemAtual(i.nome), unidade: txt(i.unidade),
-      ...(qtdMedicoesItem(i) ? { medicoes: qtdMedicoesItem(i) } : {}) })).filter(i => i.nome);
-    const vistos = new Set(out.map(i => chaveItem(i.nome)));
-    let adicionados = 0, duplicados = 0;
+      ...(qtdMedicoesItem(i) ? { medicoes: qtdMedicoesItem(i) } : {}),
+      ...faixaFields(i) })).filter(i => i.nome);
+    let adicionados = 0, duplicados = 0, faixasAtualizadas = 0;
     (novos || []).forEach(i => {
-      const it = limparItemChecklist(i && i.nome, i && i.unidade); if (!it) return;
-      if (vistos.has(chaveItem(it.nome))) { duplicados++; return; }
-      vistos.add(chaveItem(it.nome)); out.push(it); adicionados++;
+      const it = limparItemChecklist(i && i.nome, i && i.unidade, i && i.faixaMin, i && i.faixaMax);
+      if (!it) return;
+      const existente = out.find(x => chaveItem(x.nome) === chaveItem(it.nome));
+      if (existente) {
+        duplicados++;
+        ['faixaMin', 'faixaMax'].forEach(k => {
+          if (it[k] === undefined) return;
+          if (!opcoes || opcoes.atualizarFaixa !== false || existente[k] === undefined) {
+            if (existente[k] !== it[k]) { existente[k] = it[k]; faixasAtualizadas++; }
+          }
+        });
+        return;
+      }
+      out.push(it); adicionados++;
     });
-    return { itens: out, adicionados, duplicados };
+    const comDelta = garantirDeltaT(out);
+    if (comDelta.adicionado) adicionados++;
+    return { itens: comDelta.itens, adicionados, duplicados, faixasAtualizadas };
   }
   /* XLSX local: extrai textos/linhas do XML da planilha (sem biblioteca externa). */
   const desescaparXml = t => String(t || '')
@@ -1752,7 +1954,9 @@
           id: txt(st.id) || slug(st.nome), nome: txt(st.nome),
           tipo: tipoPosto(st), semTubos: tipoPosto(st) === 'parametros', tipoEditado: true,
           itens: (st.itens || []).filter(it => it && txt(it.nome))
-            .map(it => ({ nome: nomeItemAtual(it.nome), unidade: txt(it.unidade), ...(qtdMedicoesItem(it) ? { medicoes: qtdMedicoesItem(it) } : {}) }))
+            .map(it => ({ nome: nomeItemAtual(it.nome), unidade: txt(it.unidade),
+              ...(qtdMedicoesItem(it) ? { medicoes: qtdMedicoesItem(it) } : {}),
+              ...faixaFields(it) }))
         }))
       }))
     }));
@@ -1805,7 +2009,13 @@
             r.conflitos.push('Tipo de ' + stP.nome + ': aparelho “' + tipoPosto(st) +
               '”, pacote “' + stP.tipo + '” (mantido o do aparelho).');
           const vistos = new Set(st.itens.map(it => chaveNome(it.nome)));
-          stP.itens.forEach(it => { if (!vistos.has(chaveNome(it.nome))) r.novosItens++; });
+          stP.itens.forEach(it => {
+            if (!vistos.has(chaveNome(it.nome))) { r.novosItens++; return; }
+            const atual = st.itens.find(x => chaveNome(x.nome) === chaveNome(it.nome));
+            if (atual && (textoFaixa(atual) !== textoFaixa(it)) && textoFaixa(atual) && textoFaixa(it))
+              r.conflitos.push('Faixa de ' + stP.nome + ' · ' + it.nome + ': aparelho “' +
+                textoFaixa(atual) + '”, pacote “' + textoFaixa(it) + '” (mantida a do aparelho).');
+          });
         });
       });
     });
@@ -1851,7 +2061,7 @@
               semTubos: stP.tipo === 'parametros', tipoEditado: true, itens: [] };
             pl.postos.push(st);
           }
-          st.itens = mergeChecklist(st.itens, stP.itens).itens;
+          st.itens = mergeChecklist(st.itens, stP.itens, { atualizarFaixa: false }).itens;
         });
       });
     });
@@ -2312,5 +2522,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
 });
