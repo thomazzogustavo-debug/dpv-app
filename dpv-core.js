@@ -9,7 +9,7 @@
     'Entrada de Fábrica': [['Luminosidade','lux'],['Visual da Superfície',''],['Ensaio de Cloreto','µg/cm²'],["Ensaio Quebra D'água",''],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Temperatura de Secagem do Tubo','°C']],
     'Pós Jato I': [['Luminosidade','lux'],['Visual da Superfície',''],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Espessura do Local Esmerilhado','mm']],
     'Pós Jato II': [['Luminosidade','lux'],['Condutividade da Granalha Jato I','µS/cm'],['Condutividade da Granalha Jato II','µS/cm'],['Contaminação da Granalha','%'],['Visual do Jateamento',''],['Grau de Limpeza do Jateamento',''],['Contaminação da Superfície','ISO 8502-3 — Classe/Rating'],['Temperatura Ambiente','°C'],['Determinação da URA','%'],['Ponto de Orvalho','°C'],['Temperatura da Superfície','°C'],['Ensaio de Cloreto','µg/cm²'],['Altura da Solda Externa','mm'],['Rugosidade','µm']],
-    'Dimensional': [['Luminosidade','lux'],['Visual do Revestimento',''],['Espessura do Adesivo Híbrido','µm'],['Sobreposição do Adesivo','mm'],['Espessura do Primer','µm'],['Espessura Total do Revestimento','mm'],['Visual do Rough Coat',''],['Rugosidade do Rough Coat','µm'],['Temperatura Após Resfriamento','°C']],
+    'Dimensional': [['Luminosidade','lux'],['Visual do Revestimento',''],['Espessura do Adesivo','µm',12],['Sobreposição do Adesivo','mm'],['Espessura do Primer','µm',12],['Espessura do Revestimento Total','mm',12],['Visual do Rough Coat',''],['Rugosidade do Rough Coat','µm'],['Temperatura Após Resfriamento','°C']],
     'Holiday': [['Visual do Revestimento',''],['Ensaio de Holiday','kV'],['Magnetismo Residual','G']],
     'Saída de Fábrica': [['Luminosidade','lux'],['Visual do Cutback',''],['FBE Tail','mm'],['FBE Tail + Aço Escovado','mm'],['Ângulo do Chanfro','°'],['Ângulo do Bisel','°'],['Limpeza Interna',''],['Chapelona Interna',''],['End Seal Tape','mm'],['Verniz',''],['Marcação Externa',''],['Tipagem',''],['Etiquetas','']],
     /* Ensaios do Rev. 06: postos próprios, checklist vazio p/ cadastrar depois */
@@ -21,7 +21,7 @@
     'X-Cut': [],
     'Extrusora': [['Velocidade de Avanço do Tubo','m/min'],['Visual da Aplicação',''],['Tensão do Forno de Indução I','V'],['Tensão do Forno de Indução II','V'],['Temperatura do Primer','°C'],['Temperatura do Adesivo','°C'],['Temperatura do PE/PP','°C'],['Qtd de Pistolas do Primer','un'],['Intercoat Time','s']]
   };
-  const item = a => ({ nome: a[0], unidade: a[1] || '' });
+  const item = a => ({ nome: a[0], unidade: a[1] || '', ...(a[2] ? { medicoes: a[2] } : {}) });
   const station = (nome, itens, extra) => Object.assign({ id: slug(nome), nome, itens: (itens || []).map(item), semTubos: false, tipo: 'tubos' }, extra || {});
   /* Textos pré-programados personalizados por campo, quando nada a mencionar no turno. */
   const SEM_NO_TURNO = {
@@ -62,6 +62,106 @@
     return { texto: txtAtual + '\n' + frase, acao: 'acrescentar' };
   }
   function slug(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item'; }
+  /* v41: nomes atuais, espessuras com 12 pontos e ponto de orvalho. */
+  const chaveNomeItem = nome => String(nome || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const NOMES_ITEM_ATUAIS = {
+    'espessura do adesivo hibrido': 'Espessura do Adesivo',
+    'espessura total do revestimento': 'Espessura do Revestimento Total'
+  };
+  const ITENS_ESPESSURA_12 = new Set([
+    'espessura do adesivo', 'espessura do primer',
+    'espessura do revestimento total', 'espessura total do revestimento']);
+  const nomeItemAtual = nome => NOMES_ITEM_ATUAIS[chaveNomeItem(nome)] || String(nome || '').trim();
+  const ehEspessura12 = nome => ITENS_ESPESSURA_12.has(chaveNomeItem(nome));
+  const qtdMedicoesItem = it => {
+    const q = +(it && (it.qtdMedicoes || (typeof it.medicoes === 'number' ? it.medicoes : 0))) || 0;
+    return q > 0 ? Math.min(60, Math.round(q)) : (ehEspessura12(it && it.nome) ? 12 : 0);
+  };
+  function parseNumero(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    let t = String(v == null ? '' : v).trim().replace(/\s+/g, '');
+    if (!t) return null;
+    if (t.includes(',') && t.includes('.')) t = t.replace(/\./g, '').replace(',', '.');
+    else t = t.replace(',', '.');
+    const n = Number(t);
+    return isFinite(n) ? n : null;
+  }
+  function fmtNumero(n, casas) {
+    if (!isFinite(n)) return '';
+    let t = Number(n).toFixed(casas == null ? 2 : casas);
+    if (t.includes('.')) t = t.replace(/0+$/, '').replace(/\.$/, '');
+    return t.replace('.', ',');
+  }
+  function resumoMedicoes(c) {
+    const valores = ((c && c.medicoes) || []).map(parseNumero).filter(v => v !== null);
+    if (!valores.length) return null;
+    const menor = Math.min(...valores), maior = Math.max(...valores);
+    const media = valores.reduce((a, b) => a + b, 0) / valores.length;
+    const total = qtdMedicoesItem(c) || valores.length;
+    const unidade = String((c && c.unidade) || '').trim();
+    const sufixo = unidade ? ' ' + unidade : '';
+    return { quantidade: valores.length, total, menor, maior, media,
+      menorFmt: fmtNumero(menor), maiorFmt: fmtNumero(maior), mediaFmt: fmtNumero(media),
+      texto: 'menor ' + fmtNumero(menor) + sufixo + ' · maior ' + fmtNumero(maior) +
+        sufixo + ' · média ' + fmtNumero(media) + sufixo +
+        ' (' + valores.length + '/' + total + ' medições)' };
+  }
+  /* Magnus (Alduchov & Eskridge): a=17,625 e b=243,04 °C. */
+  function pontoOrvalhoC(temperaturaAmbiente, ura) {
+    const t = parseNumero(temperaturaAmbiente), rh = parseNumero(ura);
+    if (t === null || rh === null || rh <= 0 || rh > 100 || t < -40 || t > 50) return null;
+    const a = 17.625, b = 243.04;
+    const alfa = Math.log(rh / 100) + (a * t) / (b + t);
+    const orvalho = (b * alfa) / (a - alfa);
+    return isFinite(orvalho) ? Math.round(orvalho * 10) / 10 : null;
+  }
+  const ehPontoOrvalho = nome => chaveNomeItem(nome) === 'ponto de orvalho';
+  function aplicarCalculosChecklist(lista) {
+    const out = (Array.isArray(lista) ? lista : []).map(c0 => {
+      const c = Object.assign({}, c0 || {});
+      c.nome = nomeItemAtual(c.nome);
+      const qtd = qtdMedicoesItem(c);
+      if (qtd) {
+        c.medicoes = (Array.isArray(c.medicoes) ? c.medicoes : [])
+          .slice(0, qtd).map(v => v == null ? '' : String(v));
+        while (c.medicoes.length < qtd) c.medicoes.push('');
+        const resumo = resumoMedicoes(c);
+        c.qtdMedicoes = qtd;
+        c.valor = resumo ? resumo.texto : '';
+        c.calculado = !!resumo;
+      }
+      return c;
+    });
+    const temp = out.find(c => chaveNomeItem(c.nome) === 'temperatura ambiente');
+    const ura = out.find(c => ['determinacao da ura', 'ura', 'umidade relativa do ar']
+      .includes(chaveNomeItem(c.nome)));
+    out.filter(c => ehPontoOrvalho(c.nome)).forEach(c => {
+      const calculado = temp && ura ? pontoOrvalhoC(temp.valor, ura.valor) : null;
+      if (calculado !== null) {
+        c.valor = fmtNumero(calculado, 1); c.unidade = c.unidade || '°C'; c.calculado = true;
+      } else if (c.calculado) { c.valor = ''; c.calculado = false; }
+    });
+    return out;
+  }
+  function valorExibicao(c) {
+    if (!c) return '';
+    const resumo = resumoMedicoes(c);
+    return resumo ? resumo.texto : String(c.valor || '').trim();
+  }
+  function linhasMedicoesCalculadas(r) {
+    const linhas = [];
+    const coletar = (origem, lista) => aplicarCalculosChecklist(lista || []).forEach(c => {
+      if (ehNaoAplicavel(c)) return;
+      if (resumoMedicoes(c) || (ehPontoOrvalho(c.nome) && String(c.valor || '').trim()))
+        linhas.push({ origem, nome: c.nome, valor: valorExibicao(c),
+          unidade: c.unidade || '', status: c.status || '',
+          statusLabel: c.status ? labelStatus(c.status) : '' });
+    });
+    if (ehParametros(r)) coletar('Parâmetros do posto', parametrosDe(r));
+    else (r && r.tubos || []).forEach(t => coletar('Tubo ' + String(t.numero || ''), t.checklist));
+    return linhas;
+  }
   /* Presets antigos (v25-) só p/ migração: Recebimento e COFI não nascem
      com posto/inspeções — cada equipe cadastra do seu jeito. */
   const COFI_ITEMS_PRESET = [['Corpo do tubo / danos',''],['Cutback','mm'],['Bisel',''],['Marcações internas',''],['Marcações externas',''],['Etiquetas',''],['Tampões',''],['Sujeira / limpeza','']];
@@ -103,7 +203,7 @@
   }
   const ehParametros = x => tipoPosto(x) === 'parametros';
   const parametrosDe = r => (r && r.parametros) || [];
-  const paramPreenchido = c => !!(txt(c && c.status) || txt(c && c.valor));
+  const paramPreenchido = c => !!(txt(c && c.status) || txt(c && c.valor) || resumoMedicoes(c));
   /* Item Não aplicável não entra em relatório/PDF/e-mail/WhatsApp. */
   const ehNaoAplicavel = c => !!c && c.status === 'nao_aplicavel';
   const parametrosVisiveis = r => parametrosDe(r).filter(c => paramPreenchido(c) && !ehNaoAplicavel(c));
@@ -111,6 +211,27 @@
     (estrutura || []).forEach(ar => {
       if (!ar) return;
       ar.plantas = ar.plantas || [];
+      /* v41: OCTG é Fábrica 06, SCON 1 e SCON 2. Solda de Conectores só
+         sai se for o preset intacto (sem postos); cadastro manual fica.
+         Uma vez só, p/ poder recadastrar depois se um dia precisar. */
+      if (ar.id === 'octg' && !ar.octgV41) {
+        ar.plantas.forEach(pl => {
+          if (pl && pl.id === 'fabrica-6' && pl.nome === 'Fábrica 6') pl.nome = 'Fábrica 06';
+        });
+        ar.plantas = ar.plantas.filter(pl => !(pl && pl.id === 'solda-conectores' &&
+          pl.nome === 'Solda de Conectores' && !(pl.postos || []).length));
+        ar.octgV41 = true;
+      }
+      /* v41: Adesivo (sem Híbrido) em qualquer checklist; no Dimensional
+         do Rev. 06 as três espessuras ganham 12 medições. */
+      ar.plantas.forEach(pl => (pl.postos || []).forEach(st => {
+        (st.itens || []).forEach(it => {
+          if (!it) return;
+          it.nome = nomeItemAtual(it.nome);
+          if (ar.id === 'revestimento' && (pl.id === 'rev-06' || /rev\.?\s*06/i.test(pl.nome || '')) &&
+              st.nome === 'Dimensional' && ehEspessura12(it.nome)) it.medicoes = 12;
+        });
+      }));
       ar.plantas.forEach(pl => (pl.postos || []).forEach(st => {
         if (st.semTubos || (ar.id === 'revestimento' && pl.id === 'rev-06' &&
             st.nome === 'Extrusora' && !st.tipoEditado)) st.tipo = 'parametros';
@@ -180,11 +301,10 @@
         { id: 'fabrica-4', nome: 'Fábrica 4', postos: [] },
         { id: 'fabrica-1', nome: 'Fábrica 1', postos: [] },
         { id: 'mut', nome: 'MUT', postos: [] } ] },
-      { id: 'octg', nome: 'OCTG', supervisor: 'Leonardo Vieira', plantas: [
-        { id: 'fabrica-6', nome: 'Fábrica 6', postos: [] },
+      { id: 'octg', nome: 'OCTG', supervisor: 'Leonardo Vieira', octgV41: true, plantas: [
+        { id: 'fabrica-6', nome: 'Fábrica 06', postos: [] },
         { id: 'scon-1', nome: 'SCON 1', postos: [] },
-        { id: 'scon-2', nome: 'SCON 2', postos: [] },
-        { id: 'solda-conectores', nome: 'Solda de Conectores', postos: [] } ] },
+        { id: 'scon-2', nome: 'SCON 2', postos: [] } ] },
       { id: 'revestimento', nome: 'Revestimento', supervisor: 'Carlos H. Monteiro', plantas: [
         { id: 'rev-06', nome: 'Revestimento Externo (Rev. 06)', ensaiosV29: true, vernizV30: true, postos: Object.keys(REV06).map(p => station(p, REV06[p], p === 'Extrusora' ? { semTubos: true, tipo: 'parametros' } : {})) },
         { id: 'pps', nome: 'Revestimento Térmico (PPS)', postos: [] },
@@ -421,7 +541,7 @@
   }
   function tubeLine(t) {
     const nok = (t.checklist || []).filter(c => c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel')
-      .map(c => c.nome + ': ' + labelStatus(c.status) + (c.valor ? ' (' + c.valor + (c.unidade ? ' ' + c.unidade : '') + ')' : ''));
+      .map(c => nomeItemAtual(c.nome) + ': ' + labelStatus(c.status) + (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && c.unidade ? ' ' + c.unidade : '') + ')' : ''));
     return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (nok.length ? ' — ' + nok.join('; ') : '');
   }
   /* Prefixo do tubo (ex.: "26 4"): número completo sem duplicar se já vier completo. */
@@ -483,17 +603,20 @@
     const nok = [];
     tubos.forEach(t => (t.checklist || []).forEach(c => {
       if (c.status === 'nao_conforme' || c.status === 'pendente')
-        nok.push(txt(t.numero) + ' — ' + txt(c.nome) + ': ' + labelStatus(c.status).toLowerCase() +
-          (txt(c.valor) ? ' (' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : ''));
+        nok.push(txt(t.numero) + ' — ' + nomeItemAtual(c.nome) + ': ' + labelStatus(c.status).toLowerCase() +
+          (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') + ')' : ''));
     }));
     const listaNC = (ncs && ncs.length ? ncs : (r.ncs || []));
     if (listaNC.length) L.push('Não conformidades: ' + listaNC.map(nc0 => { const nc = normalizeNC(nc0);
       return [txt(nc.numero), txt(nc.titulo) || txt(nc.item) || txt(nc.descricao_evento),
         ncClassificacaoRotulo(nc) + ', ' + ncStatusRotulo(nc).toLowerCase()].filter(Boolean).join(' — '); }).join('; ') + '.');
     else if (nok.length) L.push('Não conformidades: ' + nok.join('; ') + '.');
-    if (params.length) L.push('Parâmetros do posto: ' + params.map(c => txt(c.nome) +
-      (txt(c.valor) ? ' ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+    if (params.length) L.push('Parâmetros do posto: ' + params.map(c => nomeItemAtual(c.nome) +
+      (valorExibicao(c) ? ' ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
       (c.status ? ' (' + labelStatus(c.status).toLowerCase() + ')' : '')).join('; ') + '.');
+    linhasMedicoesCalculadas(r).forEach(l => L.push(l.origem + ' — ' + l.nome + ': ' + l.valor +
+      (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
+      (l.status ? ' (' + l.statusLabel.toLowerCase() + ')' : '') + '.'));
     if (recs.length) {
       const por = {}; recs.forEach(x => por[txt(x.resultado) || 'Sem resultado'] = (por[txt(x.resultado) || 'Sem resultado'] || 0) + 1);
       L.push('Recebimentos: ' + Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') + '.');
@@ -524,14 +647,20 @@
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
     if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length) {
       L.push('', b + 'Parâmetros do posto' + b);
-      parametrosVisiveis(r).forEach(c => L.push('- ' + txt(c.nome) +
-        (txt(c.valor) ? ': ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+      parametrosVisiveis(r).forEach(c => L.push('- ' + nomeItemAtual(c.nome) +
+        (valorExibicao(c) ? ': ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
         (c.status ? ' — ' + labelStatus(c.status) : ''))); }
     if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
       SITUACOES.concat([...new Set(r.tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
         .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
           if (lista.length) { L.push(b + sit + ' (' + lista.length + '):' + b); lista.forEach(t => L.push('- ' + tubeLine(t))); } }); }
     if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
+    if (sectionVisible(r, 'tubos') && linhasMedicoesCalculadas(r).length) {
+      L.push('', b + 'Medições calculadas' + b);
+      linhasMedicoesCalculadas(r).forEach(l => L.push('- ' + l.origem + ' — ' + l.nome + ': ' +
+        l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
+        (l.status ? ' — ' + l.statusLabel : '')));
+    }
     if (sectionVisible(r, 'resumo')) { sec('Descrição do posto', r.descricao); sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
     if (sectionVisible(r, 'uim')) {
@@ -545,12 +674,19 @@
   }
   function csv(reports) {
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice']];
+    const rows = [['data','turno','turno_inicio','turno_fim','area','planta','rotulo_planta','posto','tipo_posto','verificador','projeto','cliente','dimensoes','registro_uim','observacao_uim','tubo','situacao','motivo','parametro','valor','unidade','status_parametro','turno_id','posto_indice','medicoes_espessura','ponto_orvalho']];
     expandirPostos(reports || []).forEach(r => { const uim = registroUIMInfo(r);
       const base = [r.data, turnoLabel(r), r.turnoInicio || '', r.turnoFim || '', r.area, r.planta, rotuloPlanta(r), r.posto, tipoPosto(r), r.verificador, r.projeto, r.cliente, r.dimensoes || '', uim.categoria, uim.observacao];
+      const calculadas = linhasMedicoesCalculadas(r);
+      const espessuras = calculadas.filter(l => ehEspessura12(l.nome))
+        .map(l => l.origem + ' — ' + l.nome + ': ' + l.valor).join(' | ');
+      const orvalhos = calculadas.filter(l => ehPontoOrvalho(l.nome))
+        .map(l => l.origem + ': ' + l.valor + (l.unidade ? ' ' + l.unidade : '')).join(' | ');
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
-        rows.push(base.concat(['', '', '', c.nome, c.valor || '', c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1])));
-      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1]))); });
+        rows.push(base.concat(['', '', '', nomeItemAtual(c.nome), valorExibicao(c), c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1, espessuras, orvalhos])));
+      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1,
+        calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehEspessura12(l.nome)).map(l => l.nome + ': ' + l.valor).join(' | '),
+        calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehPontoOrvalho(l.nome)).map(l => l.valor + (l.unidade ? ' ' + l.unidade : '')).join(' | ')]))); });
     return rows.map(r => r.map(esc).join(';')).join('\n');
   }
 
@@ -828,7 +964,7 @@
       tubos = [{ numero: txt(tubo.numero), localizacao_pql: '', incluir: true }];
     const numeros = tubos.map(t => t.numero).filter(Boolean);
     const valorTxt = txt(escolhido.valor)
-      ? txt(escolhido.valor) + (txt(escolhido.unidade) ? ' ' + txt(escolhido.unidade) : '') : '';
+      ? valorExibicao(escolhido) + (!resumoMedicoes(escolhido) && txt(escolhido.unidade) ? ' ' + txt(escolhido.unidade) : '') : '';
     const descricao = nomeItem
       ? 'Durante a verificação em ' + [txt(r.planta), txt(r.area)].filter(Boolean).join(' — ') +
         ', no posto ' + txt(r.posto) + ', foi identificado o item ' + nomeItem + ' não conforme' +
@@ -849,7 +985,7 @@
       projeto: r.projeto || '', cliente: r.cliente || '', dimensoes: r.dimensoes || '',
       titulo: nomeItem ? nomeItem + ' não conforme — ' + txt(r.posto) +
         (txt(r.area) ? ' (' + txt(r.area) + ')' : '') : '',
-      item: nomeItem, valor_medido: txt(escolhido.valor), unidade: txt(escolhido.unidade),
+      item: nomeItemAtual(nomeItem), valor_medido: valorExibicao(escolhido), unidade: txt(escolhido.unidade),
       resultadoItem: escolhido.status ? labelStatus(escolhido.status) : '',
       descricao_evento: descricao, requisito_referencia: '', tubos, fotos,
       disposicao: txt(tubo.motivo), acao_imediata: '', responsavel: '',
@@ -1044,8 +1180,8 @@
         linha('Instrumentos', r.instrumentos.map(i => i.nome + (i.codigo ? ' ' + i.codigo : '') +
           (i.calibracao ? ' cal. ' + i.calibracao : '') + ' — ' + (i.situacao || '')).join('; '));
       if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length)
-        linha('Parâmetros do posto', parametrosVisiveis(r).map(c => txt(c.nome) +
-          (txt(c.valor) ? ': ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+        linha('Parâmetros do posto', parametrosVisiveis(r).map(c => nomeItemAtual(c.nome) +
+          (valorExibicao(c) ? ': ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
           (c.status ? ' — ' + labelStatus(c.status) : '')).join('\n'));
       if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) {
         H.push('<p style="margin:10px 0 0"><b>Tubos (' + r.tubos.length + ')</b></p>');
@@ -1055,6 +1191,11 @@
       if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length)
         linha('Recebimentos', r.recebimentos.map(x => x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') +
           (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
+      if (sectionVisible(r, 'tubos') && linhasMedicoesCalculadas(r).length)
+        linha('Medições calculadas', linhasMedicoesCalculadas(r).map(l =>
+          l.origem + ' — ' + l.nome + ': ' + l.valor +
+          (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
+          (l.status ? ' — ' + l.statusLabel : '')).join('\n'));
       if (sectionVisible(r, 'resumo')) { linha('Impactos', r.impactos); linha('Ocorrências', r.ocorrencias);
         linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
       if (sectionVisible(r, 'uim')) {
@@ -1125,6 +1266,8 @@
     'visual do jateamento': 'VJAT', 'visual da aplicacao': 'VAPL',
     'temperatura ambiente': 'TAMB', 'determinacao da ura': 'URA',
     'ponto de orvalho': 'ORV', 'temperatura da superficie': 'TSUP',
+    'espessura do adesivo': 'EAD', 'espessura do primer': 'EPR',
+    'espessura do revestimento total': 'ERT',
     'ensaio de cloreto': 'CLOR', 'ensaio de holiday': 'HOL',
     'magnetismo residual': 'MAG', 'corpo do tubo / danos': 'CORPO',
     'cutback': 'CUT', 'bisel': 'BISEL', 'marcacoes internas': 'MINT',
@@ -1214,7 +1357,7 @@
           celulas: itens.map(it => {
             const c = (t.checklist || []).find(x => txt(x.nome) === it.nome) || {};
             return ehNaoAplicavel(c) ? { status: '', valor: '', unidade: '' }
-              : { status: c.status || '', valor: txt(c.valor), unidade: txt(c.unidade) };
+              : { status: c.status || '', valor: valorExibicao(c), unidade: txt(c.unidade) };
           })
         })) };
       }).filter(Boolean);
@@ -1225,8 +1368,8 @@
       if (excecoes.length) excecoes.forEach(c => detalhe.push({
         tubo: txt(t.numero), item: txt(c.nome),
         status: labelStatus(c.status),
-        disposicao: [txt(c.valor) ? 'Valor encontrado: ' + txt(c.valor) +
-          (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '', txt(t.motivo)]
+        disposicao: [valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) +
+          (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '', txt(t.motivo)]
           .filter(Boolean).join(' — ') || '—'
       }));
       else if (t.situacao && t.situacao !== 'Liberado') detalhe.push({
@@ -1238,7 +1381,7 @@
     });
     parametros.filter(c => c.status === 'nao_conforme' || c.status === 'pendente')
       .forEach(c => detalhe.push({ tubo: '—', item: txt(c.nome), status: labelStatus(c.status),
-        disposicao: txt(c.valor) ? 'Valor encontrado: ' + txt(c.valor) + (txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '—' }));
+        disposicao: valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '—' }));
     const contagem = lista => {
       const por = {};
       lista.forEach(x => por[x] = (por[x] || 0) + 1);
@@ -1298,7 +1441,7 @@
       })) : [],
       verificacoes: vis('tubos') ? {
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
-        parametros: parametros.filter(c => !ehNaoAplicavel(c)).map(c => ({ nome: txt(c.nome), valor: txt(c.valor),
+        parametros: parametros.filter(c => !ehNaoAplicavel(c)).map(c => ({ nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
           unidade: txt(c.unidade), status: c.status || '',
           statusLabel: c.status ? labelStatus(c.status) : '' })),
         linha: ehParametros(r)
@@ -1314,6 +1457,7 @@
             ? plural(recs.length, 'recebimento registrado', 'recebimentos registrados') + ': ' +
               contagem(recs.map(x => x.resultado || 'Sem resultado')) + '.'
             : 'Nenhum tubo ou recebimento registrado neste report.',
+        medicoesCalculadas: linhasMedicoesCalculadas(r),
         recebimentos: recs.map(x => ({
           produto: txt(x.produto), fornecedor: txt(x.fornecedor), lote: txt(x.lote),
           quantidade: txt(x.quantidade), certificado: txt(x.certificado),
@@ -1345,7 +1489,8 @@
     unidade = txt(unidade);
     if (!nome || /^(item|inspe[cç][aã]o|checklist|nome)$/i.test(nome)) return null;
     if (/^(unidade|unid\.?)$/i.test(unidade)) unidade = '';
-    return { nome, unidade };
+    nome = nomeItemAtual(nome);
+    return { nome, unidade, ...(ehEspessura12(nome) ? { medicoes: 12 } : {}) };
   }
   function parseChecklistText(texto) {
     const itens = [], vistos = new Set();
@@ -1374,7 +1519,8 @@
   }
   /* Mescla sem duplicar (ignora maiúsculas/acentos/espaços); existente prevalece. */
   function mergeChecklist(existentes, novos) {
-    const out = (existentes || []).map(i => ({ nome: txt(i.nome), unidade: txt(i.unidade) })).filter(i => i.nome);
+    const out = (existentes || []).map(i => ({ nome: nomeItemAtual(i.nome), unidade: txt(i.unidade),
+      ...(qtdMedicoesItem(i) ? { medicoes: qtdMedicoesItem(i) } : {}) })).filter(i => i.nome);
     const vistos = new Set(out.map(i => chaveItem(i.nome)));
     let adicionados = 0, duplicados = 0;
     (novos || []).forEach(i => {
@@ -1531,7 +1677,7 @@
   /* ---------- v37: plantas/locais editáveis em todas as áreas ----------
      Adicionar/renomear/remover planta (ou Pátio/Berço/PQL, Local de
      recebimento) vale p/ qualquer setor — inclusive OCTG, cuja definição
-     (SCON 1/2, Solda de Conectores) ainda pode mudar. Remover só tira a
+     (Fábrica 06, SCON 1/2) pode ser ajustada. Remover só tira a
      planta da estrutura atual: reports/NCs antigos são registros à parte
      (nome já gravado) e nunca são apagados aqui. Planta com postos exige
      confirmação explícita, p/ não apagar postos/checklists sem aviso. */
@@ -1596,6 +1742,7 @@
   function sanitizarEstrutura(estrutura) {
     return (Array.isArray(estrutura) ? estrutura : []).filter(ar => ar && txt(ar.nome)).map(ar => ({
       id: txt(ar.id) || slug(ar.nome), nome: txt(ar.nome), supervisor: txt(ar.supervisor),
+      ...(ar.octgV41 ? { octgV41: true } : {}),
       ...(ar.rotuloPlanta ? { rotuloPlanta: txt(ar.rotuloPlanta) } : {}),
       ...(ar.plantaManual ? { plantaManual: true } : {}),
       plantas: (ar.plantas || []).filter(pl => pl && txt(pl.nome)).map(pl => ({
@@ -1605,7 +1752,7 @@
           id: txt(st.id) || slug(st.nome), nome: txt(st.nome),
           tipo: tipoPosto(st), semTubos: tipoPosto(st) === 'parametros', tipoEditado: true,
           itens: (st.itens || []).filter(it => it && txt(it.nome))
-            .map(it => ({ nome: txt(it.nome), unidade: txt(it.unidade) }))
+            .map(it => ({ nome: nomeItemAtual(it.nome), unidade: txt(it.unidade), ...(qtdMedicoesItem(it) ? { medicoes: qtdMedicoesItem(it) } : {}) }))
         }))
       }))
     }));
@@ -1688,6 +1835,7 @@
         ar = { id: idUnico(estrutura, arP.id), nome: arP.nome, supervisor: arP.supervisor, plantas: [] };
         if (arP.rotuloPlanta) ar.rotuloPlanta = arP.rotuloPlanta;
         if (arP.plantaManual) ar.plantaManual = true;
+        if (arP.octgV41) ar.octgV41 = true;
         estrutura.push(ar);
       } else if (!ar.supervisor && arP.supervisor) ar.supervisor = arP.supervisor;
       ar.plantas = ar.plantas || [];
@@ -1897,6 +2045,11 @@
     p.uidPosto = txt(p.uidPosto) || ((turnoId || 'turno') + '-p' + (indice + 1));
     ['tubos', 'recebimentos', 'parametros', 'materiasPrimas', 'inspetores',
      'instrumentos', 'fotos'].forEach(k => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
+    /* v41: nomes atuais + cálculos (12 pontos / orvalho) em cópias, sem
+       alterar o report original ao só gerar uma saída. */
+    p.parametros = aplicarCalculosChecklist(p.parametros);
+    p.tubos = p.tubos.map(t => Object.assign({}, t, {
+      checklist: aplicarCalculosChecklist(t && t.checklist) }));
     p.secoesConcluidas = p.secoesConcluidas || {};
     p.registroUIM = normalizarRegistroUIM(p);
     return p;
@@ -1966,7 +2119,9 @@
     copia.uidPosto = txt(novoUid) || (txt(copia.uidPosto) + '-copia');
     copia.tubos = []; copia.recebimentos = []; copia.fotos = [];
     copia.parametros = (copia.parametros || []).map(c => ({
-      nome: c.nome, unidade: c.unidade || '', status: '', valor: '' }));
+      nome: nomeItemAtual(c.nome), unidade: c.unidade || '', status: '', valor: '',
+      ...(qtdMedicoesItem(c) ? { qtdMedicoes: qtdMedicoesItem(c),
+        medicoes: Array(qtdMedicoesItem(c)).fill('') } : {}) }));
     ['resumo', 'descricao', 'impactos', 'ocorrencias', 'paradas',
      'seguranca', 'pendencias', 'dadosBrutos'].forEach(k => { copia[k] = ''; });
     copia.registroUIM = { status: '', observacao: '', descricao: '' };
@@ -2157,5 +2312,5 @@
   }
 
 
-  return { CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta };
 });

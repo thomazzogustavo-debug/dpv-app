@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v40 · 26/12/2026';
+const APP_VERSION = 'v41 · 28/12/2026';
 const C = window.DPVCore, A = window.DPVAuth, KEY = 'dpv-app-v1',
       AUTH_KEY = 'dpv-auth-v1', SESSION_KEY = 'dpv-session-v1';
 const $ = (s, el) => (el || document).querySelector(s);
@@ -370,11 +370,15 @@ function sincronizarParametros() {
   if (!st || C.tipoPosto(st) !== 'parametros') return;
   const antigos = {};
   draft.parametros.forEach(c => { antigos[String(c.nome || '').toLowerCase()] = c; });
-  draft.parametros = (st.itens || []).map(it => {
-    const a = antigos[String(it.nome || '').toLowerCase()] || {};
-    return { nome: it.nome, unidade: a.unidade !== undefined && a.unidade !== '' ? a.unidade : (it.unidade || ''),
-      status: a.status || '', valor: a.valor || '' };
-  });
+  draft.parametros = C.aplicarCalculosChecklist((st.itens || []).map(it => {
+    const a = antigos[String(C.nomeItemAtual(it.nome) || '').toLowerCase()] ||
+      antigos[String(it.nome || '').toLowerCase()] || {};
+    return { nome: C.nomeItemAtual(it.nome),
+      unidade: a.unidade !== undefined && a.unidade !== '' ? a.unidade : (it.unidade || ''),
+      status: a.status || '', valor: a.valor || '', calculado: !!a.calculado,
+      ...(C.qtdMedicoesItem(it) ? { qtdMedicoes: C.qtdMedicoesItem(it),
+        medicoes: Array.isArray(a.medicoes) ? a.medicoes : [] } : {}) };
+  }));
 }
 function visAtual() { const s = posto();
   return C.resolveSectionVisibility(db.secoesConfig || {}, draft.areaId, draft.plantaId, draft.postoId, s ? C.tipoPosto(s) : 'tubos'); }
@@ -655,6 +659,12 @@ function relatorioHtml(r, completo) {
         '</td><td>' + esc(x.fornecedor) + '</td><td>' + esc(x.lote) + '</td><td>' + esc(x.quantidade) +
         '</td><td><b>' + esc(x.resultado) + '</b></td><td>' + esc(x.motivo) + '</td></tr>').join('') +
       '</tbody></table>';
+    if ((v.medicoesCalculadas || []).length) corpo +=
+      '<div class="flash-detalhe-titulo">MEDIÇÕES CALCULADAS</div>' +
+      '<table class="flash-tabela"><thead><tr><th>Origem</th><th>Item</th><th>Resultado</th><th>Status</th></tr></thead><tbody>' +
+      v.medicoesCalculadas.map(l => '<tr><td>' + esc(l.origem) + '</td><td>' + esc(l.nome) +
+        '</td><td>' + esc(l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '')) +
+        '</td><td>' + esc(l.statusLabel || '') + '</td></tr>').join('') + '</tbody></table>';
     if (v.detalhe.length) corpo += '<div class="flash-detalhe-titulo">DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS</div>' +
       '<table class="flash-tabela flash-detalhe"><thead><tr><th>' + (v.tipo === 'parametros' ? 'Posto' : 'Tubo') + '</th><th>Item</th><th>Status</th>' +
       '<th>Disposição / motivo / observação</th></tr></thead><tbody>' +
@@ -849,7 +859,7 @@ function cadastrarPlantaUI(areaId) {
   const rotulo = rotuloPlantaArea(ar);
   const exemplo = ar.id === 'cofi' ? 'Pátio 1, Berço 3, PQL'
     : ar.id === 'recebimento' ? 'Almoxarifado, Doca de recebimento'
-    : ar.id === 'octg' ? 'SCON 1, SCON 2, Solda de Conectores'
+    : ar.id === 'octg' ? 'Fábrica 06, SCON 1, SCON 2'
     : 'nome da planta';
   const nome = prompt('Nome — ' + rotulo + ' em ' + ar.nome + ' (ex.: ' + exemplo + '):');
   if (!nome || !nome.trim()) return;
@@ -1099,17 +1109,71 @@ function chipsInst() { return (draft.instrumentos.map((m, i) => {
    título + valor + unidade na mesma linha, opções embaixo em uma linha só. */
 function itemChecklistHtml(it, i, o) {
   o = o || {};
-  return '<div class="check"><div class="check-linha"><div class="check-titulo">' + esc(it.nome) + '</div>' +
-    '<span class="val"><input ' + (o.valAttr || 'data-val') + '="' + i + '" placeholder="valor" inputmode="decimal"' +
-    (o.valor !== undefined ? ' value="' + esc(o.valor || '') + '"' : '') +
-    ' aria-label="Valor de ' + esc(it.nome) + '"></span>' +
-    '<span class="uni"><input ' + (o.unidadeAttr || 'data-unidade') + '="' + i + '" placeholder="unid." value="' +
-    esc(it.unidade || '') + '" aria-label="Unidade de ' + esc(it.nome) + '"></span></div>' +
-    '<span class="seg" ' + (o.segAttr || 'data-seg') + '="' + i + '">' +
+  const nome = C.nomeItemAtual(it.nome);
+  const qtd = C.qtdMedicoesItem(it);
+  const seg = '<span class="seg" ' + (o.segAttr || 'data-seg') + '="' + i + '">' +
     ['conforme','nao_conforme','pendente','nao_aplicavel'].map(st =>
       '<button type="button" data-st="' + st + '"' + (o.status === st ? ' class="on-' + st + '"' : '') + '>' +
-      C.labelStatus(st) + '</button>').join('') + '</span>' + (o.extra || '') + '</div>';
+      C.labelStatus(st) + '</button>').join('') + '</span>' + (o.extra || '');
+  const unidade = '<span class="uni"><input ' + (o.unidadeAttr || 'data-unidade') + '="' + i +
+    '" placeholder="unid." value="' + esc(it.unidade || '') +
+    '" aria-label="Unidade de ' + esc(nome) + '"></span>';
+  if (qtd) {
+    const valores = Array.isArray(o.medicoes) ? o.medicoes : [];
+    const resumo = C.resumoMedicoes({ nome, unidade: it.unidade, qtdMedicoes: qtd, medicoes: valores });
+    const attr = o.medicaoAttr || 'data-medicao';
+    return '<div class="check check-medicoes"><div class="check-linha">' +
+      '<div class="check-titulo">' + esc(nome) + ' <span class="hint">(' + qtd + ' medições)</span></div>' +
+      unidade + '</div>' +
+      '<div class="medicoes-grid">' + Array.from({ length: qtd }, (_, j) =>
+        '<label><span>' + (j + 1) + '</span><input ' + attr + '="' + i + ':' + j +
+        '" placeholder="' + (j + 1) + '" inputmode="decimal" value="' + esc(valores[j] || '') +
+        '" aria-label="' + esc(nome) + ', medição ' + (j + 1) + ' de ' + qtd + '"></label>').join('') +
+      '</div><p class="hint medicoes-resumo" data-resumo-medicoes="' + i + '">' +
+      (resumo ? '<b>' + esc(resumo.texto) + '</b>' : 'Preencha os ' + qtd +
+        ' pontos: menor, maior e média calculam sozinhos.') + '</p>' + seg + '</div>';
+  }
+  const orvalho = C.ehPontoOrvalho(nome);
+  return '<div class="check"><div class="check-linha"><div class="check-titulo">' + esc(nome) +
+    (orvalho ? ' <span class="hint">(automático)</span>' : '') + '</div>' +
+    '<span class="val"><input ' + (o.valAttr || 'data-val') + '="' + i + '" placeholder="' +
+    (orvalho ? 'calculado' : 'valor') + '" inputmode="decimal"' +
+    (orvalho ? ' readonly' : '') +
+    (o.valor !== undefined ? ' value="' + esc(o.valor || '') + '"' : '') +
+    ' aria-label="Valor de ' + esc(nome) + '"></span>' + unidade + '</div>' +
+    (orvalho ? '<p class="hint">Calculado da Temperatura Ambiente e da URA (fórmula de Magnus). ' +
+      'Confira o valor e marque a situação.</p>' : '') + seg + '</div>';
 }
+function atualizarCalculosTela(prefixoParam) {
+  const s = posto(); if (!s) return;
+  const itens = prefixoParam ? (draft.parametros || []) : s.itens;
+  const entradas = itens.map((it, i) => {
+    if (prefixoParam) return it;
+    const qtd = C.qtdMedicoesItem(it);
+    return { nome: it.nome,
+      unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(),
+      valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '',
+      calculado: C.ehPontoOrvalho(it.nome),
+      ...(qtd ? { qtdMedicoes: qtd, medicoes: Array.from({ length: qtd }, (_, j) =>
+        (document.querySelector('[data-medicao="' + i + ':' + j + '"]') || {}).value || '') } : {}) };
+  });
+  const calculadas = C.aplicarCalculosChecklist(entradas);
+  calculadas.forEach((c, i) => {
+    if (prefixoParam) Object.assign(draft.parametros[i], c);
+    const resumoEl = document.querySelector('[data-resumo-medicoes="' + i + '"]');
+    if (resumoEl) {
+      const resumo = C.resumoMedicoes(c);
+      resumoEl.innerHTML = resumo ? '<b>' + esc(resumo.texto) + '</b>'
+        : 'Preencha os ' + C.qtdMedicoesItem(c) + ' pontos: menor, maior e média calculam sozinhos.';
+    }
+    if (C.ehPontoOrvalho(c.nome)) {
+      const inp = document.querySelector((prefixoParam ? '[data-param-val="' : '[data-val="') + i + '"]');
+      if (inp) inp.value = c.valor || '';
+    }
+  });
+  if (prefixoParam) persistDraft();
+}
+
 function tubosCard(s) {
   if (!s) return '<p class="hint">Cadastre um posto acima para começar a lançar tubos.</p>';
   const itens = s.itens;
@@ -1127,7 +1191,11 @@ function tubosCard(s) {
   '<div id="t-list">' + draft.tubos.map((t, i) =>
     '<details class="tube"><summary>' + esc(t.numero) + ' <span class="sit s-' + (C.SITUACOES.includes(t.situacao) ? t.situacao.replace(/ /g, '-') : 'outra') + '">' + esc(t.situacao) + '</span></summary>' +
     (t.motivo ? '<p><b>Motivo/disposição:</b> ' + esc(t.motivo) + '</p>' : '') +
-    '<p class="hint">' + (t.checklist || []).filter(c => c.status).map(c => esc(c.nome) + ': ' + C.labelStatus(c.status) + (c.valor ? ' (' + esc(c.valor) + ')' : '')).join(' · ') + '</p>' +
+    '<p class="hint">' + C.aplicarCalculosChecklist(t.checklist || [])
+      .filter(c => c.status || C.resumoMedicoes(c) || (C.ehPontoOrvalho(c.nome) && c.valor))
+      .map(c => esc(c.nome) + (c.status ? ': ' + C.labelStatus(c.status) : '') +
+        (C.valorExibicao(c) ? ' (' + esc(C.valorExibicao(c)) +
+          (!C.resumoMedicoes(c) && c.unidade ? ' ' + esc(c.unidade) : '') + ')' : '')).join(' · ') + '</p>' +
     '<span class="row" style="margin:0">' + (t.checklist || []).filter(c => c.status === 'nao_conforme')
       .map(c => '<button class="alt" data-nc-tubo="' + i + '" data-nc-item="' + esc(c.nome) +
         '">Registrar não conformidade — ' + esc(c.nome) + '</button>').join('') +
@@ -1142,6 +1210,7 @@ function parametrosCard(s) {
     (itens.length ? '' : '<p class="hint">Checklist vazio — adicione inspeções/parâmetros no botão do passo 1.</p>') +
     '<div id="p-check">' + itens.map((it, i) => itemChecklistHtml(it, i, {
       valAttr: 'data-param-val', unidadeAttr: 'data-param-unidade', segAttr: 'data-param-seg',
+      medicaoAttr: 'data-param-medicao', medicoes: it.medicoes,
       valor: it.valor, status: it.status,
       extra: it.status === 'nao_conforme'
         ? '<div class="row" style="margin:6px 0 0"><button type="button" class="alt" data-nc-param="' + i + '">Registrar não conformidade</button></div>' : ''
@@ -1323,11 +1392,18 @@ function bindMontar() {
     refresh(); if (avisoInst.texto) toast(avisoInst.texto); });
   document.querySelectorAll('[data-param-val]').forEach(inp => inp.addEventListener('input', () => {
     const c = (draft.parametros || [])[+inp.dataset.paramVal]; if (!c) return;
-    c.valor = inp.value; tocarSecao('tubos'); persistDraft(); atualizarEstadosSecoes();
+    c.valor = inp.value; tocarSecao('tubos'); atualizarCalculosTela(true); atualizarEstadosSecoes();
   }));
   document.querySelectorAll('[data-param-unidade]').forEach(inp => inp.addEventListener('input', () => {
     const c = (draft.parametros || [])[+inp.dataset.paramUnidade]; if (!c) return;
-    c.unidade = inp.value; tocarSecao('tubos'); persistDraft();
+    c.unidade = inp.value; tocarSecao('tubos'); atualizarCalculosTela(true);
+  }));
+  document.querySelectorAll('[data-param-medicao]').forEach(inp => inp.addEventListener('input', () => {
+    const [i, j] = inp.dataset.paramMedicao.split(':').map(Number);
+    const c = (draft.parametros || [])[i]; if (!c) return;
+    c.medicoes = Array.isArray(c.medicoes) ? c.medicoes : [];
+    c.medicoes[j] = inp.value; tocarSecao('tubos');
+    atualizarCalculosTela(true); atualizarEstadosSecoes();
   }));
   document.querySelectorAll('[data-param-seg]').forEach(seg => seg.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1341,6 +1417,8 @@ function bindMontar() {
   });
   document.querySelectorAll('[data-nc-param]').forEach(b => b.addEventListener('click', () =>
     abrirNC(null, (draft.parametros || [])[+b.dataset.ncParam])));
+  document.querySelectorAll('[data-val],[data-unidade],[data-medicao]').forEach(inp =>
+    inp.addEventListener('input', () => atualizarCalculosTela(false)));
   // checklist segmentado
   const estado = {};
   document.querySelectorAll('[data-seg]').forEach(seg => seg.addEventListener('click', e => {
@@ -1362,8 +1440,16 @@ function bindMontar() {
     if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
     const s = posto();
     tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
-      checklist: s.itens.map((it, i) => ({ nome: it.nome, unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(), status: estado[i] || '',
-        valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '' })) });
+      checklist: C.aplicarCalculosChecklist(s.itens.map((it, i) => {
+        const qtd = C.qtdMedicoesItem(it);
+        return { nome: C.nomeItemAtual(it.nome),
+          unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(),
+          status: estado[i] || '',
+          valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '',
+          calculado: C.ehPontoOrvalho(it.nome),
+          ...(qtd ? { qtdMedicoes: qtd, medicoes: Array.from({ length: qtd }, (_, j) =>
+            (document.querySelector('[data-medicao="' + i + ':' + j + '"]') || {}).value || '') } : {}) };
+      })) });
     refresh(); toast('Tubo ' + numero + ' adicionado (' + draft.tubos.length + ' no report).');
   });
   on('#r-resultado', 'change', e => { $('#r-motivo-wrap').hidden = e.target.value !== 'Bloqueado'; });
@@ -1678,8 +1764,8 @@ function aplicarBrutosTubos() {
   rawReview.tubos.forEach(t => {
     if (draft.tubos.some(x => x.numero === t.numero)) { pulados.push(t.numero); return; }
     draft.tubos.push({ numero: t.numero, situacao: t.situacao, motivo: t.motivo || '',
-      checklist: st.itens.map(it => ({ nome: it.nome, unidade: it.unidade,
-        status: t.itensNok.includes(it.nome) ? 'nao_conforme' : '', valor: '' })) });
+      checklist: C.aplicarCalculosChecklist(st.itens.map(it => ({ nome: C.nomeItemAtual(it.nome), unidade: it.unidade,
+        status: t.itensNok.includes(it.nome) || t.itensNok.includes(C.nomeItemAtual(it.nome)) ? 'nao_conforme' : '', valor: '' }))) });
     add++;
   });
   rawReview.aplicados.tubos = true;
@@ -2256,7 +2342,7 @@ function renderCadastros() {
       '<label class="cfg-item"><input type="checkbox" data-cfg-secao="' + x.id + '"' + (vis[x.id] ? ' checked' : '') + '> ' + esc(x.nome) + '</label>').join('') + '</div>' +
     '<div class="row"><button class="ghost" id="cfg-reset">Limpar ajuste deste nível (voltar ao padrão/nível acima)</button></div></div>' +
     '<div class="card"><h2>Estrutura cadastrada</h2><p class="hint">Postos e inspeções que os verificadores cadastram ficam salvos neste aparelho e entram no backup/sincronização.</p>' +
-    '<p class="hint">Plantas/locais são editáveis em <b>todas as áreas</b> (inclusive OCTG — SCON 1, SCON 2 e Solda de Conectores). É simples: <b>+ Cadastrar Planta/Local</b> adiciona uma nova; <b>Renomear planta/local</b> corrige o nome; <b>Remover planta/local</b> tira da lista. Remover pede confirmação, avisa os postos/checklists afetados e <b>não apaga reports/NCs antigos</b>.</p>' +
+    '<p class="hint">Plantas/locais são editáveis em <b>todas as áreas</b> (inclusive OCTG — Fábrica 06, SCON 1 e SCON 2). É simples: <b>+ Cadastrar Planta/Local</b> adiciona uma nova; <b>Renomear planta/local</b> corrige o nome; <b>Remover planta/local</b> tira da lista. Remover pede confirmação, avisa os postos/checklists afetados e <b>não apaga reports/NCs antigos</b>.</p>' +
     '<p class="hint">Tipo de cada posto é editável aqui: <b>Tubos</b> inspeciona tubos; ' +
     '<b>Parâmetros</b> lança só as medições do turno, sem tubo (ex.: Extrusora); ' +
     '<b>Recebimento</b> usa o modelo de matéria-prima/insumos. Trocar o tipo não apaga dados já lançados.</p>' +
@@ -2507,6 +2593,7 @@ function renderSobre() {
     '<li><b>25/12/2026 · v37</b> — Plantas/locais editáveis em todas as áreas: adicionar, renomear e remover (com confirmação e aviso dos postos), sem apagar reports antigos; estrutura oficial acompanha.</li>' +
     '<li><b>26/12/2026 · v38</b> — Report do turno com vários postos: o verificador adiciona, duplica, remove e troca de posto no mesmo turno; PDF/e-mail/WhatsApp consolidados por posto e reports antigos migrados como turno de um posto.</li>' +
     '<li><b>26/12/2026 · v39</b> — Duas opções de saída em PDF/e-mail/WhatsApp: report do turno com todos os postos ou report individual do posto escolhido, no Montar report e no Histórico.</li>' +
+    '<li><b>28/12/2026 · v41</b> — OCTG definida (Fábrica 06, SCON 1 e SCON 2); no Rev. 06, Espessura do Adesivo, do Primer e do Revestimento Total com 12 medições e menor/maior/média automáticos; Ponto de Orvalho calculado da Temperatura Ambiente e da URA.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
     '</ul>' +
     '<p class="hint">Criado e desenvolvido por <b>Gustavo Thomazzo Garcia</b> — Verificação e Controle.</p>' +

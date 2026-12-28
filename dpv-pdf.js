@@ -416,6 +416,22 @@
                 : x.resultado === 'Bloqueado' ? CORES.vermelho : CORES.marrom },
             x.motivo ] })), { headerCor: CORES.teal });
         }
+        if ((v.medicoesCalculadas || []).length) {
+          ensure(70);
+          texto('MEDIÇÕES CALCULADAS', MX, y + 2, 'bold', 11.5, CORES.navy);
+          y += 22;
+          tabela([
+            { rotulo:'Origem', w:105 }, { rotulo:'Item', w:150 },
+            { rotulo:'Resultado', w:CW - 350 }, { rotulo:'Status', w:95 }
+          ], v.medicoesCalculadas.map(l => ({ celulas: [
+            l.origem, l.nome,
+            l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : ''),
+            { texto:l.statusLabel || '', bold:!!l.status,
+              color: l.status === 'conforme' ? CORES.verdeEscuro
+                : l.status === 'nao_conforme' ? CORES.vermelho
+                : l.status === 'pendente' ? CORES.marrom : CORES.cinza } ] })),
+            { headerCor: CORES.teal });
+        }
         if (v.detalhe.length) {
           ensure(70);
           texto('DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS',
