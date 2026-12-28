@@ -15,7 +15,7 @@
   const CP1252 = { '€':0x80,'‚':0x82,'ƒ':0x83,'„':0x84,'…':0x85,'†':0x86,'‡':0x87,
     'ˆ':0x88,'‰':0x89,'Š':0x8A,'‹':0x8B,'Œ':0x8C,'Ž':0x8E,'‘':0x91,'’':0x92,
     '“':0x93,'”':0x94,'•':0x95,'–':0x96,'—':0x97,'˜':0x98,'™':0x99,'š':0x9A,'⚠':0x21,'Δ':0x44,
-    '›':0x9B,'œ':0x9C,'ž':0x9E,'Ÿ':0x9F,'✓':0x76,'✔':0x76,'✗':0x78,'✕':0x78 };
+    '›':0x9B,'→':0x3E,'œ':0x9C,'ž':0x9E,'Ÿ':0x9F,'✓':0x76,'✔':0x76,'✗':0x78,'✕':0x78 };
   const byteOf = ch => CP1252[ch] !== undefined ? CP1252[ch]
     : (ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) <= 255 ? ch.charCodeAt(0) : 0x3F);
   const FONTKEY = { regular:'r', bold:'b', italic:'i', bolditalic:'bi' };
@@ -335,11 +335,12 @@
       if (m.materiaPrima.length) {
         secao('1B', 'MATÉRIA-PRIMA', CORES.teal);
         tabela([
-          { rotulo:'Tipo', w:170 }, { rotulo:'Lote', w:105 },
-          { rotulo:'Fabricante', w:125 }, { rotulo:'Escopo', w:CW - 400 }
+          { rotulo:'Tipo', w:118 }, { rotulo:'Lote atual', w:78 },
+          { rotulo:'Hora início', w:60 }, { rotulo:'Rastreabilidade', w:CW - 338 },
+          { rotulo:'Escopo', w:82 }
         ], m.materiaPrima.map(mp => ({ celulas: [
-          mp.tipo + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.fabricante,
-          mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo ] })));
+          mp.tipo + (mp.obs ? ' — ' + mp.obs : ''), mp.lote, mp.horaInicio || '',
+          mp.rastreabilidade || '', mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo ] })));
       }
       if (m.verificacoes) {
         const v = m.verificacoes;

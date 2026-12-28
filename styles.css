@@ -377,3 +377,10 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
   .tube-edit summary,.tube-edit-body>.grid,.tube-edit-body>.row{margin-left:12px;margin-right:12px}
   .tube-edit-check{margin-left:0;margin-right:0}
 }
+
+/* v48 matéria-prima: linha do tempo de lotes */
+.mp-item{border:1px solid #cfe3e3;border-radius:14px;padding:12px;margin:8px 0;background:#f4fafa}
+.mp-head{display:flex;gap:8px;align-items:center}.mp-head b{flex:1}
+.mp-del{border:0;background:none;cursor:pointer;color:var(--magenta);font-weight:700;min-width:44px;min-height:44px;font-size:18px}
+.mp-tempo{margin:4px 0 8px;color:#234}
+.mp-troca{margin-top:4px}

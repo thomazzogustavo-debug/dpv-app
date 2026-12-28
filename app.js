@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v47 · 28/12/2026';
+const APP_VERSION = 'v48 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -658,9 +658,9 @@ function relatorioHtml(r, completo) {
   if (m.resumo) h += secaoFlash('1', m.resumoTitulo || 'RESUMO', '#0b3d66',
     '<p class="flash-justificado">' + esc(m.resumo).replace(/\n/g, '<br>') + '</p>');
   if (m.materiaPrima.length) h += secaoFlash('1B', 'MATÉRIA-PRIMA', '#006b6b',
-    '<table class="flash-tabela"><thead><tr><th>Tipo</th><th>Lote</th><th>Fabricante</th><th>Escopo</th></tr></thead><tbody>' +
+    '<table class="flash-tabela"><thead><tr><th>Tipo</th><th>Lote atual</th><th>Hora início</th><th>Rastreabilidade (trocas de lote)</th><th>Escopo</th></tr></thead><tbody>' +
     m.materiaPrima.map(mp => '<tr><td>' + esc(mp.tipo + (mp.obs ? ' — ' + mp.obs : '')) + '</td><td>' +
-      esc(mp.lote) + '</td><td>' + esc(mp.fabricante) + '</td><td>' +
+      esc(mp.lote) + '</td><td>' + esc(mp.horaInicio) + '</td><td>' + esc(mp.rastreabilidade) + '</td><td>' +
       esc(mp.dataSistema ? mp.escopo + ' · ' + mp.dataSistema : mp.escopo) + '</td></tr>').join('') +
     '</tbody></table>');
   if (m.verificacoes) {
@@ -1020,11 +1020,11 @@ function renderMontar() {
   '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
-  '<p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto.</p>' +
+  '<p class="hint">Geral da planta ou específica deste posto — você escolhe em cada cadastro. O tipo já é o produto. Informe a hora de início do lote; se trocar durante o turno, use “Trocar lote” no item para guardar a rastreabilidade.</p>' +
   '<div id="mp-list">' + chipsMP() + '</div><div class="grid">' +
   '<label>Tipo / produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
     C.MP_REV06.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
-  '<label>Lote<input id="mp-lote"></label><label>Fabricante<input id="mp-fab"></label>' +
+  '<label>Lote<input id="mp-lote"></label><label>Hora de início do lote<input type="time" id="mp-hora"></label><label>Fabricante<input id="mp-fab"></label>' +
   '<label>Escopo<select id="mp-escopo"><option value="geral">Geral da planta</option><option value="posto">Específica do posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
   '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div>') : '') +
@@ -1152,8 +1152,15 @@ function campo(k, label) {
     (k === 'descricao' ? '<span class="campo-desc">Gerada do que você lançou no report, enxuta para o UIM. Dá para editar depois.</span>' +
       '<button type="button" class="preset-sem" id="btn-gerar-descricao">Gerar/atualizar descrição (UIM)</button>' : '') + '</label>';
 }
-function chipsMP() { return draft.materiasPrimas.map((m, i) => '<span class="chip">' + esc(m.tipo) +
-  (m.lote ? ' · lote ' + esc(m.lote) : '') + ' (' + (m.escopo === 'posto' ? 'posto' : 'geral') + ')<button data-delmp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhuma ainda.</span>'; }
+function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.normalizarMateriaPrima(m0);
+  return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.tipo) + '</b><span class="hint">' +
+    (m.escopo === 'posto' ? 'específica do posto' : 'geral da planta') + '</span>' +
+    '<button type="button" class="mp-del" data-delmp="' + i + '" aria-label="Remover matéria-prima">×</button></div>' +
+    '<p class="mp-tempo">' + esc(C.linhaTempoMateriaPrima(m) || 'lote não informado') + '</p>' +
+    '<div class="grid mp-troca"><label>Novo lote<input data-mp-novo-lote="' + i + '" placeholder="Lote que entra"></label>' +
+    '<label>Hora da troca<input type="time" data-mp-troca-hora="' + i + '"></label></div>' +
+    '<div class="row"><button type="button" class="ghost" data-trocar-lote="' + i + '">Trocar lote</button></div></div>'; }).join('') ||
+  '<span class="hint">Nenhuma ainda.</span>'; }
 function chipsInsp() { return draft.inspetores.map((m, i) => '<span class="chip">' + esc(m.nome) +
   (m.matricula ? ' (' + esc(m.matricula) + ')' : '') + '<button data-delinsp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
 function avisoCalibracaoHtml(instrumentos) {
@@ -1537,8 +1544,18 @@ function bindMontar() {
     copiar(texto, 'Descrição p/ UIM copiada.');
   });
   on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
-    tocarSecao('materiaPrima'); draft.materiasPrimas.push({ tipo, lote: $('#mp-lote').value.trim(), fabricante: $('#mp-fab').value.trim(),
-      escopo: $('#mp-escopo').value, obs: $('#mp-obs').value.trim() }); refresh(); });
+    tocarSecao('materiaPrima'); draft.materiasPrimas.push(C.normalizarMateriaPrima({ tipo, lote: $('#mp-lote').value.trim(),
+      horaInicio: $('#mp-hora').value, fabricante: $('#mp-fab').value.trim(),
+      escopo: $('#mp-escopo').value, obs: $('#mp-obs').value.trim() })); refresh(); });
+  document.querySelectorAll('[data-trocar-lote]').forEach(b => b.addEventListener('click', () => {
+    const i = +b.dataset.trocarLote, atual = draft.materiasPrimas[i]; if (!atual) return;
+    const loteNovo = (document.querySelector('[data-mp-novo-lote="' + i + '"]') || {}).value || '';
+    const hora = (document.querySelector('[data-mp-troca-hora="' + i + '"]') || {}).value || '';
+    const r = C.trocarLoteMateriaPrima(atual, { loteNovo, hora });
+    if (!r.ok) return toast(r.erro);
+    tocarSecao('materiaPrima'); draft.materiasPrimas[i] = r.materia; refresh();
+    toast('Troca de lote registrada às ' + hora + ' — rastreabilidade guardada.');
+  }));
   on('#insp-add', 'click', () => { const nome = $('#insp-nome').value.trim(); if (!nome) return toast('Informe o nome do inspetor.');
     tocarSecao('inspetores'); const insp = { nome, matricula: $('#insp-mat').value.trim() }; draft.inspetores.push(insp);
     if (!db.inspetores.some(i => i.nome === nome)) db.inspetores.push(insp); refresh(); });
@@ -2514,13 +2531,14 @@ function renderConsulta() {
      ['Pendentes', s.porSituacao['Pendente'] || 0], ['Reprovados', s.porSituacao['Reprovado'] || 0],
      ['Sucateados', s.porSituacao['Sucateado'] || 0], ['Recebimentos', s.recebimentos],
      ['Parâmetros', s.parametros || 0], ['Parâm. não conformes', s.parametrosNaoConformes || 0],
-     ['UIM registrados', s.uimRegistrados || 0]]
+     ['UIM registrados', s.uimRegistrados || 0], ['Trocas de lote', s.trocasLote || 0]]
      .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
     '<h3>Tubos por situação</h3>' + barras(s.porSituacao) +
     '<h3>Parâmetros por situação</h3>' + barras(s.porParametro || {}) +
     '<h3>Postos por área</h3>' + barras(s.porArea) +
     '<h3>Postos por planta / local</h3>' + barras(s.porPlanta) +
     '<h3>Postos por Registro no UIM</h3>' + barras(s.porUIM) +
+    '<h3>Matérias-primas — lotes usados (rastreabilidade)</h3>' + barras(s.lotesMateriaPrima || {}) +
     '<div class="row"><button class="ghost" id="c-csv">Baixar CSV (tubos e parâmetros)</button></div></div>' + blocoNC +
     '<div class="card"><h2>Reports de turno</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
   $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
@@ -2955,6 +2973,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
     '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão. Rascunho visível com botão Salvar rascunho e status salvo/autosave.</li>' +
     '<li><b>28/12/2026 · v45</b> — Selos de situação do tubo legíveis em todas as situações: Liberado, Pendente, Reprovado, Sucateado, Não acompanhado, Corte de Compressão e Tubo retrabalhado, cada um com cor própria e contraste alto.</li>' +
+    '<li><b>28/12/2026 · v48</b> — Matéria-prima com hora de início do lote e troca de lote com hora durante o turno: linha do tempo do lote inicial ao atual, com rastreabilidade no relatório/PDF, e-mail, WhatsApp, CSV e Consulta.</li>' +
     '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +
     '<li><b>28/12/2026 · v46</b> — Botões do checklist padronizados no celular: Conforme, Não conforme, Pendente e Não aplicável com texto inteiro, sem quebrar palavra, no mesmo tamanho e alinhamento — inclusive no editor do tubo já lançado, igual ao preenchimento.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +
