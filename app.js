@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v50 · 28/12/2026';
+const APP_VERSION = 'v51 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -564,7 +564,7 @@ function reportsConsolidados(selecao) {
 }
 function postoIndividualSelecionado() {
   const sel = document.querySelector('#saida-posto-individual');
-  return sel ? sel.value : '0';
+  return sel ? sel.value : String(finalPostoIndice || 0);
 }
 function ncsDoReport(r) {
   return (db && db.ncs || []).filter(nc => nc.data === r.data &&
@@ -772,40 +772,84 @@ function relatorioHtml(r, completo) {
     '<span>Flash Report — Verificação e Controle · DPV criado e desenvolvido por Gustavo Thomazzo Garcia</span></div></article>';
   return '<div class="flash-scroll">' + h + '</div>';
 }
+/* v51: Finalizar report — 3 escolhas grandes, prévia simples do que vai
+   sair e só então PDF/copiar dentro da escolha. Sem parede de botões. */
+let finalEscolha = null, finalPostoIndice = null, finalPreviaCanal = 'whatsapp';
+function previaSaidaHtml(escopo, indice) {
+  const turno = turnoDoDraft();
+  const previa = C.previaSaida(turno, escopo, indice);
+  /* Prévia = texto exato copiado, do rascunho atual (antes de salvar):
+     o mesmo consolidatedText dos botões Copiar WhatsApp/e-mail. */
+  const textoExato = C.previaTextoExato(turno, escopo, indice, finalPreviaCanal,
+    { ncs: ncsDoTurno(turno) });
+  const canalBtn = (id, label) => '<button type="button" class="ghost' +
+    (finalPreviaCanal === id ? ' chip-on' : '') + '" data-previa-canal="' + id +
+    '" aria-pressed="' + (finalPreviaCanal === id) + '">' + label + '</button>';
+  return '<div class="previa-saida" data-previa-saida="' + escopo + '">' +
+    '<h4>' + esc(previa.titulo) + '</h4><ul>' +
+    previa.linhas.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' +
+    '<p class="hint"><b>Texto exato que será copiado</b> (do rascunho atual, antes de salvar). ' +
+    'Confira aqui: copiar WhatsApp/e-mail copia exatamente este texto' +
+    (finalPreviaCanal === 'email'
+      ? ' — no e-mail, colando com tabelas o conteúdo é o mesmo, só formatado.' : '.') + '</p>' +
+    '<div class="row">' + canalBtn('whatsapp', 'Prévia WhatsApp') +
+    canalBtn('email', 'Prévia e-mail') + '</div>' +
+    '<pre class="email previa-texto-exato" id="previa-texto-exato">' +
+    esc(textoExato) + '</pre></div>';
+}
 function secaoFinalHtml() {
   const lista = turnoDraft ? turnoDraft.postos : [draft];
   const ativo = Math.max(0, lista.indexOf(draft));
+  if (finalPostoIndice === null || !lista[finalPostoIndice]) finalPostoIndice = ativo;
   const opcoesPosto = lista.map((p, i) =>
-    '<option value="' + i + '"' + (i === ativo ? ' selected' : '') + '>' +
+    '<option value="' + i + '"' + (i === finalPostoIndice ? ' selected' : '') + '>' +
     (i + 1) + '. ' + esc(nomePostoDraft(p)) + '</option>').join('');
+  const escolha = (id, titulo, sub) =>
+    '<button type="button" class="final-escolha' + (finalEscolha === id ? ' on' : '') +
+    '" data-final-escolha="' + id + '" aria-pressed="' + (finalEscolha === id) + '">' +
+    '<b>' + titulo + '</b><span>' + sub + '</span></button>';
+  let painel = '';
+  if (finalEscolha === 'turno') {
+    painel = '<div class="saida-bloco"><h3>Enviar report do turno</h3>' +
+      '<p class="hint">Report do turno — todos os postos (' + lista.length +
+      '), abrindo com o <b>Geral do turno</b> compilado e depois o detalhe de cada posto.</p>' +
+      previaSaidaHtml('turno') +
+      '<div class="final-acoes">' +
+      '<button class="alt" id="btn-pdf">PDF do turno</button>' +
+      '<button class="ghost" id="btn-email">Copiar e-mail do turno</button>' +
+      '<button class="ghost" id="btn-whats">Copiar WhatsApp do turno</button>' +
+      '<button class="ghost" id="btn-pdf-leve">PDF leve do turno (sem fotos)</button></div></div>';
+  } else if (finalEscolha === 'posto') {
+    painel = '<div class="saida-bloco"><h3>Enviar só este posto</h3>' +
+      '<p class="hint">Report individual por posto: sai só o posto escolhido, como um flash report individual deste turno. Os dados do turno não mudam.</p>' +
+      '<label>Posto do report individual<select id="saida-posto-individual">' + opcoesPosto + '</select></label>' +
+      '<div id="previa-posto">' + previaSaidaHtml('posto', finalPostoIndice) + '</div>' +
+      '<div class="final-acoes">' +
+      '<button class="alt" id="btn-pdf-individual">PDF individual</button>' +
+      '<button class="ghost" id="btn-email-individual">Copiar e-mail individual</button>' +
+      '<button class="ghost" id="btn-whats-individual">Copiar WhatsApp individual</button>' +
+      '<button class="ghost" id="btn-pdf-leve-individual">PDF leve individual (sem fotos)</button></div></div>';
+  } else if (finalEscolha === 'salvar') {
+    painel = '<div class="saida-bloco"><h3>Salvar e fechar</h3>' +
+      '<p class="hint">Salvar report guarda o turno inteiro (todos os postos) no Histórico e alimenta a Consulta e Análise. ' +
+      'Salvar rascunho guarda o preenchimento para continuar depois, sem fechar o turno.</p>' +
+      '<div class="rascunho-bar"><span class="rascunho-status" data-rascunho-status role="status">' +
+      esc(textoStatusRascunho()) + '</span></div>' +
+      '<div class="final-acoes">' +
+      '<button class="act" id="btn-salvar">Salvar report do turno e fechar</button>' +
+      '<button type="button" class="ghost" id="btn-salvar-rascunho-final">Salvar rascunho e continuar depois</button>' +
+      '<button type="button" class="ghost" id="add-posto-turno-final">+ Adicionar outro posto neste turno</button>' +
+      '<button class="ghost btn-discreto" id="btn-novo">Novo report de turno</button></div></div>';
+  }
   return '<p id="sec-progresso" style="margin:0 0 6px"></p><div id="erros"></div>' +
-  '<p class="hint"><b>Report do turno com ' + lista.length + ' posto(s):</b> ' +
+  '<p class="hint"><b>Finalizar report</b> — turno com ' + lista.length + ' posto(s): ' +
   lista.map((p, i) => (i + 1) + '. ' + esc(nomePostoDraft(p))).join(' · ') +
-  '. Você escolhe a saída: o turno inteiro ou um posto só — os dados não mudam.</p>' +
-  '<div class="row"><button type="button" class="ghost" id="add-posto-turno-final">+ Adicionar outro posto neste turno</button></div>' +
-  '<div class="rascunho-bar"><span class="rascunho-status" data-rascunho-status role="status">' +
-  esc(textoStatusRascunho()) + '</span>' +
-  '<button type="button" class="ghost" id="btn-salvar-rascunho-final">Salvar rascunho</button></div>' +
-  '<div class="final-acoes"><button class="act" id="btn-salvar">Salvar report do turno</button></div>' +
-  '<p class="hint">Salvar rascunho guarda o preenchimento para continuar depois; salvar report guarda o turno inteiro (todos os postos) e alimenta a Consulta e Análise.</p>' +
-  '<div class="saida-bloco"><h3>Report do turno — todos os postos</h3>' +
-  '<p class="hint">Abre com o <b>Geral do turno</b> compilado e depois traz o bloco detalhado de cada um dos ' + lista.length + ' posto(s), sem repetir data/turno/verificador/projeto.</p>' +
-  '<div class="final-acoes">' +
-  '<button class="alt" id="btn-pdf">PDF do turno</button>' +
-  '<button class="ghost" id="btn-email">Copiar e-mail do turno</button>' +
-  '<button class="ghost" id="btn-whats">Copiar WhatsApp do turno</button>' +
-  '<button class="ghost" id="btn-pdf-leve">PDF leve do turno (sem fotos)</button></div></div>' +
-  '<div class="saida-bloco"><h3>Report individual por posto</h3>' +
-  '<p class="hint">Escolha o posto: sai só ele, como um flash report individual deste turno.</p>' +
-  '<label>Posto do report individual<select id="saida-posto-individual">' + opcoesPosto + '</select></label>' +
-  '<div class="final-acoes">' +
-  '<button class="alt" id="btn-pdf-individual">PDF individual</button>' +
-  '<button class="ghost" id="btn-email-individual">Copiar e-mail individual</button>' +
-  '<button class="ghost" id="btn-whats-individual">Copiar WhatsApp individual</button>' +
-  '<button class="ghost" id="btn-pdf-leve-individual">PDF leve individual (sem fotos)</button></div></div>' +
-  '<p class="hint">O PDF é o completo, com as fotos otimizadas de cada posto incluído na saída escolhida.</p>' +
-  '<div class="row final-secundarias">' +
-  '<button class="ghost btn-discreto" id="btn-novo">Novo report de turno</button></div>';
+  '. Escolha uma das três opções:</p>' +
+  '<div class="final-escolhas">' +
+  escolha('turno', '1 · Enviar report do turno', 'Todos os postos, com o Geral compilado') +
+  escolha('posto', '2 · Enviar só este posto', 'Um posto só, individual') +
+  escolha('salvar', '3 · Salvar e fechar', 'Guardar o turno ou o rascunho') +
+  '</div>' + painel;
 }
 
 /* Checklist do posto: escrever itens ou importar Excel/CSV localmente.
@@ -1067,7 +1111,7 @@ function renderMontar() {
   (vis.fotos ? secaoCard('fotos', num(), 'Evidências — Fotos (até 12)', fotosCard()) : '') +
 
   geralTurnoCard(num()) +
-  secaoCard('salvar', num(), 'Salvar e enviar o turno', secaoFinalHtml());
+  secaoCard('salvar', num(), 'Finalizar report', secaoFinalHtml());
   bindMontar();
 }
 
@@ -1806,6 +1850,27 @@ function bindMontar() {
   on('#add-posto-turno-final', 'click', () => adicionarPostoTurno(false));
   on('#dup-posto-turno', 'click', () => adicionarPostoTurno(true));
   on('#remove-posto-turno', 'click', removerPostoTurno);
+  document.querySelectorAll('[data-final-escolha]').forEach(b =>
+    b.addEventListener('click', () => {
+      finalEscolha = finalEscolha === b.dataset.finalEscolha ? null : b.dataset.finalEscolha;
+      renderMontar();
+      const sec = document.querySelector('[data-secao="salvar"]');
+      if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
+  const selPostoFinal = document.querySelector('#saida-posto-individual');
+  if (selPostoFinal) selPostoFinal.addEventListener('change', () => {
+    finalPostoIndice = +selPostoFinal.value;
+    renderMontar();
+    const sec = document.querySelector('[data-secao="salvar"]');
+    if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  document.querySelectorAll('[data-previa-canal]').forEach(b =>
+    b.addEventListener('click', () => {
+      finalPreviaCanal = b.dataset.previaCanal;
+      renderMontar();
+      const prev = $('#previa-texto-exato');
+      if (prev && prev.scrollIntoView) prev.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }));
   const brutosTexto = $('#brutos-texto');
   if (brutosTexto) brutosTexto.addEventListener('input', () => {
     draft.dadosBrutos = brutosTexto.value; persistDraft();
@@ -1814,12 +1879,13 @@ function bindMontar() {
   on('#brutos-analisar', 'click', () => {
     draft.dadosBrutos = $('#brutos-texto').value; persistDraft();
     if (!draft.dadosBrutos.trim()) return toast('Cole suas anotações primeiro.');
-    const st = posto();
-    rawReview = C.parseRawNotes(draft.dadosBrutos, { itens: st ? st.itens : [], tipo: st ? C.tipoPosto(st) : 'tubos', area: area().nome, planta: planta() ? planta().nome : '', posto: st ? st.nome : '' });
-    rawReview.aplicados = {};
+    const catalogo = catalogoPostosBrutos();
+    const atual = catalogo.find(p => p.noTurno && p.areaId === draft.areaId &&
+      p.plantaId === draft.plantaId && p.postoId === draft.postoId) || catalogo[0] || null;
+    rawReview = { blocos: C.parseRawNotesGuided(draft.dadosBrutos, catalogo, { atual }) };
     renderMontar();
     const rev = $('#brutos-revisao'); if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast('Anotações separadas para revisão.');
+    toast('Anotações separadas por posto/campo — confira o entendido e o faltando antes de aplicar.');
   });
   document.querySelectorAll('[data-preset-sem]').forEach(b => b.addEventListener('click', e => {
     e.preventDefault();
@@ -1844,8 +1910,28 @@ function bindMontar() {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     ta.focus(); toast('Descrição gerada.');
   });
-  document.querySelectorAll('[data-aplicar-bruto]').forEach(b => b.addEventListener('click', () => aplicarBruto(b.dataset.aplicarBruto)));
-  on('#brutos-aplicar-tubos', 'click', aplicarBrutosTubos);
+  document.querySelectorAll('[data-aplicar-bloco]').forEach(b =>
+    b.addEventListener('click', () => aplicarBlocoBruto(+b.dataset.aplicarBloco)));
+  document.querySelectorAll('[data-bruto-destino]').forEach(sel =>
+    sel.addEventListener('change', () => {
+      const i = +sel.dataset.brutoDestino, bloco = rawReview && rawReview.blocos[i];
+      if (!bloco) return;
+      capturarBlocoBruto(i);
+      const [areaId, plantaId, postoId] = sel.value.split('/');
+      const destino = descritorPostoBruto(areaId, plantaId, postoId,
+        turnoDraft.postos.some(x => x.areaId === areaId && x.plantaId === plantaId && x.postoId === postoId));
+      if (!destino) { bloco.posto = null; renderMontar(); return; }
+      const reanalisado = C.parseRawNotesGuided(bloco.texto, [destino], { atual: destino })[0];
+      reanalisado.naoClassificado = bloco.naoClassificado || [];
+      /* reanalisa com o não classificado de volta no faltando */
+      rawReview.blocos[i] = C.parseRawNotesGuided(
+        bloco.texto + (reanalisado.naoClassificado.length
+          ? '\n' + reanalisado.naoClassificado.join('\n') : ''),
+        [destino], { atual: destino })[0];
+      renderMontar();
+      const rev = $('#brutos-revisao');
+      if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
   on('#nc-nova', 'click', () => abrirNC(null));
   bindBotoesNCTubo(document);
   atualizarEstadosSecoes();
@@ -1952,117 +2038,223 @@ async function imprimir(rs, completo, escopo) {
   }
 }
 
-/* ---------- Dados brutos: colar, separar localmente, revisar e aplicar ---------- */
-const CAMPOS_BRUTOS = [['resumo','Resumo do posto'],['descricao','Descrição do posto (UIM)'],
-  ['impactos','Impactos'],['ocorrencias','Ocorrências'],['paradas','Paradas'],
-  ['seguranca','Segurança'],['pendencias','Pendências (passagem de turno)']];
+/* ---------- Dados brutos guiados (v51): separar por posto/campo,
+   mostrar entendido/faltando e só aplicar o confirmado ---------- */
+function descritorPostoBruto(areaId, plantaId, postoId, noTurno) {
+  const ar = db.estrutura.find(a => a.id === areaId);
+  const pl = ar && (ar.plantas || []).find(x => x.id === plantaId);
+  const st = pl && (pl.postos || []).find(x => x.id === postoId);
+  if (!ar || !pl || !st) return null;
+  return { areaId, plantaId, postoId, area: ar.nome, planta: pl.nome,
+    nome: st.nome, tipo: C.tipoPosto(st), itens: st.itens || [], noTurno: !!noTurno };
+}
+function catalogoPostosBrutos() {
+  const doTurno = (turnoDraft ? turnoDraft.postos : [draft])
+    .map(p => descritorPostoBruto(p.areaId, p.plantaId, p.postoId, true)).filter(Boolean);
+  const chaves = new Set(doTurno.map(p => [p.areaId, p.plantaId, p.postoId].join('/')));
+  const resto = [];
+  db.estrutura.forEach(ar => (ar.plantas || []).forEach(pl => (pl.postos || []).forEach(st => {
+    const d = descritorPostoBruto(ar.id, pl.id, st.id, false);
+    if (d && !chaves.has([d.areaId, d.plantaId, d.postoId].join('/'))) resto.push(d);
+  })));
+  return doTurno.concat(resto);
+}
 function dadosBrutosCard() {
   let revisao = '';
-  if (rawReview) {
-    rawReview.aplicados = rawReview.aplicados || {};
-    const aplicados = rawReview.aplicados;
-    const campos = CAMPOS_BRUTOS.filter(([k]) => String(rawReview[k] || '').trim());
-    const temTubos = !!(rawReview.tubos && rawReview.tubos.length);
-    const total = campos.length + (temTubos ? 1 : 0);
-    const feitos = campos.filter(([k]) => aplicados[k]).length + (temTubos && aplicados.tubos ? 1 : 0);
-    const selos = campos.filter(([k]) => aplicados[k])
-      .map(([, label]) => '<span class="chip bruto-aplicado">✓ ' + label + ' aplicado</span>')
-      .concat(temTubos && aplicados.tubos
-        ? ['<span class="chip bruto-aplicado">✓ Tubos aplicados</span>'] : []).join('');
-    const blocos = campos.filter(([k]) => !aplicados[k]).map(([k, label]) =>
-      '<div class="bruto-bloco" data-bruto-bloco="' + k + '"><label>' + label +
-      (String(draft[k] || '').trim() ? ' <span class="hint">(já tem conteúdo — aplicar acrescenta, não apaga)</span>' : '') +
-      '<textarea id="bruto-' + k + '">' + esc(rawReview[k]) + '</textarea></label>' +
-      '<div class="row" style="margin:2px 0 10px"><button type="button" class="ghost" data-aplicar-bruto="' + k + '">Aplicar em ' + label + '</button></div></div>').join('');
-    const tubos = !temTubos
-      ? '<p class="hint">' + (posto() && C.tipoPosto(posto()) === 'parametros' ? 'Posto de parâmetros: nenhum tubo é lançado a partir das anotações.' : 'Nenhum número de tubo reconhecido nas anotações.') + '</p>'
-      : aplicados.tubos ? ''
-      : '<div class="bruto-bloco" data-bruto-bloco="tubos"><p><b>Tubos separados (' + rawReview.tubos.length + '):</b><br>' +
-        rawReview.tubos.map(t =>
-          esc(t.numero) + ' — ' + esc(t.situacao) + (t.itensNok.length ? ' · NOK: ' + t.itensNok.map(esc).join(', ') : '') +
-          (t.motivo ? ' · ' + esc(t.motivo) : '')).join('<br>') + '</p>' +
-        '<div class="row"><button type="button" class="act" id="brutos-aplicar-tubos">Aplicar tubos ao report</button></div></div>';
-    revisao = '<div id="brutos-revisao"><h3>Revisão — ' +
-      (feitos ? feitos + ' de ' + total + ' parte(s) aplicada(s)' : 'nada foi aplicado ainda') + '</h3>' +
-      '<p class="hint">Confira/edite cada parte e aplique seção a seção: ao aplicar, aquela parte fecha da revisão ' +
-      '(não dá para reaplicar duplicado). O que já está preenchido não é apagado: aplicar acrescenta ao conteúdo existente (com confirmação).</p>' +
-      (selos ? '<p class="brutos-aplicados">' + selos + '</p>' : '') +
-      blocos + tubos + '</div>';
+  if (rawReview && rawReview.blocos) {
+    const catalogo = catalogoPostosBrutos();
+    const chave = p => p ? [p.areaId, p.plantaId, p.postoId].join('/') : '';
+    const blocosHtml = rawReview.blocos.map((bloco, i) => {
+      if (bloco.aplicado)
+        return '<div class="bruto-bloco bruto-ok"><p><span class="chip bruto-aplicado">✓ Aplicado em ' +
+          esc(bloco.posto ? bloco.posto.planta + ' / ' + bloco.posto.nome : 'posto') +
+          '</span></p></div>';
+      const dados = bloco.dados;
+      const opcoesDestino = '<option value="">— escolha o posto de destino —</option>' +
+        catalogo.map(p => '<option value="' + esc(chave(p)) + '"' +
+          (chave(bloco.posto) === chave(p) ? ' selected' : '') + '>' +
+          esc(p.planta + ' / ' + p.nome + (p.noTurno ? ' (neste turno)' : '')) + '</option>').join('');
+      const entendido = bloco.entendido.length
+        ? '<p class="bruto-entendido"><b>Entendi:</b> ' +
+          bloco.entendido.map(e => '<span class="chip bruto-aplicado">✓ ' + esc(e.label) + '</span>').join(' ') + '</p>'
+        : '<p class="hint">Nada reconhecido neste bloco ainda.</p>';
+      const faltando = bloco.faltando.length
+        ? '<div class="bruto-faltando"><b>Faltou / confira:</b><ul>' +
+          bloco.faltando.map(f => '<li' + (f.bloqueia ? ' class="bruto-bloqueia"' : '') + '>' +
+            (f.bloqueia ? '⛔ ' : '') + '<b>' + esc(f.label) + ':</b> ' + esc(f.motivo) + '</li>').join('') +
+          '</ul></div>'
+        : '<p class="hint">Nada faltando neste bloco.</p>';
+      const campos = C.CAMPOS_BRUTOS_GUIADOS.map(([k, label]) => {
+        const tem = !!String(dados[k] || '').trim();
+        return '<div class="bruto-campo"><label class="bruto-confirm">' +
+          '<input type="checkbox" data-bruto-confirm="' + i + ':' + k + '"' + (tem ? ' checked' : '') +
+          '> Confirmar <b>' + label + '</b>' + (tem ? '' : ' <span class="hint">(não identificado — escreva e marque se quiser aplicar)</span>') +
+          '</label><textarea id="bruto-' + i + '-' + k + '" rows="2">' +
+          esc(dados[k] || '') + '</textarea></div>';
+      }).join('');
+      const tubos = (dados.tubos || []).length
+        ? '<div class="bruto-campo"><label class="bruto-confirm">' +
+          '<input type="checkbox" data-bruto-confirm-tubos="' + i + '" checked> Confirmar <b>Tubos (' +
+          dados.tubos.length + ')</b></label>' +
+          dados.tubos.map((t, j) =>
+            '<div class="bruto-tubo"><b>' + esc(t.numero) + '</b> — ' + esc(t.situacao) +
+            ((t.itens || []).length ? '<br><span class="hint">' + t.itens.map(it =>
+              esc(it.nome) + (it.valor ? ': ' + esc(it.valor) + (it.unidade ? ' ' + esc(it.unidade) : '') : '') +
+              (it.status ? ' (' + esc(C.labelStatus(it.status)) + ')' : '')).join('; ') + '</span>' : '') +
+            ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado')
+              ? '<label>Motivo/disposição (obrigatório)<input id="bruto-' + i + '-motivo-' + j +
+                '" value="' + esc(t.motivo || '') + '" placeholder="Por que ' +
+                esc(t.situacao.toLowerCase()) + ' e qual a disposição"></label>'
+              : (t.motivo ? '<br><span class="hint">' + esc(t.motivo) + '</span>' : '')) +
+            '</div>').join('') + '</div>'
+        : '';
+      const itens = (bloco.posto && bloco.posto.tipo === 'parametros' && (dados.itensPosto || []).length)
+        ? '<div class="bruto-campo"><label class="bruto-confirm">' +
+          '<input type="checkbox" data-bruto-confirm-itens="' + i + '" checked> Confirmar <b>Parâmetros citados</b></label>' +
+          '<p class="hint">' + dados.itensPosto.map(it => esc(it.nome) +
+            (it.valor ? ': ' + esc(it.valor) + (it.unidade ? ' ' + esc(it.unidade) : '') : '') +
+            (it.status ? ' (' + esc(C.labelStatus(it.status)) + ')' : '')).join('; ') + '</p></div>'
+        : '';
+      return '<div class="bruto-bloco" data-bruto-bloco="' + i + '">' +
+        '<h4>Bloco ' + (i + 1) + ' — ' +
+        esc(bloco.posto ? bloco.posto.planta + ' / ' + bloco.posto.nome : 'posto não identificado') +
+        (bloco.posto && !bloco.posto.noTurno ? ' <span class="hint">(será adicionado ao turno ao aplicar)</span>' : '') +
+        '</h4>' +
+        '<label>Posto de destino<select data-bruto-destino="' + i + '">' + opcoesDestino + '</select></label>' +
+        entendido + faltando + campos + tubos + itens +
+        '<div class="row"><button type="button" class="act" data-aplicar-bloco="' + i +
+        '">Aplicar confirmados neste posto</button></div></div>';
+    }).join('');
+    revisao = '<div id="brutos-revisao"><h3>Revisão guiada — confira antes de aplicar</h3>' +
+      '<p class="hint">Nada foi aplicado ainda. Cada bloco mostra o que foi <b>entendido</b> e o que <b>faltou</b>. ' +
+      'Edite o que precisar, desmarque o que não quer e aplique bloco a bloco. ' +
+      'Bloco incompleto (⛔) não aplica até completar. O que já está no report não é apagado nem duplicado.</p>' +
+      blocosHtml + '</div>';
   }
-  return '<div class="card brutos"><h2>Começar pelas anotações brutas</h2>' +
-    '<p class="hint">Anotações do <b>posto atual</b> (' + esc(nomePostoDraft(draft)) + '). Cole aqui suas anotações do jeito que você escreveu. O DPV separa <b>no próprio aparelho, sem IA externa</b>: ' +
-    'números de tubo com situação, resumo, descrição para o UIM, impactos, ocorrências, paradas, segurança e pendências. ' +
-    'Dica: rótulos como “Parada:”, “Segurança:”, “Pendência:” ajudam a separar certinho.</p>' +
-    '<label>Anotações brutas<textarea id="brutos-texto" rows="6" placeholder="Ex.: 26 4 0001 liberado. 26 4 0002 etiquetas não conforme. Parada de 40 min na extrusora. Pendência: aguardando retorno da qualidade.">' +
+  return '<div class="card brutos"><h2>Anotações brutas do turno</h2>' +
+    '<p class="hint">Cole suas anotações do jeito que escreveu — de um posto ou de <b>vários postos do turno</b>. ' +
+    'Para separar por posto, coloque o título de cada posto numa linha própria, ex.: <b>Saída de Fábrica:</b> e depois as anotações dele; ' +
+    'sem título, vale o posto atual (' + esc(nomePostoDraft(draft)) + '). O DPV separa <b>no próprio aparelho, sem IA externa</b>, ' +
+    'por posto e por campo (tubos, valores do checklist, resumo, descrição, impactos, ocorrências, paradas, segurança e pendências), ' +
+    'mostra o que entendeu e o que faltou, e <b>só aplica o que você confirmar</b>. ' +
+    'Rótulos como “Parada:”, “Segurança:”, “Pendência:” ajudam a separar certinho.</p>' +
+    '<label>Anotações brutas<textarea id="brutos-texto" rows="7" placeholder="Saída de Fábrica:&#10;26 4 0001 liberado, luminosidade 800 lux conforme&#10;Pendência: aguardando retorno da qualidade&#10;&#10;Extrusora:&#10;Parada: 40 min manutenção">' +
     esc(draft.dadosBrutos || '') + '</textarea></label>' +
-    '<div class="row"><button type="button" class="act" id="brutos-analisar">Separar anotações</button></div>' + revisao + '</div>';
+    '<div class="row"><button type="button" class="act" id="brutos-analisar">Separar e revisar</button></div>' +
+    revisao + '</div>';
 }
-/* Preserva edições feitas nos textareas da revisão ao re-renderizar. */
-function capturarRevisaoBruta() {
-  if (!rawReview) return;
-  CAMPOS_BRUTOS.forEach(([k]) => {
-    const ta = $('#bruto-' + k);
-    if (ta) rawReview[k] = ta.value;
+function capturarBlocoBruto(i) {
+  const bloco = rawReview && rawReview.blocos[i];
+  if (!bloco) return null;
+  const campos = [];
+  C.CAMPOS_BRUTOS_GUIADOS.forEach(([k]) => {
+    const ta = $('#bruto-' + i + '-' + k);
+    if (ta) bloco.dados[k] = ta.value;
+    const cb = document.querySelector('[data-bruto-confirm="' + i + ':' + k + '"]');
+    if (cb && cb.checked && String(bloco.dados[k] || '').trim()) campos.push(k);
   });
+  (bloco.dados.tubos || []).forEach((t, j) => {
+    const inp = $('#bruto-' + i + '-motivo-' + j);
+    if (inp) t.motivo = inp.value.trim();
+  });
+  const cbTubos = document.querySelector('[data-bruto-confirm-tubos="' + i + '"]');
+  const cbItens = document.querySelector('[data-bruto-confirm-itens="' + i + '"]');
+  return { campos, tubos: !!(cbTubos && cbTubos.checked),
+    itens: !!(cbItens && cbItens.checked) };
 }
-/* Fecha a revisão inteira quando todas as partes foram aplicadas. */
-function fecharRevisaoSeCompleta() {
-  if (!rawReview) return false;
-  const aplicados = rawReview.aplicados || {};
-  const pendentes = CAMPOS_BRUTOS.some(([k]) =>
-    String(rawReview[k] || '').trim() && !aplicados[k]) ||
-    !!((rawReview.tubos || []).length && !aplicados.tubos);
-  if (pendentes) return false;
-  rawReview = null;
-  return true;
+function alvoBlocoBruto(bloco) {
+  const p = bloco.posto;
+  let alvo = turnoDraft.postos.find(x => x.areaId === p.areaId &&
+    x.plantaId === p.plantaId && x.postoId === p.postoId);
+  let adicionado = false;
+  if (!alvo) {
+    alvo = novoDraft();
+    alvo.areaId = p.areaId; alvo.plantaId = p.plantaId; alvo.postoId = p.postoId;
+    alvo.shiftLeader = draft.shiftLeader || '';
+    prepararPostoDraft(alvo, C.comumDoTurno(turnoDraft));
+    turnoDraft.postos.push(alvo);
+    adicionado = true;
+  }
+  return { alvo, adicionado };
 }
-function aposAplicarBruto(msg) {
-  const fechou = fecharRevisaoSeCompleta();
+function aplicarBlocoBruto(i) {
+  if (!rawReview || !rawReview.blocos[i]) return;
+  const bloco = rawReview.blocos[i];
+  if (bloco.aplicado) return toast('Este bloco já foi aplicado.');
+  const selecao = capturarBlocoBruto(i);
+  const erros = C.validarBlocoBruto(bloco, selecao);
+  if (erros.length) return toast('Não aplicado: ' + erros.join(' '));
+  const { alvo, adicionado } = alvoBlocoBruto(bloco);
+  selecao.campos.forEach(k => {
+    const novo = String(bloco.dados[k] || '').trim();
+    const atual = String(alvo[k] || '').trim();
+    const linhas = atual ? atual.split('\n') : [];
+    novo.split('\n').forEach(l => { if (l.trim() && !linhas.includes(l)) linhas.push(l); });
+    alvo[k] = linhas.join('\n');
+  });
+  let tubosAdd = 0, tubosAtualizados = 0;
+  if (selecao.tubos) {
+    const st = (() => { const ar = db.estrutura.find(a => a.id === alvo.areaId);
+      const pl = ar && (ar.plantas || []).find(x => x.id === alvo.plantaId);
+      return pl && (pl.postos || []).find(x => x.id === alvo.postoId); })();
+    (bloco.dados.tubos || []).forEach(t => {
+      const aplicarItens = checklist => (t.itens || []).forEach(it => {
+        const item = checklist.find(c => C.nomeItemAtual(c.nome) === it.nome);
+        if (!item) return;
+        if (it.valor) item.valor = it.valor;
+        if (it.medicoes && it.medicoes.length > 1) item.medicoes = it.medicoes.slice();
+        if (it.unidade) item.unidade = it.unidade;
+        if (it.status) item.status = it.status;
+      });
+      const existente = alvo.tubos.find(x => x.numero === t.numero);
+      if (existente) {
+        existente.checklist = existente.checklist || [];
+        aplicarItens(existente.checklist);
+        (t.itensNok || []).forEach(nome => {
+          const item = existente.checklist.find(c => C.nomeItemAtual(c.nome) === nome);
+          if (item && !item.status) item.status = 'nao_conforme';
+        });
+        existente.checklist = C.aplicarCalculosChecklist(existente.checklist);
+        if (!existente.motivo && t.motivo) existente.motivo = t.motivo;
+        tubosAtualizados++;
+      } else {
+        const checklist = (st ? st.itens : []).map(it => ({ nome: C.nomeItemAtual(it.nome),
+          unidade: it.unidade, ...C.faixaFields(it),
+          status: (t.itensNok || []).includes(it.nome) ||
+            (t.itensNok || []).includes(C.nomeItemAtual(it.nome)) ? 'nao_conforme' : '',
+          valor: '' }));
+        aplicarItens(checklist);
+        alvo.tubos.push({ numero: t.numero, situacao: t.situacao,
+          motivo: t.motivo || '', checklist: C.aplicarCalculosChecklist(checklist) });
+        tubosAdd++;
+      }
+    });
+  }
+  if (selecao.itens) {
+    alvo.parametros = alvo.parametros || [];
+    (bloco.dados.itensPosto || []).forEach(it => {
+      let item = alvo.parametros.find(c => C.nomeItemAtual(c.nome) === it.nome);
+      if (!item) { item = { nome: it.nome, unidade: it.unidade || '', valor: '', status: '' };
+        alvo.parametros.push(item); }
+      if (it.valor) item.valor = it.valor;
+      if (it.medicoes && it.medicoes.length > 1) item.medicoes = it.medicoes.slice();
+      if (it.status) item.status = it.status;
+    });
+    alvo.parametros = C.aplicarCalculosChecklist(alvo.parametros);
+  }
+  alvo.secoesConcluidas = alvo.secoesConcluidas || {};
+  delete alvo.secoesConcluidas.resumo; delete alvo.secoesConcluidas.tubos;
+  bloco.aplicado = true;
+  const fechou = rawReview.blocos.every(b => b.aplicado);
+  if (fechou) rawReview = null;
   refresh();
-  if (!fechou && rawReview) {
-    const rev = $('#brutos-revisao');
-    if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-  toast(fechou ? msg + ' Revisão concluída.' : msg);
-}
-function aplicarBruto(campo) {
-  if (!rawReview) return;
-  rawReview.aplicados = rawReview.aplicados || {};
-  if (rawReview.aplicados[campo]) return toast('Esta parte já foi aplicada.');
-  capturarRevisaoBruta();
-  const novo = String(rawReview[campo] || '').trim();
-  if (!novo) return toast('Nada para aplicar nesta parte.');
-  const atual = String(draft[campo] || '').trim();
-  if (atual && atual.includes(novo)) {
-    rawReview.aplicados[campo] = true; /* já estava lá: fecha sem duplicar */
-    tocarSecao('resumo');
-    return aposAplicarBruto('Conteúdo já estava na seção, sem duplicar.');
-  }
-  if (atual && !confirm('Esta seção já tem conteúdo. Aplicar acrescentando ao final, sem apagar o que já está lá?')) return;
-  draft[campo] = atual ? atual + '\n' + novo : novo;
-  rawReview.aplicados[campo] = true;
-  tocarSecao('resumo');
-  aposAplicarBruto('Aplicado.');
-}
-function aplicarBrutosTubos() {
-  if (!rawReview || !rawReview.tubos.length) return;
-  rawReview.aplicados = rawReview.aplicados || {};
-  if (rawReview.aplicados.tubos) return toast('Tubos já foram aplicados.');
-  capturarRevisaoBruta();
-  const st = posto(); if (!st) return toast('Selecione o posto primeiro.');
-  let add = 0, pulados = [];
-  rawReview.tubos.forEach(t => {
-    if (draft.tubos.some(x => x.numero === t.numero)) { pulados.push(t.numero); return; }
-    draft.tubos.push({ numero: t.numero, situacao: t.situacao, motivo: t.motivo || '',
-      checklist: C.aplicarCalculosChecklist(st.itens.map(it => ({ nome: C.nomeItemAtual(it.nome), unidade: it.unidade,
-        ...C.faixaFields(it),
-        status: t.itensNok.includes(it.nome) || t.itensNok.includes(C.nomeItemAtual(it.nome)) ? 'nao_conforme' : '', valor: '' }))) });
-    add++;
-  });
-  rawReview.aplicados.tubos = true;
-  tocarSecao('tubos');
-  aposAplicarBruto(add + ' tubo(s) aplicado(s)' +
-    (pulados.length ? '; já estavam no report: ' + pulados.join(', ') : '') + '.');
+  if (!fechou) { const rev = $('#brutos-revisao');
+    if (rev && rev.scrollIntoView) rev.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  toast('Aplicado em ' + bloco.posto.planta + ' / ' + bloco.posto.nome +
+    (adicionado ? ' (posto adicionado ao turno)' : '') +
+    (tubosAdd ? ' · ' + tubosAdd + ' tubo(s) novo(s)' : '') +
+    (tubosAtualizados ? ' · ' + tubosAtualizados + ' tubo(s) atualizado(s)' : '') +
+    (fechou ? '. Revisão concluída.' : '.'));
 }
 /* ---------- Não conformidades (estrutura do DPV HTML, sem Nº UIM) ---------- */
 let ncNovoTubo = { numero: '', localizacao_pql: '' };
@@ -3031,6 +3223,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v48</b> — Matéria-prima com hora de início do lote e troca de lote com hora durante o turno: linha do tempo do lote inicial ao atual, com rastreabilidade no relatório/PDF, e-mail, WhatsApp, CSV e Consulta.</li>' +
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
+    '<li><b>28/12/2026 · v51</b> — Anotações brutas guiadas: separa por posto e por campo, mostra o que entendeu e o que faltou, e só aplica o confirmado (bloco incompleto não aplica). Saída final redesenhada em “Finalizar report”, com três escolhas grandes — enviar report do turno, enviar só este posto ou salvar e fechar — e prévia simples do que vai sair antes do PDF/copiar.</li>' +
     '<li><b>28/12/2026 · v47</b> — Inspetores e instrumentos do posto em tabelas claras no relatório: inspetor com nome e matrícula; instrumento com nome, código, validade da calibração e status.</li>' +
     '<li><b>28/12/2026 · v46</b> — Botões do checklist padronizados no celular: Conforme, Não conforme, Pendente e Não aplicável com texto inteiro, sem quebrar palavra, no mesmo tamanho e alinhamento — inclusive no editor do tubo já lançado, igual ao preenchimento.</li>' +
     '<li><b>26/12/2026 · v40</b> — Modo híbrido: cada posto detalhado e seção Geral do turno compilando resumo, ocorrências, pendências, paradas, segurança, impactos, UIM e NCs de todos os postos, editável e com recompilação confirmada.</li>' +

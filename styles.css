@@ -387,3 +387,23 @@ button.chip{min-height:48px;padding:10px 14px;font-size:15px}
 .mp-troca{margin-top:4px}
 
 input[type="datetime-local"],input[type="date"],input[type="time"]{box-sizing:border-box;max-width:100%;min-width:0}
+
+/* v51: Finalizar report (3 escolhas) + revisão guiada dos brutos */
+.final-escolhas{display:grid;grid-template-columns:1fr;gap:10px;margin:12px 0}
+.final-escolha{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;min-height:64px;padding:14px 16px;border:2px solid var(--line);border-radius:14px;background:#fbfcfd;color:var(--azul2);font-size:17px;cursor:pointer}
+.final-escolha span{font-size:14px;color:#4a5a68;font-weight:400}
+.final-escolha.on{border-color:var(--azul2);background:#eaf2f8;box-shadow:inset 0 0 0 1px var(--azul2)}
+.previa-saida{border:1px solid #bcd8c8;border-radius:12px;padding:10px 14px;margin:10px 0;background:#f4faf6}
+.previa-saida h4{margin:0 0 6px;color:var(--azul2)}
+.previa-saida ul{margin:0;padding-left:18px}
+.bruto-bloco{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0;background:#fbfcfd}
+.bruto-bloco h4{margin:0 0 8px;color:var(--azul2)}
+.bruto-faltando{background:#fff7e8;border:1px solid #f0d9a8;border-radius:10px;padding:8px 12px;margin:8px 0}
+.bruto-faltando ul{margin:4px 0;padding-left:18px}
+.bruto-bloqueia{color:#b3261e;font-weight:600}
+.bruto-campo{margin:10px 0}
+.bruto-confirm{display:flex;align-items:center;gap:8px;font-size:15px}
+.bruto-confirm input{width:22px;height:22px;flex:none}
+.bruto-tubo{border-top:1px dashed var(--line);padding:8px 0}
+.bruto-entendido .chip{margin:2px 2px 2px 0}
+.previa-texto-exato{max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}

@@ -1022,7 +1022,7 @@
     opts = opts || {};
     const itensPosto = opts.itens || [];
     const out = { resumo: '', descricao: '', impactos: '', ocorrencias: '', paradas: '',
-      seguranca: '', pendencias: '', tubos: [], naoClassificado: [] };
+      seguranca: '', pendencias: '', tubos: [], itensPosto: [], naoClassificado: [] };
     let resumoRotulado = '';
     const juntar = (campo, frase) => {
       const f = String(frase || '').trim(); if (!f) return;
@@ -1051,11 +1051,13 @@
             /(nao conforme|nok|fora|reprovad|pendente|dano|avaria|problema|falta|sem )/.test(limpa);
         }).map(it => it.nome || it);
         if (itensNok.length && situacao === 'Liberado') situacao = 'Pendente';
-        const motivo = (situacao === 'Reprovado' || situacao === 'Sucateado' || itensNok.length)
+        let motivo = (situacao === 'Reprovado' || situacao === 'Sucateado' || itensNok.length)
           ? frase.replace(/\b\d{2}\s\d\s\d{4,6}\b/g, '').replace(/^[\s\-:;,.]+|[\s\-:;,.]+$/g, '').trim() : '';
+        /* só a palavra da situação não é motivo: bloqueia até escrever na revisão */
+        if (/^(reprovado|sucateado|liberado|pendente|nao conforme|nok)$/i.test(semAcento(motivo))) motivo = '';
         numeros.forEach(numero => {
           if (!out.tubos.some(t => t.numero === numero))
-            out.tubos.push({ numero, situacao, motivo, itensNok });
+            out.tubos.push({ numero, situacao, motivo, itensNok, itens: [] });
         });
         /* fato relevante junto ao tubo não se perde: vai p/ ocorrência/pendência */
         if (frase.length > 45 && RE_PENDENCIA.test(limpa)) juntar('pendencias', frase);
@@ -1123,10 +1125,286 @@
       partes.push(mPpt ? mPpt[1] + ' em análise: ' + encurtar(mPpt[2], 80)
         : mAg ? 'Aguardando ' + encurtar(mAg[1], 90) : encurtar(fato, 130));
     }
+    extrairItensBrutos(texto, itensPosto, out);
     out.resumo = partes.filter(Boolean).join('; ');
     if (out.resumo) out.resumo = out.resumo.charAt(0).toUpperCase() + out.resumo.slice(1) +
       (/[.!?…]$/.test(out.resumo) ? '' : '.');
     return out;
+  }
+  /* ---------- v51: dados brutos guiados ----------
+     O texto colado pode trazer vários postos do turno. Cada bloco é
+     separado pelo título do posto, analisado campo a campo e devolvido
+     com o que foi entendido, o que faltou e o que bloqueia a aplicação.
+     Nada é aplicado sem confirmação do verificador (tela de revisão). */
+  const CAMPOS_BRUTOS_GUIADOS = [['resumo', 'Resumo do posto'],
+    ['descricao', 'Descrição do posto (UIM)'], ['impactos', 'Impactos'],
+    ['ocorrencias', 'Ocorrências'], ['paradas', 'Paradas'],
+    ['seguranca', 'Segurança'], ['pendencias', 'Pendências (passagem de turno)']];
+  /* Valores/status de itens do checklist citados nas anotações:
+     "luminosidade 800 lux conforme", "etiquetas não conforme",
+     "espessura do adesivo 2,1 2,2 …" (12 medições). Liga ao tubo da
+     frase; sem tubo, fica como item do posto (parâmetros). */
+  function extrairItensBrutos(texto, itensPosto, out) {
+    out.itensPosto = out.itensPosto || [];
+    (out.tubos || []).forEach(t => { t.itens = t.itens || []; });
+    const itens = (itensPosto || []).map(it => {
+      const nome = nomeItemAtual(it.nome || it);
+      const sig = semAcento(nome).replace(/\([^)]*\)/g, ' ')
+        .split(/[^a-z0-9]+/).filter(w => w.length > 2 &&
+          !['de', 'do', 'da', 'dos', 'das', 'e'].includes(w));
+      return { nome, unidade: txt(it.unidade), sig, cheio: semAcento(nome) };
+    }).filter(it => it.nome && it.sig.length);
+    if (!itens.length) return out;
+    const UNIDADES = ['lux', 'mm', 'cm', 'm', '%', '°c', 'c', 'bar', 'psi', 'µm', 'um', 'microns', 'kg', 'g', 'v', 'a', 'hz', 'rpm'];
+    frasesBrutas(texto).forEach(frase => {
+      const limpa = semAcento(frase);
+      const numerosTubo = [...frase.matchAll(/\b\d{2}\s\d\s\d{4,6}\b|\b\d{2}\s\d{5,7}\b|\btubo\s+([A-Za-z0-9][A-Za-z0-9\-\/]{2,})/gi)]
+        .map(m => (m[1] || m[0]).replace(/^tubo\s+/i, '').trim());
+      itens.forEach(it => {
+        const citado = limpa.includes(it.cheio) ||
+          (it.sig.length > 1 && it.sig.every(w => new RegExp('\\b' + w).test(limpa))) ||
+          (it.sig.length === 1 && new RegExp('\\b' + it.sig[0] + '\\b').test(limpa));
+        if (!citado) return;
+        const semTubo = frase.replace(/\b\d{2}\s\d\s\d{4,6}\b/g, ' ')
+          .replace(/\b\d{1,2}:\d{2}\b/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' ');
+        const achados = [...semTubo.matchAll(/-?\d+(?:[.,]\d+)?\s*(%|°c|lux|mm|cm|bar|psi|µm|um|microns|kg|rpm|hz)?/gi)]
+          .map(m => ({ valor: m[0].trim().replace(/\s*(%|°c|lux|mm|cm|bar|psi|µm|um|microns|kg|rpm|hz)$/i, '').trim(),
+            unidade: (m[1] || '').toLowerCase() }))
+          .filter(x => x.valor && !/^(19|20)\d{2}$/.test(x.valor));
+        const status = /(nao conforme|nok|reprovad|fora do criterio|fora de especificacao)/.test(limpa) ? 'nao_conforme'
+          : /(nao aplicavel|\bn\/a\b)/.test(limpa) ? 'nao_aplicavel'
+          : /\bpendente\b/.test(limpa) ? 'pendente'
+          : /(conforme|\bok\b|aprovad)/.test(limpa) ? 'conforme' : '';
+        if (!achados.length && !status) return;
+        const registro = { nome: it.nome,
+          valor: achados.length ? achados[0].valor : '',
+          unidade: it.unidade || (achados[0] && UNIDADES.includes(achados[0].unidade) ? achados[0].unidade : ''),
+          status };
+        if (achados.length > 1) registro.medicoes = achados.map(x => x.valor);
+        const destinos = numerosTubo.length
+          ? (out.tubos || []).filter(t => numerosTubo.includes(t.numero))
+          : [];
+        if (destinos.length) destinos.forEach(t => {
+          const i = t.itens.findIndex(x => x.nome === registro.nome);
+          if (i >= 0) t.itens[i] = Object.assign({}, t.itens[i], registro,
+            { valor: registro.valor || t.itens[i].valor, status: registro.status || t.itens[i].status });
+          else t.itens.push(registro);
+          if (registro.status === 'nao_conforme' && !t.itensNok.includes(registro.nome))
+            t.itensNok.push(registro.nome);
+        });
+        else {
+          const i = out.itensPosto.findIndex(x => x.nome === registro.nome);
+          if (i >= 0) out.itensPosto[i] = Object.assign({}, out.itensPosto[i], registro,
+            { valor: registro.valor || out.itensPosto[i].valor,
+              status: registro.status || out.itensPosto[i].status });
+          else out.itensPosto.push(registro);
+        }
+      });
+    });
+    return out;
+  }
+  const ROTULOS_CONHECIDOS_BRUTOS = /^(resumo|resumo do turno|descricao|descricao do posto|uim|descricao uim|impactos?|ocorrencias?|nc|nao conformidade|paradas?|parada de linha|seguranca|seguranca do trabalho|pendencias?|passagem de turno|passagem|posto|atividade|local)\s*[:\-]/i;
+  function tituloPostoBruto(linha, postos) {
+    const limpa = semAcento(String(linha || '').replace(/^[#\-•*\s]+/, '').trim());
+    if (!limpa || limpa.length > 90) return null;
+    const semRotulo = limpa.replace(/^(posto|atividade|local)\s*[:\-]\s*/, '');
+    for (const p of postos || []) {
+      const nome = semAcento(p.nome || p.posto || '');
+      if (nome.length < 3) continue;
+      const combos = [nome,
+        semAcento([p.planta, p.nome || p.posto].filter(Boolean).join(' / ')),
+        semAcento([p.planta, p.nome || p.posto].filter(Boolean).join(' - ')),
+        semAcento([p.area, p.planta, p.nome || p.posto].filter(Boolean).join(' / '))];
+      const casa = combos.some(c => c && (semRotulo === c || semRotulo === c + ':' ||
+        semRotulo.startsWith(c + ':') || semRotulo.startsWith(c + ' -') ||
+        semRotulo.startsWith(c + ' (')));
+      /* título solto (linha curta terminando em :) ou rótulo Posto: */
+      if (casa && (/^(posto|atividade|local)\s*[:\-]/.test(limpa) ||
+          /[:#]\s*$/.test(String(linha).trim()) || semRotulo === nome ||
+          combos.includes(semRotulo)))
+        return p;
+    }
+    return null;
+  }
+  function analisarBlocoBruto(bloco) {
+    const p = bloco.posto, dados = bloco.dados;
+    const entendido = [], faltando = [];
+    CAMPOS_BRUTOS_GUIADOS.forEach(([k, label]) => {
+      if (txt(dados[k])) entendido.push({ campo: k, label, detalhe: txt(dados[k]).split('\n')[0] });
+      else faltando.push({ campo: k, label, bloqueia: false,
+        motivo: 'não identificado nas anotações — preencha na revisão ou deixe desmarcado' });
+    });
+    const tipo = p ? (p.tipo || 'tubos') : 'tubos';
+    if (tipo === 'parametros') {
+      if ((dados.itensPosto || []).length)
+        entendido.push({ campo: 'itens', label: 'Parâmetros citados',
+          detalhe: dados.itensPosto.map(i => i.nome +
+            (i.valor ? ': ' + i.valor + (i.unidade ? ' ' + i.unidade : '') : '') +
+            (i.status ? ' (' + labelStatus(i.status) + ')' : '')).join('; ') });
+      else faltando.push({ campo: 'itens', label: 'Parâmetros', bloqueia: false,
+        motivo: 'nenhum parâmetro com valor/status reconhecido' });
+    } else if ((dados.tubos || []).length) {
+      entendido.push({ campo: 'tubos', label: 'Tubos',
+        detalhe: dados.tubos.map(t => t.numero + ' — ' + t.situacao +
+          ((t.itens || []).length ? ' (' + t.itens.map(i => i.nome +
+            (i.valor ? ' ' + i.valor + (i.unidade ? ' ' + i.unidade : '') : '') +
+            (i.status ? ' ' + labelStatus(i.status) : '')).join(', ') + ')' : '')).join('; ') });
+      dados.tubos.forEach(t => {
+        if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !txt(t.motivo))
+          faltando.push({ campo: 'tubos', label: 'Tubo ' + t.numero, bloqueia: true,
+            motivo: t.situacao + ' sem motivo/disposição — escreva o motivo na revisão para poder aplicar os tubos' });
+      });
+    } else faltando.push({ campo: 'tubos', label: 'Tubos', bloqueia: false,
+      motivo: 'nenhum número de tubo reconhecido neste bloco' });
+    if (tipo !== 'parametros' && (dados.itensPosto || []).length)
+      entendido.push({ campo: 'itens', label: 'Itens citados sem tubo',
+        detalhe: dados.itensPosto.map(i => i.nome +
+          (i.valor ? ': ' + i.valor + (i.unidade ? ' ' + i.unidade : '') : '') +
+          (i.status ? ' (' + labelStatus(i.status) + ')' : '')).join('; ') +
+          ' — confira: sem número de tubo, não entram em tubo nenhum' });
+    const citados = new Set([].concat((dados.itensPosto || []).map(i => i.nome),
+      ...(dados.tubos || []).map(t => (t.itens || []).map(i => i.nome))));
+    const semCitacao = ((p && p.itens) || []).map(it => nomeItemAtual(it.nome || it))
+      .filter(nome => nome && !citados.has(nome));
+    if (semCitacao.length) faltando.push({ campo: 'checklist', label: 'Checklist', bloqueia: false,
+      motivo: semCitacao.length + ' item(ns) sem valor/status nas anotações: ' +
+        semCitacao.slice(0, 6).join(', ') + (semCitacao.length > 6 ? '…' : '') });
+    if (!p) faltando.unshift({ campo: 'posto', label: 'Posto de destino', bloqueia: true,
+      motivo: 'não identifiquei de qual posto é este bloco — escolha o destino na revisão' });
+    (bloco.naoClassificado || []).forEach(linha =>
+      faltando.push({ campo: 'naoClassificado', label: 'Não classificado', bloqueia: false,
+        motivo: '“' + linha + '” não entrou em campo nenhum — confira e lance manualmente se precisar' }));
+    bloco.entendido = entendido; bloco.faltando = faltando;
+    bloco.completo = !faltando.some(f => f.bloqueia);
+    return bloco;
+  }
+  /* postos: descritores {areaId, plantaId, postoId, area, planta, nome,
+     tipo, itens, noTurno}. opts.atual = descritor do posto em edição. */
+  function parseRawNotesGuided(texto, postos, opts) {
+    opts = opts || {}; postos = postos || [];
+    const blocos = [];
+    let atual = null;
+    const abrir = (posto, titulo) => {
+      atual = { posto: posto || null, tituloDetectado: titulo || '',
+        linhas: [], naoClassificado: [] };
+      blocos.push(atual);
+    };
+    String(texto || '').split(/\r?\n/).forEach(linhaBruta => {
+      const linha = linhaBruta.trim();
+      if (!linha) return;
+      const destino = tituloPostoBruto(linha, postos);
+      if (destino) {
+        const resto = linha.replace(/^[^:]*:\s*/, '');
+        const soTitulo = semAcento(resto) === semAcento(destino.nome || destino.posto || '') ||
+          !resto || resto === linha;
+        abrir(destino, linha.replace(/[:#\s]+$/, ''));
+        if (!soTitulo && resto && semAcento(resto) !== semAcento(linha)) atual.linhas.push(resto);
+        return;
+      }
+      if (!atual) abrir(opts.atual || null, '');
+      const rotulo = linha.match(/^([A-Za-zÀ-ú][A-Za-zÀ-ú ]{2,28})\s*:\s*(.*)$/);
+      if (rotulo && !ROTULOS_CONHECIDOS_BRUTOS.test(semAcento(linha))) {
+        atual.naoClassificado.push(linha);
+        return;
+      }
+      atual.linhas.push(linha);
+    });
+    const fundidos = [];
+    blocos.filter(b => b.linhas.length || b.naoClassificado.length || b.posto)
+      .forEach(b => {
+        const ant = fundidos[fundidos.length - 1];
+        const mesmaChave = x => x ? [x.areaId, x.plantaId, x.postoId].join('/') : '';
+        if (ant && b.posto && mesmaChave(ant.posto) === mesmaChave(b.posto)) {
+          ant.linhas.push(...b.linhas); ant.naoClassificado.push(...b.naoClassificado);
+        } else fundidos.push(b);
+      });
+    if (!fundidos.length) fundidos.push({ posto: opts.atual || null,
+      tituloDetectado: '', linhas: [], naoClassificado: [] });
+    return fundidos.map(b => {
+      const textoBloco = b.linhas.join('\n');
+      const dados = parseRawNotes(textoBloco, { itens: b.posto ? (b.posto.itens || []) : [],
+        tipo: b.posto ? (b.posto.tipo || 'tubos') : 'tubos',
+        area: b.posto ? b.posto.area : '', planta: b.posto ? b.posto.planta : '',
+        posto: b.posto ? (b.posto.nome || b.posto.posto) : '' });
+      return analisarBlocoBruto({ posto: b.posto, tituloDetectado: b.tituloDetectado,
+        texto: textoBloco, naoClassificado: b.naoClassificado, dados });
+    });
+  }
+  /* Só aplica o confirmado e completo: destino escolhido e, se os tubos
+     foram confirmados, nenhum tubo bloqueado sem motivo. */
+  function validarBlocoBruto(bloco, selecao) {
+    selecao = selecao || {};
+    const erros = [];
+    if (!bloco || !bloco.posto) erros.push('Escolha o posto de destino deste bloco.');
+    const campos = selecao.campos || [];
+    if (!campos.length && !selecao.tubos && !selecao.itens)
+      erros.push('Nada confirmado para aplicar neste bloco.');
+    if (selecao.tubos && bloco && bloco.dados)
+      (bloco.dados.tubos || []).forEach(t => {
+        if ((t.situacao === 'Reprovado' || t.situacao === 'Sucateado') && !txt(t.motivo))
+          erros.push('Tubo ' + t.numero + ' (' + t.situacao + ') sem motivo/disposição.');
+      });
+    return erros;
+  }
+  /* Prévia simples da saída escolhida (Finalizar report): o que vai sair,
+     em linhas curtas, antes de gerar PDF ou copiar a mensagem. */
+  function previaSaida(rs, escopo, indice) {
+    const turno = (rs && !Array.isArray(rs) && ehReportTurno(rs))
+      ? normalizarReportTurno(rs) : null;
+    const lista = escopo === 'posto'
+      ? selecionarPostosSaida(turno || rs, indice == null ? '0' : String(indice))
+      : expandirPostos([turno || rs].filter(Boolean));
+    const base = lista[0] || {};
+    const linhas = [];
+    linhas.push('Data/turno: ' + [base.data ? dataBR(base.data) : '', turnoLabel(base),
+      base.verificador].filter(Boolean).join(' · '));
+    if (base.projeto || base.cliente)
+      linhas.push('Projeto: ' + [base.projeto, base.cliente, base.dimensoes]
+        .filter(Boolean).join(' · '));
+    let totalTubos = 0, totalFotos = 0;
+    lista.forEach((r, i) => {
+      const nome = [r.planta, r.posto].filter(Boolean).join(' / ') || 'Posto sem nome';
+      let detalhe;
+      if (ehParametros(r)) {
+        const preenchidos = parametrosDe(r).filter(paramPreenchido);
+        detalhe = preenchidos.length + ' parâmetro(s) preenchido(s)' +
+          (preenchidos.some(c => c.status === 'nao_conforme')
+            ? ', com não conforme' : '');
+      } else {
+        const tubos = r.tubos || []; totalTubos += tubos.length;
+        const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] =
+          (por[t.situacao || 'Sem situação'] || 0) + 1);
+        detalhe = tubos.length ? tubos.length + ' tubo(s): ' +
+          Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ')
+          : 'nenhum tubo lançado';
+      }
+      totalFotos += (r.fotos || []).length;
+      linhas.push((lista.length > 1 ? 'Posto ' + (i + 1) + ' — ' : '') + nome +
+        ': ' + detalhe + '.');
+      if (txt(r.resumo)) linhas.push('Resumo: ' + txt(r.resumo));
+      linhas.push('Pendências: ' + (txt(r.pendencias) ? txt(r.pendencias).split('\n')[0] : 'sem pendências registradas') +
+        ' · UIM: ' + registroUIMInfo(r).categoria.toLowerCase() +
+        ' · Fotos: ' + (r.fotos || []).length + '.');
+    });
+    if (escopo !== 'posto' && lista.length > 1)
+      linhas.push('Abre com o Geral do turno compilado e depois o detalhe de cada posto.');
+    return { titulo: escopo === 'posto'
+        ? 'Prévia — só este posto (' + ([base.planta, base.posto].filter(Boolean).join(' / ')) + ')'
+        : 'Prévia — report do turno (' + lista.length + ' posto(s)' +
+          (totalTubos ? ', ' + totalTubos + ' tubo(s)' : '') +
+          (totalFotos ? ', ' + totalFotos + ' foto(s)' : '') + ')',
+      linhas, texto: linhas.join('\n'), postos: lista.length, tubos: totalTubos, fotos: totalFotos };
+  }
+  /* Texto exato da prévia = texto exato copiado (WhatsApp/e-mail),
+     gerado do rascunho atual, antes de salvar o report. */
+  function previaTextoExato(rs, escopo, indice, canal, opts) {
+    opts = opts || {};
+    const whatsapp = canal !== 'email';
+    if (escopo === 'posto') {
+      const lista = selecionarPostosSaida(rs, indice == null ? '0' : String(indice));
+      return consolidatedText(lista, whatsapp);
+    }
+    return consolidatedText(rs, whatsapp, { ncs: opts.ncs, geral: true });
   }
   /* ---------- Não conformidade (estrutura do DPV HTML) ----------
      Documento NC-AAAA-NNN para anexar no sistema oficial da fábrica:
@@ -2647,5 +2925,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, parseRawNotes, parseRawNotesGuided, validarBlocoBruto, previaSaida, previaTextoExato, CAMPOS_BRUTOS_GUIADOS, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, gerarDescricaoPosto, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, fmtDataHora, dataHoraValida };
 });
