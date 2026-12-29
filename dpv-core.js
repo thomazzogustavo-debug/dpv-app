@@ -290,8 +290,8 @@
     if (!unidade || valor.toLowerCase().endsWith(unidade.toLowerCase())) return valor;
     return valor + ' ' + unidade;
   }
-  /* v61: valor curto da célula da matriz (a unidade vai na legenda, ao lado
-     do nome do item). Nas 12 medições a célula mostra a média; menor/maior/
+  /* v61/v73: valor curto da célula da matriz (a unidade vai no cabeçalho
+     da coluna, entre parênteses; a célula leva só o número). Nas 12 medições a célula mostra a média; menor/maior/
      média completos ficam na tabela de medições calculadas e no detalhe. */
   function valorMatriz(c) {
     if (!c || ehNaoAplicavel(c)) return '';
@@ -1828,12 +1828,17 @@
       return ehNaoAplicavel(c);
     }));
     const usadas = new Set();
-    /* v61: unidade do item p/ legenda da matriz (célula leva só o valor). */
+    /* v61/v73: unidade do item no cabeçalho da matriz — "FBE (mm)",
+       "FBE+AE (mm)" — em duas linhas (item / unidade); a célula leva só
+       o número, sem unidade na frente nem depois dele. */
     const itens = itensVisiveis.map(nome => {
       const unidades = [...new Set(tubosCalc.flatMap(t => (t.checklist || [])
         .filter(c => txt(c.nome) === nome && !ehNaoAplicavel(c))
         .map(c => txt(c.unidade)).filter(Boolean)))];
-      return { nome, abrev: abrevItem(nome, usadas), unidade: unidades.join(' / ') };
+      const abrev = abrevItem(nome, usadas);
+      const unidade = unidades.join(' / ');
+      return { nome, abrev, unidade,
+        cabecalho: abrev + (unidade ? ' (' + unidade + ')' : '') };
     });
     const grupos = ORDEM_GRUPOS.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))]
       .filter(x => !ORDEM_GRUPOS.includes(x)))

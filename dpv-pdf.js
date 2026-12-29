@@ -166,21 +166,32 @@
       opts = opts || {};
       const headerCor = opts.headerCor || CORES.teal;
       const headerSize = opts.headerSize || 9.5;
+      /* v73: cabeçalho em duas linhas quando há subrótulo (matriz:
+         item / (unidade)) — a faixa do cabeçalho cresce p/ caber. */
+      const headerH = colunas.some(c => c.subrotulo) ? 34 : 23;
       const desenhaHeader = () => {
-        ensure(24);
+        ensure(headerH + 1);
         let x = MX;
-        op({ t:'rect', x:MX, y, w:CW, h:23, fill:headerCor });
+        op({ t:'rect', x:MX, y, w:CW, h:headerH, fill:headerCor });
         colunas.forEach(c => {
           /* v62: cabeçalho encolhe p/ caber na coluna (FBE+AE/CHANF sem
              sobrepor o vizinho), nunca estoura a célula. */
           let hs = headerSize;
           while (hs > 6 && measure(c.rotulo, 'bold', hs) > c.w - 5) hs -= .2;
           const tw = measure(c.rotulo, 'bold', hs);
-          texto(c.rotulo, c.centro ? x + (c.w - tw) / 2 : x + 7, y + (23 - hs) / 2 - 1,
+          const yRotulo = c.subrotulo ? y + 5 : y + (headerH - hs) / 2 - 1;
+          texto(c.rotulo, c.centro ? x + (c.w - tw) / 2 : x + 7, yRotulo,
             'bold', hs, CORES.branco);
+          if (c.subrotulo) {
+            let ss = 7.4;
+            while (ss > 5.6 && measure(c.subrotulo, 'bold', ss) > c.w - 4) ss -= .2;
+            const sw = measure(c.subrotulo, 'bold', ss);
+            texto(c.subrotulo, c.centro ? x + (c.w - sw) / 2 : x + 7,
+              y + 5 + hs + 2.5, 'bold', ss, CORES.branco);
+          }
           x += c.w;
         });
-        y += 23;
+        y += headerH;
       };
       desenhaHeader();
       let zebra = 0;
@@ -206,7 +217,7 @@
         const celulas = linha.celulas.map((cel, ci) => {
           const c = colunas[ci];
           /* v63 (opção B): célula da matriz = ícone pequeno + valor ao lado,
-             na mesma linha (unidade na legenda), sem empilhar. A fonte do
+             na mesma linha (unidade no cabeçalho da coluna), sem empilhar. A fonte do
              valor encolhe só o necessário p/ o conjunto caber na coluna. */
           if (cel && typeof cel === 'object' && (cel.icone || cel.valorMatriz)) {
             const valor = cel.valorMatriz || '';
@@ -456,7 +467,7 @@
           });
           let ly = y + 32;
           linhasLeg.forEach(l => { texto(l, MX + 14, ly, 'regular', 9, CORES.cinza); ly += 12; });
-          texto('Valor lançado aparece ao lado do ícone, na unidade da legenda.',
+          texto('Valor lançado aparece ao lado do ícone; a unidade vai no cabeçalho da coluna.',
             MX + 14, ly + 2, 'bold', 9, CORES.teal);
           texto('PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.',
             MX + 14, ly + 15, 'bold', 9, CORES.marrom);
@@ -478,7 +489,8 @@
             }));
           });
           tabela([{ rotulo:'TUBO', w:wTubo }].concat(
-            v.itens.map(i => ({ rotulo:i.abrev, w:wItem, centro:true }))),
+            v.itens.map(i => ({ rotulo:i.abrev, w:wItem, centro:true,
+              subrotulo: i.unidade ? '(' + i.unidade + ')' : '' }))),
             linhasMatriz, { headerCor: CORES.teal, headerSize: 8.2 });
         }
         if (v.tipo === 'parametros' && v.parametros && v.parametros.length) {

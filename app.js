@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v72 · 29/12/2026';
+const APP_VERSION = 'v73 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -733,11 +733,13 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
         '<span class="flash-traco-na" title="Não aplicável">—</span><b>Não aplicável</b></div>' +
         '<p>' + v.itens.map(i => esc(i.abrev) + ' = ' + esc(i.nome) +
           (i.unidade ? ' (' + esc(i.unidade) + ')' : '')).join(' · ') + '</p>' +
-        '<p class="flash-nota-teal">Valor lançado aparece ao lado do ícone, na unidade da legenda.</p>' +
+        '<p class="flash-nota-teal">Valor lançado aparece ao lado do ícone; a unidade vai no cabeçalho da coluna.</p>' +
         '<p class="flash-nota-marrom">PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.</p>' +
         '<p class="flash-nota-cinza">NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.</p></div>' +
         '<table class="flash-tabela flash-matriz"><thead><tr><th>TUBO</th>' +
-        v.itens.map(i => '<th title="' + esc(i.nome) + '">' + esc(i.abrev) + '</th>').join('') +
+        v.itens.map(i => '<th title="' + esc(i.nome + (i.unidade ? ' (' + i.unidade + ')' : '')) + '">' +
+          esc(i.abrev) + (i.unidade
+            ? '<span class="flash-matriz-unidade">(' + esc(i.unidade) + ')</span>' : '') + '</th>').join('') +
         '</tr></thead><tbody>' +
         v.grupos.map(g => '<tr class="flash-grupo"><td colspan="' + (v.itens.length + 1) +
           '" style="border-left-color:' + TOM_CSS[g.cor] + ';color:' + TOM_CSS[g.cor] + '">' +
@@ -3253,6 +3255,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v73</b> — Unidade de medida no cabeçalho da matriz de verificações, entre parênteses e em duas linhas (item / unidade): FBE (mm), FBE+AE (mm), LUM (lux), na prévia e no PDF. A célula continua só com o número, sem unidade na frente dele.</li>' +
     '<li><b>29/12/2026 · v72</b> — Unidade de medida editada numa inspeção fica salva no checklist daquele posto: vale para o próximo tubo, parâmetros e próximos reports, sem mexer em outro posto nem em reports antigos. Nas tabelas de verificações/valores, a unidade vai entre parênteses após o nome da inspeção.</li>' +
     '<li><b>29/12/2026 · v71</b> — Chips dos recentes otimizados para a tela do celular: quebram para a linha de baixo, um embaixo do outro quando necessário, sem rolagem lateral da página.</li>' +
     '<li><b>29/12/2026 · v70</b> — Chips dos recentes acima do campo em todos os temas: um toque preenche o item e os campos ligados, sem abrir teclado nem lista; se não for nenhum dos recentes, digita um novo no campo.</li>' +
