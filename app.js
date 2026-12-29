@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v82 · 29/12/2026';
+const APP_VERSION = 'v83 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -923,6 +923,7 @@ function secaoFinalHtml() {
       previaSaidaHtml('turno') +
       '<div class="final-acoes">' +
       '<button class="alt" id="btn-pdf">PDF do turno</button>' +
+      '<button class="ghost" id="btn-pdf-abrir">Abrir PDF em outra aba</button>' +
       '<button class="ghost" id="btn-email">Copiar e-mail do turno</button>' +
       '<button class="ghost" id="btn-whats">Copiar WhatsApp do turno</button></div></div>';
   } else if (finalEscolha === 'posto') {
@@ -932,6 +933,7 @@ function secaoFinalHtml() {
       '<div id="previa-posto">' + previaSaidaHtml('posto', finalPostoIndice) + '</div>' +
       '<div class="final-acoes">' +
       '<button class="alt" id="btn-pdf-individual">PDF individual</button>' +
+      '<button class="ghost" id="btn-pdf-individual-abrir">Abrir PDF em outra aba</button>' +
       '<button class="ghost" id="btn-email-individual">Copiar e-mail individual</button>' +
       '<button class="ghost" id="btn-whats-individual">Copiar WhatsApp individual</button></div></div>';
   } else if (finalEscolha === 'salvar') {
@@ -2238,9 +2240,11 @@ function bindMontar() {
     copiar(C.consolidatedText(t, true, { ncs: ncsDoTurno(t), geral: true }),
       'WhatsApp do turno (Geral + todos os postos) copiado.'); });
   on('#btn-pdf', 'click', () => imprimir(turnoDoDraft(), 'turno'));
+  on('#btn-pdf-abrir', 'click', () => imprimir(turnoDoDraft(), 'turno', 'abrir'));
   on('#btn-email-individual', 'click', () => copiarEmail(reportsConsolidados(postoIndividualSelecionado())));
   on('#btn-whats-individual', 'click', () => copiar(C.consolidatedText(reportsConsolidados(postoIndividualSelecionado()), true), 'WhatsApp individual do posto copiado.'));
   on('#btn-pdf-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), 'individual'));
+  on('#btn-pdf-individual-abrir', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), 'individual', 'abrir'));
   document.querySelectorAll('[data-trocar-posto]').forEach(b =>
     b.addEventListener('click', () => trocarPostoTurno(+b.dataset.trocarPosto)));
   on('#add-posto-turno', 'click', () => adicionarPostoTurno(false));
@@ -2342,11 +2346,63 @@ function fotoParaJpeg(src) {
     img.src = src;
   });
 }
-async function imprimir(rs, escopo) {
+/* v83: no desktop, abrir o PDF em outra aba do navegador (conferir,
+   baixar e anexar no e-mail) sem passar pela tela de compartilhar do
+   Windows — que pode cair num Outlook sem permissão p/ a conta. A aba é
+   aberta já no clique (antes de gerar) p/ o navegador não bloquear popup;
+   no celular, o botão PDF normal continua compartilhando. */
+function abrirAbaPdf() {
+  const janela = window.open('', '_blank');
+  if (janela) {
+    try {
+      janela.document.title = 'Gerando PDF do DPV…';
+      janela.document.body.innerHTML =
+        '<p style="font-family:sans-serif;padding:24px">Gerando o PDF do DPV…</p>';
+    } catch (e) { /* aba segue p/ o PDF mesmo sem a mensagem */ }
+  }
+  return janela;
+}
+function entregarPdf(blob, nome, titulo, janela) {
+  const arquivo = new File([blob], nome, { type: 'application/pdf' });
+  if (janela !== undefined) { /* modo abrir em outra aba */
+    const url = URL.createObjectURL(arquivo);
+    if (janela && !janela.closed) {
+      janela.location.href = url;
+      try { janela.focus(); } catch (e) {}
+      setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+      toast('PDF aberto em outra aba — baixe por lá e anexe no e-mail.');
+      return Promise.resolve(true);
+    }
+    /* popup bloqueado: baixa direto, que também resolve p/ anexar */
+    const a = document.createElement('a');
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Aba bloqueada pelo navegador — PDF baixado: ' + nome);
+    return Promise.resolve(true);
+  }
+  const baixar = () => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('PDF gerado: ' + nome);
+    return true;
+  };
+  if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+    return navigator.share({ files: [arquivo], title: titulo })
+      .then(() => { toast('PDF pronto para compartilhar.'); return true; })
+      .catch(e => (e && e.name === 'AbortError') ? true : baixar());
+  }
+  return Promise.resolve(baixar());
+}
+async function imprimir(rs, escopo, modo) {
   const completo = true; /* v58: sem PDF leve — PDF sempre completo, com fotos */
   const turnoObj = (rs && !Array.isArray(rs) && C.ehReportTurno(rs)) ? rs : null;
   const lista = C.expandirPostos((Array.isArray(rs) ? rs : [rs]).filter(Boolean));
   if (!lista.length) return;
+  const janela = modo === 'abrir' ? abrirAbaPdf() : undefined;
   try {
     if (!window.DPVPdf) throw new Error('gerador de PDF indisponível');
     const preparados = [];
@@ -2369,21 +2425,11 @@ async function imprimir(rs, escopo) {
       (escopo === 'individual' ? 'individual-' + C.slug(lista[0].posto || 'posto')
         : 'turno-todos-os-postos') +
       '.pdf';
-    const arquivo = new File([blob], nome, { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      try {
-        await navigator.share({ files: [arquivo], title: escopo === 'individual' ? 'Flash Report individual — ' + (lista[0].posto || 'posto') : 'Flash Report do turno — todos os postos' });
-        toast('PDF pronto para compartilhar.');
-        return;
-      } catch (e) { if (e && e.name === 'AbortError') return; }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = nome;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast('PDF gerado: ' + nome);
+    await entregarPdf(blob, nome,
+      escopo === 'individual' ? 'Flash Report individual — ' + (lista[0].posto || 'posto')
+        : 'Flash Report do turno — todos os postos', janela);
   } catch (e) {
+    if (janela && !janela.closed) janela.close();
     /* reserva: impressão do navegador com a mesma folha do relatório */
     const contadorSecoes = { n: 1 };
     $('#printArea').innerHTML = (escopo === 'turno' && turnoObj)
@@ -2542,6 +2588,7 @@ function renderNC() {
       '<div id="nc-erros"></div><div class="row">' +
       '<button class="act" id="nc-salvar">Salvar NC</button>' +
       '<button class="alt" id="nc-pdf">Baixar PDF</button>' +
+      '<button class="ghost" id="nc-pdf-abrir">Abrir PDF em outra aba</button>' +
       '<button class="ghost" id="nc-copiar">Copiar resumo</button>' +
       '<button class="ghost" id="nc-whats">Copiar p/ WhatsApp</button></div>' +
       '<h3>Prévia do resumo</h3><pre class="email" id="nc-previa">' +
@@ -2570,6 +2617,7 @@ function renderNC() {
         '<button class="ghost" data-nc-copiar="' + nc.id + '">Copiar resumo</button>' +
         '<button class="ghost" data-nc-whats="' + nc.id + '">Copiar p/ WhatsApp</button>' +
         '<button class="ghost" data-nc-pdf="' + nc.id + '">Baixar PDF</button>' +
+        '<button class="ghost" data-nc-pdf-abrir="' + nc.id + '">Abrir PDF em outra aba</button>' +
         '<button class="danger" data-nc-del="' + nc.id + '">excluir</button></div></details>';
     }).join('') || '<p class="hint">Nenhuma NC salva ainda.</p>') + '</div>';
   el.innerHTML = form + lista;
@@ -2585,6 +2633,8 @@ function renderNC() {
     copiar(C.ncText(achar(b.dataset.ncWhats), true), 'NC copiada para o WhatsApp.'));
   el.querySelectorAll('[data-nc-pdf]').forEach(b => b.onclick = () =>
     imprimirNC(achar(b.dataset.ncPdf)));
+  el.querySelectorAll('[data-nc-pdf-abrir]').forEach(b => b.onclick = () =>
+    imprimirNC(achar(b.dataset.ncPdfAbrir), 'abrir'));
   el.querySelectorAll('[data-nc-del]').forEach(b => b.onclick = () => {
     if (confirm('Mover esta NC para a lixeira? Dá para restaurar depois no Histórico.')) {
       C.moverParaLixeira(db, 'nc', b.dataset.ncDel);
@@ -2702,6 +2752,8 @@ function bindNC() {
     copiar(C.ncText(ncDraft, true), 'NC copiada para o WhatsApp.');
   };
   $('#nc-pdf').onclick = () => { garantirNumeroNC(); imprimirNC(ncDraft); renderNC(); };
+  const ncPdfAbrir = $('#nc-pdf-abrir');
+  if (ncPdfAbrir) ncPdfAbrir.onclick = () => { garantirNumeroNC(); imprimirNC(ncDraft, 'abrir'); renderNC(); };
 }
 function adicionarFotosNC(arquivos) {
   const lista = [...arquivos];
@@ -2729,10 +2781,11 @@ function adicionarFotosNC(arquivos) {
   });
 }
 /* PDF da NC no padrão flash report, gerado no aparelho (sem URL/data do navegador). */
-async function imprimirNC(nc0) {
+async function imprimirNC(nc0, modo) {
   let nc = C.ensureNumeroNC(nc0, db.ncs || []);
   if (!nc.id) nc.id = uid();
   if (ncDraft && ncDraft.id === nc.id) { ncDraft = nc; persistNcDraft(); }
+  const janela = modo === 'abrir' ? abrirAbaPdf() : undefined;
   try {
     if (!window.DPVPdf) throw new Error('gerador de PDF indisponível');
     const copia = Object.assign({}, nc);
@@ -2742,21 +2795,9 @@ async function imprimirNC(nc0) {
     const bytes = window.DPVPdf.buildPdf([C.ncModel(copia)]);
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const nome = 'nao-conformidade-' + nc.numero + '.pdf';
-    const arquivo = new File([blob], nome, { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      try {
-        await navigator.share({ files: [arquivo], title: 'Não conformidade ' + nc.numero });
-        toast('PDF da NC pronto para compartilhar.');
-        return;
-      } catch (e) { if (e && e.name === 'AbortError') return; }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = nome;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast('PDF gerado: ' + nome);
+    await entregarPdf(blob, nome, 'Não conformidade ' + nc.numero, janela);
   } catch (e) {
+    if (janela && !janela.closed) janela.close();
     $('#printArea').innerHTML = '<h1>Não conformidade ' + esc(nc.numero) + '</h1><pre>' +
       esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map((f, i) =>
         '<figure><img src="' + fotoSrc(f) + '"><figcaption>' +
@@ -2796,12 +2837,14 @@ function reportCard(r0) {
     '<h3>Report do turno — todos os postos</h3>' +
     '<div class="row">' +
     '<button class="ghost" data-saida="pdf-turno">PDF do turno</button>' +
+    '<button class="ghost" data-saida="abrir-pdf-turno">Abrir PDF em outra aba</button>' +
     '<button class="ghost" data-saida="email-turno">Copiar e-mail do turno</button>' +
     '<button class="ghost" data-saida="whats-turno">Copiar WhatsApp do turno</button></div>' +
     '<h3>Report individual por posto</h3>' +
     '<label>Posto do report individual<select class="saida-posto-individual">' + opcoesPosto + '</select></label>' +
     '<div class="row">' +
     '<button class="ghost" data-saida="pdf-individual">PDF individual</button>' +
+    '<button class="ghost" data-saida="abrir-pdf-individual">Abrir PDF em outra aba</button>' +
     '<button class="ghost" data-saida="email-individual">Copiar e-mail individual</button>' +
     '<button class="ghost" data-saida="whats-individual">Copiar WhatsApp individual</button></div></div></details>';
 }
@@ -2814,7 +2857,8 @@ function bindReportCards(el) {
       const individual = b.dataset.saida.endsWith('-individual');
       const lista = C.selecionarPostosSaida(r, individual ? (sel ? sel.value : '0') : 'todos');
       const escopo = individual ? 'individual' : 'turno';
-      if (b.dataset.saida.startsWith('pdf')) imprimir(individual ? lista : r, escopo);
+      if (b.dataset.saida.includes('pdf')) imprimir(individual ? lista : r, escopo,
+        b.dataset.saida.startsWith('abrir-') ? 'abrir' : undefined);
       else if (b.dataset.saida.startsWith('email'))
         copiarEmail(individual ? lista : r, individual ? undefined : { ncs: ncsDoTurno(r), geral: true });
       else copiar(individual ? C.consolidatedText(lista, true)
@@ -3424,6 +3468,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v83</b> — No desktop, botão “Abrir PDF em outra aba” no Finalizar report, no Histórico e na não conformidade: o relatório abre no navegador para conferir, baixar e anexar no e-mail corporativo, sem depender da tela de compartilhar do Windows/Outlook. No celular, o botão PDF continua compartilhando como antes.</li>' +
     '<li><b>29/12/2026 · v82</b> — Em todos os setores e plantas, posto sem inspeções cadastradas (ex.: COFI) não tem matriz, mas os tubos verificados aparecem no relatório/PDF em lista por situação — liberados inclusive — com motivo/disposição quando houver.</li>' +
     '<li><b>29/12/2026 · v81</b> — Tubo repetido identificado e avisado ao lançar, com a situação anterior; a lista marca “repetido” e a mesma situação pede confirmação. Pendente que depois foi Retrabalhado ou Liberado baixa das pendências do Geral, do relatório/PDF, do e-mail/WhatsApp e da Consulta, com aviso no Geral — histórico dos lançamentos preservado; se voltar a Pendente, a pendência reabre.</li>' +
     '<li><b>29/12/2026 · v80</b> — Cor do Retrabalhado unificada no teal do selo: grupo e detalhe da tabela do relatório, prévia, PDF e Consulta e Análise na mesma cor, sem cair no vermelho.</li>' +
