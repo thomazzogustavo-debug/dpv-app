@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v79 · 29/12/2026';
+const APP_VERSION = 'v80 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -796,6 +796,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
       '<th>Disposição / motivo / observação</th></tr></thead><tbody>' +
       v.detalhe.map(d => {
         const cor = d.status === 'Corte de Compressão' ? TOM_CSS.roxo
+          : d.status === 'Retrabalhado' ? TOM_CSS.teal
           : C.ehSituacaoPersonalizada(d.status) ? TOM_CSS.outra
           : /pendente/i.test(d.status) ? TOM_CSS.marrom
           : /não acompanhado/i.test(d.status) ? TOM_CSS.cinza : TOM_CSS.vermelho;
@@ -3342,6 +3343,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v80</b> — Cor do Retrabalhado unificada no teal do selo: grupo e detalhe da tabela do relatório, prévia, PDF e Consulta e Análise na mesma cor, sem cair no vermelho.</li>' +
     '<li><b>29/12/2026 · v79</b> — Nomenclatura da situação do tubo: “Retrabalhado” em todas as telas e saídas (antes “Tubo retrabalhado”). Reports, rascunho, lixeira, vínculos de foto e demais itens salvos com o nome antigo migram automaticamente ao abrir, sem apagar nem duplicar nada.</li>' +
     '<li><b>29/12/2026 · v78</b> — Evidências vinculadas: cada foto escolhe a que se refere — inspeção do checklist, tubo com a situação (inclusive tubo + inspeção pendente/não conforme) ou situação geral, com o par Pendência (antes) × Correção da pendência (depois) e Retrabalhado. Vínculo e legenda saem juntos na legenda da foto; o relatório/PDF separa evidências vinculadas (rastreabilidade) das gerais do posto, e o vínculo também vai no e-mail/WhatsApp e no CSV; fotos antigas continuam valendo.</li>' +
     '<li><b>29/12/2026 · v77</b> — Tubo Não acompanhado também pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Pendente/Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe do relatório/PDF, no e-mail/WhatsApp e no CSV. Chip pronto “Ausência momentânea do posto” preenche o motivo com um toque, editável.</li>' +

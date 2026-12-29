@@ -34,7 +34,7 @@ button.danger{background:#fff;border:1px solid #e3b3c6;color:var(--magenta);bord
 /* v45: selo de situação sempre com fundo escuro e texto branco (contraste alto) */
 .sit{display:inline-block;font-size:12.5px;font-weight:800;line-height:1.35;padding:4px 10px;border-radius:99px;color:#fff;background:#4d5a66;white-space:normal}
 .s-liberado{background:#007000}.s-pendente{background:#9a5b00}.s-reprovado{background:#b00057}.s-sucateado{background:#333}
-.s-nao-acompanhado{background:#4d5a66}.s-corte-compressao{background:#660066}.s-retrabalhado{background:#006666}.s-tubo-retrabalhado{background:#006666}.s-outra{background:#7b341e}
+.s-nao-acompanhado{background:#4d5a66}.s-corte-compressao{background:#660066}.s-retrabalhado{background:#006b6b}.s-tubo-retrabalhado{background:#006b6b}.s-outra{background:#7b341e}
 .tubo-numero{display:grid;grid-template-columns:104px 1fr;gap:10px;margin-bottom:10px}
 .check{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px dashed var(--line)}
 .check-linha{display:flex;align-items:center;gap:6px}

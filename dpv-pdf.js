@@ -570,11 +570,14 @@
             d.tubo, d.item,
             { texto:d.status, bold:true,
               color: d.status === 'Corte de Compressão' ? CORES.roxo
+                : d.status === 'Retrabalhado' ? CORES.teal
                 : !['Liberado','Pendente','Reprovado','Sucateado','Não acompanhado','Retrabalhado'].includes(d.status) && !/conforme|faixa/i.test(d.status) ? '#7b341e'
                 : /pendente/i.test(d.status) ? CORES.marrom
                 : /não acompanhado/i.test(d.status) ? CORES.cinzaAzul : CORES.vermelho },
             { texto:d.disposicao,
-              color: d.status === 'Corte de Compressão' ? CORES.roxo : /pendente/i.test(d.status) ? CORES.marrom
+              color: d.status === 'Corte de Compressão' ? CORES.roxo
+                : d.status === 'Retrabalhado' ? CORES.teal
+                : /pendente/i.test(d.status) ? CORES.marrom
                 : /não acompanhado/i.test(d.status) ? CORES.cinzaAzul : CORES.preto } ] })),
             { headerCor: CORES.navy });
         }
