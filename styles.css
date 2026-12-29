@@ -36,6 +36,10 @@ button.danger{background:#fff;border:1px solid #e3b3c6;color:var(--magenta);bord
 .s-liberado{background:#007000}.s-pendente{background:#9a5b00}.s-reprovado{background:#b00057}.s-sucateado{background:#333}
 .s-nao-acompanhado{background:#4d5a66}.s-corte-compressao{background:#660066}.s-retrabalhado{background:#006b6b}.s-tubo-retrabalhado{background:#006b6b}.s-outra{background:#7b341e}
 .tubo-numero{display:grid;grid-template-columns:104px 1fr;gap:10px;margin-bottom:10px}
+/* v81: aviso de tubo repetido + selo na lista + pendência baixada no Geral */
+.tubo-repetido-aviso{background:#fff7e6;border:1px solid #e0a800;color:#6b4e00;border-radius:10px;padding:10px 12px;margin:0 0 10px;font-size:14px;line-height:1.45}
+.sit-repetido{background:#fff;color:#8a5a00;border:1.5px solid #e0a800}
+.pendencia-baixada{background:#eaf7ea;border:1px solid #bfe3bf;color:#14532d;border-radius:10px;padding:10px 12px;margin:0 0 10px;font-size:14px;line-height:1.45}
 .check{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px dashed var(--line)}
 .check-linha{display:flex;align-items:center;gap:6px}
 .check-titulo{flex:1 1 auto;min-width:0;font-weight:700;font-size:15px;line-height:1.3}

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v80 · 29/12/2026';
+const APP_VERSION = 'v81 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -640,9 +640,16 @@ function campoGeral(k, label) {
 function geralTurnoCard(numero) {
   const geral = geralDoDraft();
   const reg = geral.registroUIM;
+  const baixadas = C.pendenciasResolvidasTubos(tubosDoTurnoDraft());
   return '<div class="card geral-turno"><h2>' + numero + ' · Geral do turno</h2>' +
   '<p class="hint"><b>Preenchido automaticamente</b> com o que foi lançado nos postos — <b>só confira</b>. ' +
   'Você não precisa preencher nada aqui; edite apenas se quiser corrigir alguma frase.</p>' +
+  (baixadas.length
+    ? '<div class="pendencia-baixada">✓ Pendência baixada: ' +
+      baixadas.map(b => 'tubo <b>' + esc(b.numero) + '</b> foi ' +
+        esc(b.situacaoFinal.toLowerCase())).join('; ') +
+      ' — saiu das pendências do Geral; o histórico fica preservado nos postos.</div>'
+    : '') +
   '<div class="grid">' +
   campoGeral('resumo', 'Resumo do turno') + campoGeral('ocorrencias', 'Ocorrências do turno') +
   campoGeral('ncs', 'Não conformidades do turno') +
@@ -1563,9 +1570,27 @@ function atualizarCalculosTuboEdit(ti) {
   });
   persistDraft(); atualizarEstadosSecoes();
 }
+/* v81: todos os tubos lançados no turno (todos os postos), p/ identificar
+   número repetido e a pendência que baixa com Retrabalhado/Liberado. */
+function tubosDoTurnoDraft() {
+  const postos = (turnoDraft && turnoDraft.postos) || [draft];
+  return postos.flatMap(p => (p && p.tubos) || []);
+}
+function atualizarAvisoTuboRepetido() {
+  const box = $('#t-repetido-aviso'); if (!box) return;
+  const numero = C.numeroCompleto(($('#t-prefixo') || {}).value || '',
+    ($('#t-numero') || {}).value || '');
+  const aviso = ($('#t-numero') || {}).value && $('#t-numero').value.trim()
+    ? C.avisoTuboRepetido(numero, tubosDoTurnoDraft(),
+        ($('#t-situacao') || {}).value || '') : '';
+  box.textContent = aviso;
+  box.hidden = !aviso;
+}
 function tubosCard(s) {
   if (!s) return '<p class="hint">Cadastre um posto acima para começar a lançar tubos.</p>';
   const itens = s.itens, bloqueado = tubosBloqueados(), dis = bloqueado ? ' disabled' : '';
+  const repetidosTurno = new Set(C.tubosRepetidos(tubosDoTurnoDraft())
+    .map(h => C.chaveNumeroTubo(h.numero)));
   return '' +
   (bloqueado
     ? '<div class="err tubo-bloqueio" role="alert"><b>Seção concluída — edição bloqueada.</b> ' +
@@ -1575,6 +1600,7 @@ function tubosCard(s) {
   '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
   '<div class="tubo-numero"><label>Prefixo<input id="t-prefixo" placeholder="Ex.: 26 4" value="' + esc(db.prefixoTubo || '') + '"' + dis + '></label>' +
   '<label>Número do tubo<input id="t-numero" placeholder="Ex.: 18276"' + dis + '></label></div>' +
+  '<div class="tubo-repetido-aviso" id="t-repetido-aviso" role="alert" hidden></div>' +
   '<div class="grid">' +
   '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES_OPCOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
   '<label id="t-situacao-outro-wrap" hidden>Outra situação (obrigatório)' +
@@ -1593,6 +1619,8 @@ function tubosCard(s) {
     '<summary><span data-tubo-resumo-numero="' + i + '">' + esc(t.numero) + '</span> ' +
     '<span class="sit ' + classeSituacaoTubo(t.situacao) +
     '" data-tubo-resumo-situacao="' + i + '">' + esc(t.situacao) + '</span>' +
+    (repetidosTurno.has(C.chaveNumeroTubo(t.numero))
+      ? ' <span class="sit sit-repetido" title="Mesmo número lançado mais de uma vez neste turno — histórico preservado">repetido</span>' : '') +
     '<span class="tube-edit-acao">' + (bloqueado ? 'toque para conferir' : 'toque para editar') + '</span></summary>' +
     '<div class="tube-edit-body">' +
     '<div class="grid">' +
@@ -1965,14 +1993,23 @@ function bindMontar() {
     const chave = chaveTuboAberto(+det.dataset.tuboEdit);
     if (det.open) tubosAbertos.add(chave); else tubosAbertos.delete(chave);
   }));
-  document.querySelectorAll('[data-edit-numero]').forEach(inp => inp.addEventListener('input', () => {
-    if (tubosBloqueados()) return;
-    const i = +inp.dataset.editNumero, t = draft.tubos[i]; if (!t) return;
-    t.numero = inp.value;
-    const resumo = document.querySelector('[data-tubo-resumo-numero="' + i + '"]');
-    if (resumo) resumo.textContent = inp.value || '(sem número)';
-    persistDraft(); atualizarEstadosSecoes();
-  }));
+  document.querySelectorAll('[data-edit-numero]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      if (tubosBloqueados()) return;
+      const i = +inp.dataset.editNumero, t = draft.tubos[i]; if (!t) return;
+      t.numero = inp.value;
+      const resumo = document.querySelector('[data-tubo-resumo-numero="' + i + '"]');
+      if (resumo) resumo.textContent = inp.value || '(sem número)';
+      persistDraft(); atualizarEstadosSecoes();
+    });
+    /* v81: editar p/ um número que já existe no turno avisa o repetido. */
+    inp.addEventListener('change', () => {
+      const i = +inp.dataset.editNumero, t = draft.tubos[i]; if (!t) return;
+      const outros = tubosDoTurnoDraft().filter(x => x !== t);
+      const aviso = C.avisoTuboRepetido(t.numero, outros, t.situacao);
+      if (aviso) toast(aviso);
+    });
+  });
   document.querySelectorAll('[data-edit-situacao]').forEach(sel => sel.addEventListener('change', () => {
     if (tubosBloqueados()) return;
     const i = +sel.dataset.editSituacao, t = draft.tubos[i]; if (!t) return;
@@ -2001,6 +2038,13 @@ function bindMontar() {
       if (motivoInp) motivoInp.value = '';
     }
     persistDraft(); atualizarEstadosSecoes();
+    /* v81: virou Retrabalhado/Liberado e havia pendência do mesmo tubo
+       no turno — ela baixa da compilação do Geral. */
+    if (C.SITUACOES_RESOLVEM_PENDENCIA.includes(t.situacao) &&
+        C.pendenciasResolvidasTubos(tubosDoTurnoDraft())
+          .some(b => C.chaveNumeroTubo(b.numero) === C.chaveNumeroTubo(t.numero)))
+      toast('Tubo ' + t.numero + ' ' + t.situacao.toLowerCase() +
+        ' — pendência baixada do Geral, histórico preservado.');
   }));
   document.querySelectorAll('[data-edit-situacao-outro]').forEach(inp => {
     const aplicar = () => {
@@ -2054,8 +2098,10 @@ function bindMontar() {
     if (areaNC) { areaNC.innerHTML = botoesNCTuboHtml(t, ti, false); bindBotoesNCTubo(areaNC); }
     atualizarCalculosTuboEdit(ti);
   }));
-  on('#t-prefixo', 'input', e => { if (tubosBloqueados()) return; db.prefixoTubo = e.target.value; save(); });
+  on('#t-prefixo', 'input', e => { if (tubosBloqueados()) return; db.prefixoTubo = e.target.value; save(); atualizarAvisoTuboRepetido(); });
+  on('#t-numero', 'input', () => atualizarAvisoTuboRepetido());
   on('#t-situacao', 'change', e => {
+    atualizarAvisoTuboRepetido();
     $('#t-motivo-wrap').hidden = !C.situacaoExigeMotivo(e.target.value);
     const presets = $('#t-motivo-presets');
     if (presets) presets.hidden = e.target.value !== 'Não acompanhado';
@@ -2074,6 +2120,16 @@ function bindMontar() {
     if (!situacaoResolvida.ok) return toast(situacaoResolvida.erro);
     const situacao = situacaoResolvida.situacao;
     if (C.situacaoExigeMotivo(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
+    /* v81: tubo repetido é identificado; mesma situação pede confirmação
+       (pode ser duplicado), situação nova entra como histórico. */
+    const avisoRepetido = C.avisoTuboRepetido(numero, tubosDoTurnoDraft(), situacao);
+    const anteriores = tubosDoTurnoDraft().filter(t =>
+      C.chaveNumeroTubo(t.numero) === C.chaveNumeroTubo(numero));
+    const ultimaSituacao = anteriores.length
+      ? C.nomeSituacaoAtual(anteriores[anteriores.length - 1].situacao) : '';
+    if (avisoRepetido && ultimaSituacao === situacao &&
+        !confirm(avisoRepetido + '\n\nAdicionar mesmo assim como novo lançamento?'))
+      return;
     lembrarSituacaoOutro(situacao);
     const s = posto();
     /* v72: garante a unidade digitada no checklist do posto mesmo se o
@@ -2095,7 +2151,15 @@ function bindMontar() {
           ...(qtd ? { qtdMedicoes: qtd, medicoes: Array.from({ length: qtd }, (_, j) =>
             (document.querySelector('[data-medicao="' + i + ':' + j + '"]') || {}).value || '') } : {}) };
       })) });
-    refresh(); toast('Tubo ' + numero + ' adicionado (' + draft.tubos.length + ' no report).');
+    refresh();
+    toast(avisoRepetido && ultimaSituacao === 'Pendente' &&
+      C.SITUACOES_RESOLVEM_PENDENCIA.includes(situacao)
+      ? 'Tubo ' + numero + ' ' + situacao.toLowerCase() +
+        ' — pendência baixada do Geral, histórico preservado.'
+      : avisoRepetido
+        ? 'Tubo ' + numero + ' adicionado de novo (' + situacao +
+          ') — repetido identificado, histórico preservado.'
+        : 'Tubo ' + numero + ' adicionado (' + draft.tubos.length + ' no report).');
   });
   on('#r-resultado', 'change', e => { $('#r-motivo-wrap').hidden = e.target.value !== 'Bloqueado'; });
   on('#r-add', 'click', () => {
@@ -3343,6 +3407,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v81</b> — Tubo repetido identificado e avisado ao lançar, com a situação anterior; a lista marca “repetido” e a mesma situação pede confirmação. Pendente que depois foi Retrabalhado ou Liberado baixa das pendências do Geral, do relatório/PDF, do e-mail/WhatsApp e da Consulta, com aviso no Geral — histórico dos lançamentos preservado; se voltar a Pendente, a pendência reabre.</li>' +
     '<li><b>29/12/2026 · v80</b> — Cor do Retrabalhado unificada no teal do selo: grupo e detalhe da tabela do relatório, prévia, PDF e Consulta e Análise na mesma cor, sem cair no vermelho.</li>' +
     '<li><b>29/12/2026 · v79</b> — Nomenclatura da situação do tubo: “Retrabalhado” em todas as telas e saídas (antes “Tubo retrabalhado”). Reports, rascunho, lixeira, vínculos de foto e demais itens salvos com o nome antigo migram automaticamente ao abrir, sem apagar nem duplicar nada.</li>' +
     '<li><b>29/12/2026 · v78</b> — Evidências vinculadas: cada foto escolhe a que se refere — inspeção do checklist, tubo com a situação (inclusive tubo + inspeção pendente/não conforme) ou situação geral, com o par Pendência (antes) × Correção da pendência (depois) e Retrabalhado. Vínculo e legenda saem juntos na legenda da foto; o relatório/PDF separa evidências vinculadas (rastreabilidade) das gerais do posto, e o vínculo também vai no e-mail/WhatsApp e no CSV; fotos antigas continuam valendo.</li>' +

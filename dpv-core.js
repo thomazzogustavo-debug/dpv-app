@@ -946,6 +946,13 @@
   function summarize(reports) {
     const lista = Array.isArray(reports) ? reports : [];
     const s = { reports: lista.length, turnos: lista.length, postos: 0, tubos: 0, porSituacao: {}, porArea: {}, porPlanta: {}, porUIM: {}, uimRegistrados: 0, pendencias: 0, recebimentos: 0, parametros: 0, porParametro: {}, parametrosNaoConformes: 0, materiasPrimas: 0, trocasLote: 0, lotesMateriaPrima: {} };
+    /* v81: pendência de tubo conta só se continua aberta no turno
+       (mesmo tubo Retrabalhado/Liberado depois baixa a pendência). */
+    lista.forEach(rep => {
+      const tubosTurno = expandirPostos([rep])
+        .flatMap(p => ehParametros(p) ? [] : (p.tubos || []));
+      s.pendencias += tubosPendentesAbertos(tubosTurno).length;
+    });
     expandirPostos(lista).forEach(r => { s.postos++;
       s.porArea[r.area] = (s.porArea[r.area] || 0) + 1;
       s.porPlanta[r.planta] = (s.porPlanta[r.planta] || 0) + 1;
@@ -957,7 +964,7 @@
         s.porParametro[k] = (s.porParametro[k] || 0) + 1;
         if (c.status === 'nao_conforme') s.parametrosNaoConformes++;
         if (c.status === 'pendente') s.pendencias++; });
-      else (r.tubos || []).forEach(t => { s.tubos++; const sit = nomeSituacaoAtual(t.situacao) || 'Sem situação'; s.porSituacao[sit] = (s.porSituacao[sit] || 0) + 1; if (t.situacao === 'Pendente') s.pendencias++; });
+      else (r.tubos || []).forEach(t => { s.tubos++; const sit = nomeSituacaoAtual(t.situacao) || 'Sem situação'; s.porSituacao[sit] = (s.porSituacao[sit] || 0) + 1; });
       s.recebimentos += (r.recebimentos || []).length;
       (sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : []).forEach(m0 => {
         const m = normalizarMateriaPrima(m0); s.materiasPrimas++;
@@ -1284,7 +1291,11 @@
        (só situação e motivo); valores completos ficam no relatório/PDF.
        Parâmetros do posto mantêm os valores, pois são o registro do posto. */
     if (sectionVisible(r, 'resumo')) { sec('Ocorrências', r.ocorrencias);
-    sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
+    sec('Paradas', r.paradas); sec('Segurança', r.seguranca);
+    /* v81: pendência do tubo que terminou Retrabalhado/Liberado não vai
+       no corpo do e-mail/WhatsApp (histórico segue na lista de tubos). */
+    sec('Pendências (passagem de turno)',
+      filtrarPendenciasResolvidas(r.pendencias, r.tubos)); }
     if (sectionVisible(r, 'uim')) {
       const uim = registroUIMInfo(r);
       sec('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
@@ -1332,6 +1343,105 @@
   }
 
   const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  /* ---------- v81: tubo repetido + pendência que baixa ----------
+     O mesmo tubo pode ser lançado de novo no turno (ex.: Pendente e,
+     depois do retrabalho, Retrabalhado). O histórico fica preservado —
+     todos os lançamentos seguem na matriz/detalhe/CSV — mas a situação
+     FINAL do tubo manda nas pendências: se o último lançamento é
+     Retrabalhado ou Liberado, a pendência anterior sai da compilação
+     do Geral (e das pendências do posto). Se voltar a Pendente depois,
+     a pendência reabre. Número repetido é identificado e avisado na
+     tela antes de adicionar, sem travar o lançamento legítimo. */
+  const SITUACOES_RESOLVEM_PENDENCIA = ['Retrabalhado', 'Liberado'];
+  const chaveNumeroTubo = numero => semAcento(numero).trim()
+    .replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ');
+  function historicoTubosPorNumero(tubos) {
+    const mapa = new Map();
+    (tubos || []).forEach(t => {
+      const chave = chaveNumeroTubo(t && t.numero);
+      if (!chave) return;
+      if (!mapa.has(chave)) mapa.set(chave,
+        { chave, numero: txt(t.numero), lancamentos: [] });
+      mapa.get(chave).lancamentos.push(Object.assign({}, t,
+        { situacao: nomeSituacaoAtual(t.situacao) }));
+    });
+    mapa.forEach(h => {
+      h.situacaoFinal = h.lancamentos[h.lancamentos.length - 1].situacao;
+      h.tevePendente = h.lancamentos.some(t => t.situacao === 'Pendente');
+      h.pendenciaResolvida = h.tevePendente &&
+        SITUACOES_RESOLVEM_PENDENCIA.includes(h.situacaoFinal);
+      h.repetido = h.lancamentos.length > 1;
+    });
+    return mapa;
+  }
+  /* Tubos repetidos no turno (mesmo número lançado mais de uma vez). */
+  function tubosRepetidos(tubos) {
+    return [...historicoTubosPorNumero(tubos).values()].filter(h => h.repetido)
+      .map(h => ({ numero: h.numero, situacaoFinal: h.situacaoFinal,
+        situacoes: h.lancamentos.map(t => t.situacao),
+        pendenciaResolvida: h.pendenciaResolvida }));
+  }
+  /* Pendências ainda abertas: último lançamento Pendente, uma por tubo
+     (vale o motivo do lançamento pendente mais recente). */
+  function tubosPendentesAbertos(tubos) {
+    const abertos = [];
+    historicoTubosPorNumero(tubos).forEach(h => {
+      if (h.situacaoFinal !== 'Pendente') return;
+      const ultimo = [...h.lancamentos].reverse()
+        .find(t => t.situacao === 'Pendente');
+      if (ultimo) abertos.push(ultimo);
+    });
+    return abertos;
+  }
+  /* Pendências baixadas: tubo que foi Pendente e terminou Retrabalhado
+     ou Liberado no mesmo turno. */
+  function pendenciasResolvidasTubos(tubos) {
+    return [...historicoTubosPorNumero(tubos).values()]
+      .filter(h => h.pendenciaResolvida)
+      .map(h => ({ numero: h.numero, situacaoFinal: h.situacaoFinal }));
+  }
+  /* Tira do texto de pendências as linhas do tubo cuja pendência baixou
+     (linha que cita o número e fala em pendente/pendência), sem apagar
+     linha que também cita outro tubo ainda pendente. */
+  function filtrarPendenciasResolvidas(texto, tubos) {
+    const resolvidas = pendenciasResolvidasTubos(tubos);
+    if (!resolvidas.length || !txt(texto)) return txt(texto);
+    const abertos = tubosPendentesAbertos(tubos)
+      .map(t => chaveNumeroTubo(t.numero));
+    const linhas = String(texto).split(/\r?\n/).filter(linha => {
+      const l = semAcento(linha);
+      if (!/pendent/.test(l)) return true;
+      const citaResolvido = resolvidas.some(r =>
+        l.includes(chaveNumeroTubo(r.numero)));
+      if (!citaResolvido) return true;
+      return abertos.some(chave => chave && l.includes(chave));
+    });
+    return linhas.join('\n').trim();
+  }
+  /* Aviso de tubo repetido ao lançar: identifica o lançamento anterior
+     e o que acontece com a pendência. Vazio quando o número é novo. */
+  function avisoTuboRepetido(numero, tubos, situacaoNova) {
+    const chave = chaveNumeroTubo(numero);
+    if (!chave) return '';
+    const anteriores = (tubos || []).filter(t =>
+      chaveNumeroTubo(t && t.numero) === chave);
+    if (!anteriores.length) return '';
+    const situacoes = anteriores.map(t => nomeSituacaoAtual(t.situacao));
+    const ultima = situacoes[situacoes.length - 1];
+    const nova = nomeSituacaoAtual(situacaoNova);
+    let aviso = '⚠️ Tubo ' + txt(numero) + ' já lançado neste turno como ' +
+      situacoes.join(' → ') + ' (repetido).';
+    if (ultima === 'Pendente' && SITUACOES_RESOLVEM_PENDENCIA.includes(nova))
+      aviso += ' Ao adicionar como ' + nova + ', a pendência dele sai da ' +
+        'compilação do Geral — o histórico dos lançamentos fica preservado.';
+    else if (nova && nova === ultima)
+      aviso += ' Confira se não é lançamento duplicado; se for uma nova ' +
+        'verificação do mesmo tubo, adicione e o histórico fica preservado.';
+    else
+      aviso += ' Se for uma nova verificação do mesmo tubo, adicione e o ' +
+        'histórico fica preservado.';
+    return aviso;
+  }
   /* Prévia simples da saída escolhida (Finalizar report): o que vai sair,
      em linhas curtas, antes de gerar PDF ou copiar a mensagem. */
   function previaSaida(rs, escopo, indice) {
@@ -1754,7 +1864,9 @@
       /* v76: e-mail enxuto — tubo só com situação e motivo (tubeLine);
          valores das inspeções ficam no relatório/PDF. */
       if (sectionVisible(r, 'resumo')) { linha('Ocorrências', r.ocorrencias);
-        linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
+        linha('Paradas', r.paradas); linha('Segurança', r.seguranca);
+        linha('Pendências (passagem de turno)',
+          filtrarPendenciasResolvidas(r.pendencias, r.tubos)); }
       if (sectionVisible(r, 'uim')) {
         const uim = registroUIMInfo(r);
         linha('Registro no UIM', uim.detalhe.replace(/^Registro no UIM:\s*/i, ''));
@@ -1901,10 +2013,12 @@
     const tubos = vis('tubos') && !ehParametros(r)
       ? (r.tubos || []).map(t => Object.assign({}, t, { situacao: nomeSituacaoAtual(t.situacao) })) : [];
     const recs = vis('tubos') ? (r.recebimentos || []) : [];
-    const pendentesTubos = tubos.filter(t => t.situacao === 'Pendente');
+    /* v81: pendência aberta é a do tubo cuja situação final é Pendente;
+       mesmo tubo Retrabalhado/Liberado depois baixa a pendência. */
+    const pendentesTubos = tubosPendentesAbertos(tubos);
     const comOcorrencia = vis('resumo') && !ehSemRegistro(r.ocorrencias);
     const comPendencia = pendentesTubos.length > 0 || parametros.some(c => c.status === 'pendente') ||
-      (vis('resumo') && !ehSemRegistro(r.pendencias));
+      (vis('resumo') && !ehSemRegistro(filtrarPendenciasResolvidas(r.pendencias, tubos)));
     const uim = registroUIMInfo(r, ncs);
     /* verificações: matriz tubo x item, como no flash report */
     const tubosCalc = tubos.map(t => Object.assign({}, t,
@@ -2032,8 +2146,10 @@
           : 'Não preenchido.');
       }
     }
-    const pendencias = vis('resumo') ? bullets(r.pendencias) : [];
-    /* v74: tubo pendente entra nas pendências com o motivo/disposição. */
+    const pendencias = vis('resumo')
+      ? bullets(filtrarPendenciasResolvidas(r.pendencias, tubos)) : [];
+    /* v74: tubo pendente entra nas pendências com o motivo/disposição
+       (v81: só pendência aberta — resolvida pelo mesmo tubo sai). */
     pendentesTubos.forEach(t => {
       if (!pendencias.some(p => p.includes(txt(t.numero))))
         pendencias.push('Tubo ' + txt(t.numero) + ' pendente' +
@@ -2909,8 +3025,12 @@
       contagemSit(recs.map(x => x.resultado || 'Sem resultado')));
     if (listaNCs.length) partes.push(plural(listaNCs.length, 'não conformidade registrada',
       'não conformidades registradas'));
-    const pendencias = compilarCampoGeral(postos, 'pendencias');
-    const tubosPend = tubos.filter(t => t.situacao === 'Pendente');
+    /* v81: a situação final do mesmo tubo manda — Pendente que depois
+       foi Retrabalhado/Liberado (em qualquer posto do turno) sai das
+       pendências compiladas; o histórico segue no detalhe dos postos. */
+    const pendencias = filtrarPendenciasResolvidas(
+      compilarCampoGeral(postos, 'pendencias'), tubos);
+    const tubosPend = tubosPendentesAbertos(tubos);
     let pendFinal = pendencias;
     /* v74: pendências do Geral levam número + motivo/disposição de cada tubo. */
     tubosPend.forEach(t => {
@@ -2919,6 +3039,7 @@
         (txt(t.motivo) ? ' — Motivo/disposição: ' + txt(t.motivo) : '') + '.';
       pendFinal = ehSemRegistro(pendFinal) ? linha : pendFinal + '\n' + linha;
     });
+    if (!txt(pendFinal)) pendFinal = 'Sem pendências.';
     if (!ehSemRegistro(pendFinal)) partes.push('com pendências para o próximo turno');
     /* UIM do turno: pior situação manda; observação por posto */
     const regs = postos.map(p => ({ p, reg: normalizarRegistroUIM(p) }));
@@ -2946,11 +3067,21 @@
       editado: false, compiladoEm: new Date().toISOString()
     };
   }
-  /* Geral vigente: editado manualmente prevalece; senão compila do detalhe. */
+  /* Geral vigente: editado manualmente prevalece; senão compila do detalhe.
+     v81: mesmo no Geral editado/compilado antes, a linha de pendência do
+     tubo que terminou Retrabalhado/Liberado baixa — o resto da edição
+     manual fica como o verificador deixou. */
   function geralTurnoDe(r, ncs) {
     const turno = normalizarReportTurno(r);
     const salvo = turno && turno.geralTurno;
-    if (salvo && salvo.editado) return salvo;
+    if (salvo && salvo.editado) {
+      const tubos = expandirPostos([turno])
+        .flatMap(p => ehParametros(p) ? [] : (p.tubos || []));
+      const pendencias = filtrarPendenciasResolvidas(salvo.pendencias, tubos);
+      if (pendencias === txt(salvo.pendencias)) return salvo;
+      return Object.assign({}, salvo,
+        { pendencias: txt(pendencias) ? pendencias : 'Sem pendências.' });
+    }
     return compilarGeralTurno(turno, ncs);
   }
   /* Recompilar por cima de edição manual exige confirmação na tela. */
@@ -3035,5 +3166,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, nomeSituacaoAtual, textoComSituacaoAtual, SITUACOES_EXIGEM_MOTIVO, situacaoExigeMotivo, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, VINCULOS_FOTO_GERAIS, fotoVinculo, legendaFoto, normalizarFoto, vinculosFotoDisponiveis, fotoEhGeral, agruparFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, nomeSituacaoAtual, textoComSituacaoAtual, SITUACOES_EXIGEM_MOTIVO, situacaoExigeMotivo, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SITUACOES_RESOLVEM_PENDENCIA, chaveNumeroTubo, historicoTubosPorNumero, tubosRepetidos, tubosPendentesAbertos, pendenciasResolvidasTubos, filtrarPendenciasResolvidas, avisoTuboRepetido, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, VINCULOS_FOTO_GERAIS, fotoVinculo, legendaFoto, normalizarFoto, vinculosFotoDisponiveis, fotoEhGeral, agruparFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });
