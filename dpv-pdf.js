@@ -593,8 +593,8 @@
       if (!m.semFechamento) {
       secaoNumerada('OCORRÊNCIAS / NÃO CONFORMIDADES', CORES.vermelho);
       bullets(m.ocorrencias, CORES.vermelho);
-      secaoNumerada('PARADAS E IMPACTOS', CORES.laranja);
-      bullets(m.paradasImpactos, CORES.laranja);
+      secaoNumerada('PARADAS', CORES.laranja);
+      bullets(m.paradas, CORES.laranja);
       secaoNumerada('SEGURANÇA', CORES.verdeEscuro);
       bullets(m.seguranca, CORES.verdeEscuro);
       secaoNumerada('PENDÊNCIAS / PASSAGEM DE TURNO', CORES.roxo);

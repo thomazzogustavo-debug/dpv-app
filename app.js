@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v74 · 29/12/2026';
+const APP_VERSION = 'v75 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -294,7 +294,7 @@ function novoDraft() {
   return { id: uidPosto, uidPosto, areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId,
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
     projeto: '', cliente: '', dimensoes: '',
-    shiftLeader: '', resumo: '', impactos: '',
+    shiftLeader: '', resumo: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
     registroUIM: { status: '', observacao: '' },
     tubos: [], recebimentos: [], parametros: [],
@@ -309,10 +309,10 @@ function prepararPostoDraft(postoR, comum) {
   p.uidPosto = p.uidPosto || uid(); p.id = p.uidPosto;
   ['tubos','recebimentos','parametros','materiasPrimas','inspetores','instrumentos','fotos']
     .forEach(k => { p[k] = Array.isArray(p[k]) ? p[k] : []; });
-  ['resumo','impactos','ocorrencias','paradas','seguranca','pendencias','shiftLeader']
+  ['resumo','ocorrencias','paradas','seguranca','pendencias','shiftLeader']
     .forEach(k => { p[k] = p[k] || ''; });
   p.secoesConcluidas = p.secoesConcluidas || {};
-  delete p.descricao; delete p.dadosBrutos; delete p.descricaoUIM;
+  delete p.descricao; delete p.dadosBrutos; delete p.descricaoUIM; delete p.impactos;
   p.registroUIM = C.normalizarRegistroUIM(p);
   return p;
 }
@@ -644,7 +644,7 @@ function geralTurnoCard(numero) {
   'Você não precisa preencher nada aqui; edite apenas se quiser corrigir alguma frase.</p>' +
   '<div class="grid">' +
   campoGeral('resumo', 'Resumo do turno') + campoGeral('ocorrencias', 'Ocorrências do turno') +
-  campoGeral('ncs', 'Não conformidades do turno') + campoGeral('impactos', 'Impactos') +
+  campoGeral('ncs', 'Não conformidades do turno') +
   campoGeral('paradas', 'Paradas') + campoGeral('seguranca', 'Segurança') +
   campoGeral('pendencias', 'Pendências (passagem de turno)') + '</div>' +
   '<div class="grid"><label>Situação do Registro no UIM (turno)<select id="g-uim-status" data-geral-uim="status">' +
@@ -822,7 +822,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
   /* v55: fechamento uma única vez no fim do PDF/prévia do turno. */
   if (!m.semFechamento) {
     h += secaoFlash(proxSecao(), 'OCORRÊNCIAS / NÃO CONFORMIDADES', '#c1270b', bulletsHtml(m.ocorrencias, '#c1270b'));
-    h += secaoFlash(proxSecao(), 'PARADAS E IMPACTOS', '#f59a00', bulletsHtml(m.paradasImpactos, '#f59a00'));
+    h += secaoFlash(proxSecao(), 'PARADAS', '#f59a00', bulletsHtml(m.paradas, '#f59a00'));
     h += secaoFlash(proxSecao(), 'SEGURANÇA', '#006633', bulletsHtml(m.seguranca, '#006633'));
     h += secaoFlash(proxSecao(), 'PENDÊNCIAS / PASSAGEM DE TURNO', '#660066',
       bulletsHtml(m.pendencias.length ? m.pendencias : ['Sem pendências.'], '#660066'));
@@ -1253,7 +1253,7 @@ function renderMontar() {
     : (s && C.tipoPosto(s) === 'parametros') ? parametrosCard(s) : tubosCard(s)) : '') +
 
   (vis.resumo ? secaoCard('resumo', num(), 'Resumo do posto', '<div class="grid">' +
-  campo('resumo', 'Resumo do posto') + campo('impactos', 'Impactos') +
+  campo('resumo', 'Resumo do posto') +
   campo('ocorrencias', 'Ocorrências') + campo('paradas', 'Paradas') + campo('seguranca', 'Segurança') +
   campo('pendencias', 'Pendências (passagem de turno)') + '</div>') : '') +
 
@@ -1736,7 +1736,7 @@ function bindMontar() {
   });
   [['#f-verificador','verificador'],['#f-data','data'],['#f-ti','turnoInicio'],['#f-tf','turnoFim'],
    ['#f-sl','shiftLeader'],['#f-projeto','projeto'],['#f-cliente','cliente'],['#f-dimensoes','dimensoes'],
-   ['#f-resumo','resumo'],['#f-impactos','impactos'],['#f-ocorrencias','ocorrencias'],
+   ['#f-resumo','resumo'],['#f-ocorrencias','ocorrencias'],
    ['#f-paradas','paradas'],['#f-seguranca','seguranca'],['#f-pendencias','pendencias']]
    .forEach(([id, k]) => on(id, 'input', e => { draft[k] = e.target.value; persistDraft(); }));
   /* ao escolher um projeto já cadastrado, completa cliente/dimensões conhecidos */
@@ -3231,8 +3231,8 @@ function renderSobre() {
     '<p class="credito">Desenvolvido por <b>Gustavo Thomazzo Garcia</b></p>' +
     '<p class="hint">Versão do aplicativo: <b>' + APP_VERSION + '</b></p>' +
     '<p>Aplicativo desenvolvido por <b>Gustavo Thomazzo Garcia</b>, Inspetor de Verificação e Controle, para digitalizar o processo de verificação da área de Verificação e Controle.</p>' +
-    '<p>O DPV transforma o flash report de fim de turno em um registro digital padronizado, feito direto no celular ou tablet pelo verificador, no posto ou no pátio, mesmo sem internet. Nele, o verificador registra a planta e o posto, as matérias-primas em uso, inspetores, instrumentos e responsável da planta, as verificações tubo a tubo com checklist, valores e evidências fotográficas, além de ocorrências, paradas, impactos, segurança e pendências do turno.</p>' +
-    '<p>Ao final, o aplicativo gera o report no padrão da área — resumo, impactos e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
+    '<p>O DPV transforma o flash report de fim de turno em um registro digital padronizado, feito direto no celular ou tablet pelo verificador, no posto ou no pátio, mesmo sem internet. Nele, o verificador registra a planta e o posto, as matérias-primas em uso, inspetores, instrumentos e responsável da planta, as verificações tubo a tubo com checklist, valores e evidências fotográficas, além de ocorrências, paradas, segurança e pendências do turno.</p>' +
+    '<p>Ao final, o aplicativo gera o report no padrão da área — resumo e ocorrências — pronto para envio por e-mail, WhatsApp ou PDF, e acumula os registros para consulta e análise da gestão, com histórico por área, planta, posto, turno e verificador.</p>' +
     '<p>O DPV atende todas as áreas da Verificação e Controle — Recebimento, Formação, OCTG, Revestimento e COFI (Conferência Final) — com cadastro simples e indutivo de postos e inspeções pelos próprios verificadores, respeitando os critérios de aceitação da documentação de cada obra.</p>' +
     '<p><b>Objetivo:</b> padronizar o report, dar rastreabilidade às verificações, preservar evidências e transformar o registro de cada turno em informação para a gestão.</p>' +
     '<h3>Marcos do DPV</h3>' +
@@ -3261,6 +3261,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v75</b> — Impactos removido das telas e saídas: ocorrências e paradas já abrangem o efeito na produção. Reports antigos continuam legíveis, sem o campo sair no Geral, PDF, e-mail, WhatsApp ou CSV.</li>' +
     '<li><b>29/12/2026 · v74</b> — Tubo Pendente pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe, nas pendências, no e-mail/WhatsApp e no CSV.</li>' +
     '<li><b>29/12/2026 · v73</b> — Unidade de medida no cabeçalho da matriz de verificações, entre parênteses e em duas linhas (item / unidade): FBE (mm), FBE+AE (mm), LUM (lux), na prévia e no PDF. A célula continua só com o número, sem unidade na frente dele.</li>' +
     '<li><b>29/12/2026 · v72</b> — Unidade de medida editada numa inspeção fica salva no checklist daquele posto: vale para o próximo tubo, parâmetros e próximos reports, sem mexer em outro posto nem em reports antigos. Nas tabelas de verificações/valores, a unidade vai entre parênteses após o nome da inspeção.</li>' +

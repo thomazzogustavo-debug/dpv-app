@@ -25,27 +25,23 @@
   const station = (nome, itens, extra) => Object.assign({ id: slug(nome), nome, itens: (itens || []).map(item), semTubos: false, tipo: 'tubos' }, extra || {});
   /* Textos pré-programados personalizados por campo, quando nada a mencionar no turno. */
   const SEM_NO_TURNO = {
-    impactos: 'Sem impactos à produção, qualidade ou liberação dos tubos neste turno.',
     ocorrencias: 'Sem ocorrências relevantes a registrar neste turno.',
     paradas: 'Sem paradas de planta/posto neste turno.',
     seguranca: 'Sem acidentes, quase acidentes ou riscos de segurança a registrar neste turno.'
   };
   /* Rótulos curtos dos botões (o texto inserido é o personalizado acima). */
   const BOTOES_SEM_NO_TURNO = {
-    impactos: 'Sem impactos',
     ocorrencias: 'Sem ocorrências',
     paradas: 'Sem paradas',
     seguranca: 'Sem ocorrências de segurança'
   };
   /* Frases genéricas da versão anterior: reconhecidas p/ não duplicar / atualizar. */
   const SEM_NO_TURNO_ANTIGO = {
-    impactos: 'Sem impactos no turno.',
     ocorrencias: 'Sem ocorrências no turno.',
     paradas: 'Sem paradas no turno.',
     seguranca: 'Sem ocorrências de segurança no turno.'
   };
   const DESCRICOES_CAMPOS = {
-    impactos: 'O que afetou a produção, a qualidade ou a liberação dos tubos neste turno.',
     ocorrencias: 'Fatos relevantes do turno que não são paradas nem segurança.',
     paradas: 'Paradas da planta/posto: motivo e tempo parado.',
     seguranca: 'Acidentes, quase acidentes, riscos e ações de segurança do turno.'
@@ -821,7 +817,7 @@
       }
     } else if (id === 'resumo') {
       if (!txt(r.resumo)) faltando.push('preencher o resumo do posto');
-      const partes = [['resumo', r.resumo], ['impactos', r.impactos],
+      const partes = [['resumo', r.resumo],
         ['ocorrências', r.ocorrencias], ['paradas', r.paradas], ['segurança', r.seguranca], ['pendências', r.pendencias]]
         .filter(([, v]) => txt(v)).map(([k]) => k);
       resumo = partes.length ? partes.join(', ') + (txt(r.resumo) ? ' — ' + trunc(r.resumo, 80) : '') : '';
@@ -1222,7 +1218,7 @@
     /* v61: sem seção separada de medições calculadas no texto — os valores
        (incl. menor/maior/média das 12 medições, orvalho e Delta T) já vão
        na linha de cada tubo/parâmetro, sem duplicar a mensagem. */
-    if (sectionVisible(r, 'resumo')) { sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
+    if (sectionVisible(r, 'resumo')) { sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
     if (sectionVisible(r, 'uim')) {
       const uim = registroUIMInfo(r);
@@ -1677,7 +1673,7 @@
           (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
       /* v61: valores já vão na linha de cada tubo/parâmetro (tubeLine),
          sem seção duplicada de medições calculadas no e-mail. */
-      if (sectionVisible(r, 'resumo')) { linha('Impactos', r.impactos); linha('Ocorrências', r.ocorrencias);
+      if (sectionVisible(r, 'resumo')) { linha('Ocorrências', r.ocorrencias);
         linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
       if (sectionVisible(r, 'uim')) {
         const uim = registroUIMInfo(r);
@@ -1701,7 +1697,7 @@
         escHtml(turnoLabel(turno)) + '<br><b>Postos verificados neste turno (' + lista.length + '):</b> ' +
         escHtml(lista.map(r => [r.planta, r.posto].filter(Boolean).join(' / ')).join(', ')) + '</p>' +
         linhaG('Resumo do turno', geral.resumo) + linhaG('Ocorrências', geral.ocorrencias) +
-        linhaG('Não conformidades', geral.ncs) + linhaG('Impactos', geral.impactos) +
+        linhaG('Não conformidades', geral.ncs) +
         linhaG('Paradas', geral.paradas) + linhaG('Segurança', geral.seguranca) +
         linhaG('Pendências (passagem de turno)', geral.pendencias) +
         linhaG('Registro no UIM', uimG.detalhe.replace(/^Registro no UIM:\s*/i, '')) + '</div>';
@@ -1720,7 +1716,7 @@
      cabeçalho, quadro inicial, cartões de status, seções numeradas com
      quadrado colorido, tabela de matéria-prima, matriz de verificações com
      legenda/ícones, detalhe, inspetores/instrumentos, ocorrências, paradas
-     e impactos, segurança, pendências, registro no UIM, fotos e assinatura ao final.
+     segurança, pendências, registro no UIM, fotos e assinatura ao final.
      Dados multi-planta entram nos mesmos campos; seção oculta fica fora. */
   const dataBR = iso => {
     const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -1732,7 +1728,8 @@
     const t = semAcento(texto).trim();
     if (!t) return true;
     return Object.values(SEM_NO_TURNO).concat(Object.values(SEM_NO_TURNO_ANTIGO),
-      ['sem pendencias', 'sem pendencias.', 'sem incidentes', 'sem incidentes.'])
+      ['sem pendencias', 'sem pendencias.', 'sem incidentes', 'sem incidentes.',
+       'sem impactos no turno.', 'sem impactos a producao, qualidade ou liberacao dos tubos neste turno.'])
       .some(f => t === semAcento(f).trim());
   };
   const ABREV_CONHECIDAS = {
@@ -1937,13 +1934,12 @@
       (numeros.length ? ' — tubo(s) ' + numeros.join(', ') : nc.tipoPosto === 'parametros' ? ' — parâmetro do posto' : '') +
       (txt(nc.disposicao) ? ': ' + txt(nc.disposicao) : '') + '.');
     });
-    const paradasImpactos = [];
+    const paradas = [];
     if (vis('resumo')) {
-      if (!ehSemRegistro(r.paradas)) paradasImpactos.push(...bullets(r.paradas));
-      if (!ehSemRegistro(r.impactos)) paradasImpactos.push(...bullets(r.impactos));
-      if (!paradasImpactos.length) {
-        const presets = [r.paradas, r.impactos].filter(v => txt(v) && ehSemRegistro(v));
-        paradasImpactos.push(presets.length ? presets.map(v => txt(v)).join(' ')
+      if (!ehSemRegistro(r.paradas)) paradas.push(...bullets(r.paradas));
+      if (!paradas.length) {
+        const presets = [r.paradas].filter(v => txt(v) && ehSemRegistro(v));
+        paradas.push(presets.length ? presets.map(v => txt(v)).join(' ')
           : 'Não preenchido.');
       }
     }
@@ -2011,7 +2007,7 @@
         validadeCalibracao: dataBR(i.calibracao), status: txt(i.situacao)
       })).filter(i => i.nome || i.codigo) : [],
       descricao: [], /* v52: só o Geral usa esta seção p/ listar os postos */
-      ocorrencias, paradasImpactos,
+      ocorrencias, paradas,
       seguranca: vis('resumo') ? bullets(r.seguranca) : [],
       pendencias, registroUIM: uim, uimDetalhe: vis('uim') ? uim.detalhe : '',
       uimTom: uim.tom, uimStatus: uim.status,
@@ -2608,7 +2604,7 @@
      verificador, projeto/cliente/dimensões) ficam uma vez no turno; cada
      posto verificado guarda área/planta/posto, checklist/tubos ou
      parâmetros/recebimentos, matéria-prima, inspetores, instrumentos,
-     Shift Leader, resumo/descrição/impactos/ocorrências/paradas/segurança/
+     Shift Leader, resumo/ocorrências/paradas/segurança/
      pendências, Registro no UIM, fotos e seções próprias.
      Report antigo (1 posto) migra como turno com 1 posto, sem apagar nada.
      O topo do turno espelha o 1º posto p/ compatibilidade de leitura. */
@@ -2641,6 +2637,7 @@
     /* v52: campos removidos não voltam ao salvar/sair; report antigo abre
        normalmente e o restante fica legível. */
     delete p.descricao; delete p.dadosBrutos; delete p.descricaoUIM;
+    delete p.impactos; /* v75: Impactos removido; report antigo legível */
     p.registroUIM = normalizarRegistroUIM(p);
     return p;
   }
@@ -2704,7 +2701,7 @@
       });
       /* v55: no PDF do turno, cada posto entra como bloco detalhado depois
          da abertura — inclusive quando o turno tem um posto só. Ocorrências,
-         paradas/impactos, segurança, pendências e UIM não repetem aqui:
+         paradas, segurança, pendências e UIM não repetem aqui:
          saem uma única vez no fechamento do turno. */
       if (ehTurno && ehReportTurno(r)) {
         m.detalhePostoTurno = true;
@@ -2742,9 +2739,9 @@
       nome: nomeItemAtual(c.nome), unidade: c.unidade || '', status: '', valor: '',
       ...(qtdMedicoesItem(c) ? { qtdMedicoes: qtdMedicoesItem(c),
         medicoes: Array(qtdMedicoesItem(c)).fill('') } : {}) }));
-    ['resumo', 'impactos', 'ocorrencias', 'paradas',
+    ['resumo', 'ocorrencias', 'paradas',
      'seguranca', 'pendencias'].forEach(k => { copia[k] = ''; });
-    delete copia.descricao; delete copia.dadosBrutos; delete copia.descricaoUIM;
+    delete copia.descricao; delete copia.dadosBrutos; delete copia.descricaoUIM; delete copia.impactos;
     copia.registroUIM = { status: '', observacao: '' };
     copia.secoesConcluidas = {};
     return copia;
@@ -2753,12 +2750,12 @@
   /* ---------- v40: modo híbrido — Geral do turno ----------
      Cada posto continua detalhado (checklist/tubos/parâmetros,
      ocorrências etc. do posto). O Geral do turno compila automaticamente
-     resumo, ocorrências, pendências, paradas, segurança, impactos,
+     resumo, ocorrências, pendências, paradas, segurança,
      Registro no UIM e NCs de todos os postos. É editável: editar marca
      `editado` e a recompilação pede confirmação na tela, sem apagar o
      detalhe de nenhum posto. Report antigo sem geral compila na leitura. */
   const CAMPOS_GERAL = ['resumo', 'ocorrencias', 'pendencias', 'paradas',
-    'seguranca', 'impactos', 'ncs'];
+    'seguranca', 'ncs'];
   function normalizarGeralTurno(g) {
     if (!g || typeof g !== 'object') return null;
     const out = { editado: !!g.editado, compiladoEm: txt(g.compiladoEm),
@@ -2855,7 +2852,6 @@
       pendencias: pendFinal,
       paradas: compilarCampoGeral(postos, 'paradas'),
       seguranca: compilarCampoGeral(postos, 'seguranca'),
-      impactos: compilarCampoGeral(postos, 'impactos'),
       ncs: listaNCs.length ? listaNCs.map(linhaNCGeral).join('\n')
         : 'Sem não conformidades registradas neste turno.',
       registroUIM: { status: statusUIM, observacao: juntarUIM('observacao') },
@@ -2887,7 +2883,7 @@
     const fake = Object.assign({}, comum, {
       area: '', planta: '', posto: 'Geral do turno', tipo: 'tubos',
       resumo: geral.resumo,
-      impactos: geral.impactos, ocorrencias: geral.ocorrencias,
+      ocorrencias: geral.ocorrencias,
       paradas: geral.paradas, seguranca: geral.seguranca,
       pendencias: geral.pendencias, registroUIM: geral.registroUIM,
       tubos: [], recebimentos: [], parametros: [], materiasPrimas: [],
@@ -2942,7 +2938,6 @@
     sec('Resumo do turno', geral.resumo);
     sec('Ocorrências', geral.ocorrencias);
     sec('Não conformidades', geral.ncs);
-    sec('Impactos', geral.impactos);
     sec('Paradas', geral.paradas);
     sec('Segurança', geral.seguranca);
     sec('Pendências (passagem de turno)', geral.pendencias);
