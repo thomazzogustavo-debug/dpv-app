@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v65 · 29/12/2026';
+const APP_VERSION = 'v66 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -1148,7 +1148,7 @@ function renderMontar() {
   '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Projeto novo">' + datalist('projeto-list', sug.projeto) + '</label>' +
   '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Cliente novo">' + datalist('cliente-list', sug.cliente) + '</label>' +
   '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Ex.: 24&quot; x 12,7 mm">' + datalist('dimensoes-list', sug.dimensoes) + '</label>' +
-  '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. <b>Nada entra sozinho:</b> escolha projeto/cliente/dimensões e Shift Leader nas listas de cadastrados ou cadastre novos nos campos.</p>') : '')
+  '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. <b>Nada entra sozinho:</b> escolha projeto/cliente/dimensões e Shift Leader nas listas de cadastrados ou cadastre novos nos campos.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
   '<div id="mp-list">' + chipsMP() + '</div>' +
@@ -1164,7 +1164,7 @@ function renderMontar() {
   '<label>Onde usa<select id="mp-escopo"><option value="geral">Geral</option><option value="posto">Só neste posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
   '<div class="row"><button class="ghost" id="mp-add">+ Cadastrar e adicionar matéria-prima nova</button></div>' +
-  '<p class="hint">Escolhida da lista, entra com lote, fabricante, data e hora e troca de lote já salvos — tudo editável depois. Se o lote trocar durante o turno, use “Trocar lote”. Só marque “Só neste posto” quando a matéria-prima for específica dele.</p>') : '')
+  '<p class="hint">Escolhida da lista, entra com lote, fabricante, data e hora e troca de lote já salvos — tudo editável depois. Se o lote trocar durante o turno, use “Trocar lote”. Só marque “Só neste posto” quando a matéria-prima for específica dele.</p>') : '') +
 
   (vis.inspetores ? secaoCard('inspetores', num(), 'Inspetores do posto',
   '<div id="insp-list">' + chipsInsp() + '</div>' +
@@ -1176,7 +1176,7 @@ function renderMontar() {
   '<label>Nome<input id="insp-nome" list="insp-nome-list"><datalist id="insp-nome-list">' +
     salvos.inspetores.map(i => '<option value="' + esc(i.nome) + '">').join('') + '</datalist></label>' +
   '<label>Matrícula<input id="insp-mat"></label></div>' +
-  '<div class="row"><button class="ghost" id="insp-add">+ Cadastrar e adicionar inspetor novo</button></div>') : '')
+  '<div class="row"><button class="ghost" id="insp-add">+ Cadastrar e adicionar inspetor novo</button></div>') : '') +
 
   (vis.instrumentos ? secaoCard('instrumentos', num(), 'Instrumentos do posto',
   '<div id="inst-list">' + chipsInst() + '</div>' +
@@ -1190,7 +1190,7 @@ function renderMontar() {
   '<label>Código<input id="inst-cod"></label>' +
   '<label>Validade da calibração<input type="date" id="inst-cal"></label>' +
   '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
-  '<div class="row"><button class="ghost" id="inst-add">+ Cadastrar e adicionar instrumento novo</button></div>') : '')
+  '<div class="row"><button class="ghost" id="inst-add">+ Cadastrar e adicionar instrumento novo</button></div>') : '') +
 
   (vis.tubos ? secaoCard('tubos', num(),
     (s && C.tipoPosto(s) === 'recebimento') ? 'Recebimentos de matéria-prima / insumos'
@@ -3171,6 +3171,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v66</b> — Correção urgente: a tela Montar report voltou a abrir (a v65 ficava em branco); dados salvos preservados e erro numa aba não apaga as outras.</li>' +
     '<li><b>29/12/2026 · v65</b> — Em todos os temas, escolher cadastrado ou cadastrar novo: listas visíveis de Shift Leader, projeto/cliente/dimensões, matérias-primas, inspetores e instrumentos já salvos; novo report sem preenchimento automático forçado.</li>' +
     '<li><b>29/12/2026 · v64</b> — Novo report pré-preenchido com o último report salvo: projeto, cliente, dimensões, Shift Leader e matérias-primas (gerais e as do posto, com troca de lote preservada), tudo editável e com sugestões do que já foi usado.</li>' +
     '<li><b>29/12/2026 · v63</b> — Matriz opção B: ícone de status pequeno ao lado do valor, na mesma linha, sem empilhar; item Não aplicável continua com traço cinza (—).</li>' +
@@ -3193,7 +3194,20 @@ function renderSobre() {
     'Nesta fase, verificadores entram com cadastro direto como Verificador; quando o DPV estiver no sistema da fábrica, o acesso poderá ser revisto.</p></div>';
 }
 /* ---------- boot ---------- */
-function renderAll() { renderMontar(); renderHistorico(); renderNC(); renderConsulta(); renderCadastros(); renderSync(); renderUsuarios(); renderSobre(); }
+function renderAll() {
+  /* v66: erro numa aba não apaga as outras nem os dados salvos. */
+  [['montar', renderMontar], ['historico', renderHistorico], ['nc', renderNC],
+   ['consulta', renderConsulta], ['cadastros', renderCadastros], ['sync', renderSync],
+   ['usuarios', renderUsuarios], ['sobre', renderSobre]].forEach(([tab, fn]) => {
+    try { fn(); } catch (e) {
+      const el = $('#tab-' + tab);
+      if (el && !el.innerHTML) el.innerHTML = '<div class="card"><h2>Algo não carregou nesta tela</h2>' +
+        '<p class="hint">Seus dados salvos neste aparelho foram preservados. Feche e reabra o aplicativo; ' +
+        'se continuar, avise com um print desta tela.</p></div>';
+      if (window.console) console.error('DPV render ' + tab, e);
+    }
+  });
+}
 document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () => {
   if (!sessionUser) return;
   document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x === b));
