@@ -205,12 +205,18 @@
         }
         const celulas = linha.celulas.map((cel, ci) => {
           const c = colunas[ci];
-          /* v61: célula da matriz = ícone de status + valor da inspeção
-             embaixo (unidade na legenda). Valor sem status também entra. */
-          if (cel && typeof cel === 'object' && (cel.icone || cel.valorMatriz))
-            return { icone: cel.icone || '', valorMatriz: cel.valorMatriz || '',
-              linhasValor: cel.valorMatriz
-                ? wrap(cel.valorMatriz, 'bold', 8.4, Math.max(18, c.w - 3)) : [] };
+          /* v63 (opção B): célula da matriz = ícone pequeno + valor ao lado,
+             na mesma linha (unidade na legenda), sem empilhar. A fonte do
+             valor encolhe só o necessário p/ o conjunto caber na coluna. */
+          if (cel && typeof cel === 'object' && (cel.icone || cel.valorMatriz)) {
+            const valor = cel.valorMatriz || '';
+            const iconeW = cel.icone && cel.icone !== 'nao_aplicavel' ? 12 : 0;
+            let valorSize = 8.4;
+            while (valor && valorSize > 6 &&
+                   measure(valor, 'bold', valorSize) > Math.max(10, c.w - iconeW - 2))
+              valorSize -= .2;
+            return { icone: cel.icone || '', valorMatriz: valor, valorSize };
+          }
           if (cel && typeof cel === 'object' && cel.mesclado) return { mesclado: cel.mesclado };
           const ehObj = cel && typeof cel === 'object';
           const textoCel = ehObj ? cel.texto : cel;
@@ -222,8 +228,7 @@
         });
         const mesclado = celulas.find(c => c.mesclado);
         const nLinhas = Math.max(1, ...celulas.map(c => c.linhas ? c.linhas.length : 1));
-        const hValor = Math.max(0, ...celulas.map(c => c.linhasValor && c.linhasValor.length
-          ? (c.icone ? 25 : 8) + c.linhasValor.length * 10.5 : 0));
+        const hValor = celulas.some(c => c.valorMatriz) ? 22 : 0;
         const h = Math.max(20, nLinhas * 12 + 9, hValor);
         if (y + h > BOTTOM) { novaPagina(false); desenhaHeader(); }
         if (zebra % 2 === 1) op({ t:'rect', x:MX, y, w:CW, h, fill:CORES.zebra });
@@ -233,31 +238,41 @@
           if (!mesclado || ci <= 1) op({ t:'line', x, y, x2:x, y2:y + h, color:'#dbe4ee', w:.5 });
           const cel = celulas[ci];
           if (cel.icone || cel.valorMatriz) {
-            const cx = x + c.w / 2;
-            const cy = cel.valorMatriz ? y + 11 : y + h / 2;
+            /* v63: ícone pequeno à esquerda e valor à direita, centrados
+               como um conjunto na mesma linha. Sem valor, ícone normal
+               centrado; Não aplicável segue só com o traço cinza. */
+            const temValor = !!cel.valorMatriz;
+            const r = temValor ? 5 : 7;
+            const valorW = temValor ? measure(cel.valorMatriz, 'bold', cel.valorSize) : 0;
+            const iconeW = cel.icone && cel.icone !== 'nao_aplicavel' ? r * 2 : 0;
+            const gap = iconeW && temValor ? 2 : 0;
+            const grupoX = x + Math.max(1, (c.w - iconeW - gap - valorW) / 2);
+            const cx = cel.icone === 'nao_aplicavel' ? x + c.w / 2 : grupoX + r;
+            const cy = y + h / 2;
             if (cel.icone === 'conforme') {
-              op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.verdeEscuro });
-              op({ t:'path', pts:[[cx-3.6,cy+.4],[cx-1.2,cy+2.8],[cx+3.8,cy-2.8]],
-                color:CORES.branco, w:1.8 });
+              op({ t:'circle', x:cx, y:cy, r, fill:CORES.verdeEscuro });
+              const k = r / 7;
+              op({ t:'path', pts:[[cx-3.6*k,cy+.4*k],[cx-1.2*k,cy+2.8*k],[cx+3.8*k,cy-2.8*k]],
+                color:CORES.branco, w:temValor ? 1.3 : 1.8 });
             } else if (cel.icone === 'nao_conforme') {
-              op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.vermelho });
-              op({ t:'path', pts:[[cx-3,cy-3],[cx+3,cy+3]], color:CORES.branco, w:1.8 });
-              op({ t:'path', pts:[[cx+3,cy-3],[cx-3,cy+3]], color:CORES.branco, w:1.8 });
+              op({ t:'circle', x:cx, y:cy, r, fill:CORES.vermelho });
+              const d = temValor ? 2.1 : 3;
+              op({ t:'path', pts:[[cx-d,cy-d],[cx+d,cy+d]], color:CORES.branco, w:temValor ? 1.3 : 1.8 });
+              op({ t:'path', pts:[[cx+d,cy-d],[cx-d,cy+d]], color:CORES.branco, w:temValor ? 1.3 : 1.8 });
             } else if (cel.icone === 'pendente') {
-              op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.laranja });
-              texto('!', cx - measure('!', 'bold', 10) / 2, cy - 5, 'bold', 10, CORES.branco);
+              op({ t:'circle', x:cx, y:cy, r, fill:CORES.laranja });
+              const ps = temValor ? 7.5 : 10;
+              texto('!', cx - measure('!', 'bold', ps) / 2, cy - ps / 2, 'bold', ps, CORES.branco);
             } else if (cel.icone === 'nao_aplicavel') {
-              /* v62: traço cinza, sem círculo, p/ Não aplicável. */
+              /* v62/v63: traço cinza, sem círculo, p/ Não aplicável. */
               texto('—', cx - measure('—', 'bold', 11) / 2, cy - 5.5, 'bold', 11, CORES.cinzaAzul);
             } else if (cel.icone) {
-              op({ t:'circle', x:cx, y:cy, r:7, fill:'#e2e8f0' });
+              op({ t:'circle', x:cx, y:cy, r, fill:'#e2e8f0' });
               texto('—', cx - measure('—', 'bold', 9) / 2, cy - 4.5, 'bold', 9, CORES.cinzaAzul);
             }
-            (cel.linhasValor || []).forEach((lv, li) => {
-              const twv = measure(lv, 'bold', 8.4);
-              texto(lv, x + (c.w - twv) / 2,
-                y + (cel.icone ? 21.5 : 6) + li * 10.5, 'bold', 8.4, CORES.preto);
-            });
+            if (temValor)
+              texto(cel.valorMatriz, grupoX + iconeW + gap,
+                cy - cel.valorSize / 2, 'bold', cel.valorSize, CORES.preto);
           } else if (cel.mesclado) {
             texto(cel.mesclado, x + 7, y + (h - 12) / 2 + 1, 'bold', 9.5,
               linha.corMesclado || CORES.marrom);
@@ -441,7 +456,7 @@
           });
           let ly = y + 32;
           linhasLeg.forEach(l => { texto(l, MX + 14, ly, 'regular', 9, CORES.cinza); ly += 12; });
-          texto('Valor lançado aparece embaixo do ícone, na unidade da legenda.',
+          texto('Valor lançado aparece ao lado do ícone, na unidade da legenda.',
             MX + 14, ly + 2, 'bold', 9, CORES.teal);
           texto('PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.',
             MX + 14, ly + 15, 'bold', 9, CORES.marrom);

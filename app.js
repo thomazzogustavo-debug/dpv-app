@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v62 · 29/12/2026';
+const APP_VERSION = 'v63 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -695,7 +695,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
         '<span class="flash-traco-na" title="Não aplicável">—</span><b>Não aplicável</b></div>' +
         '<p>' + v.itens.map(i => esc(i.abrev) + ' = ' + esc(i.nome) +
           (i.unidade ? ' (' + esc(i.unidade) + ')' : '')).join(' · ') + '</p>' +
-        '<p class="flash-nota-teal">Valor lançado aparece embaixo do ícone, na unidade da legenda.</p>' +
+        '<p class="flash-nota-teal">Valor lançado aparece ao lado do ícone, na unidade da legenda.</p>' +
         '<p class="flash-nota-marrom">PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.</p>' +
         '<p class="flash-nota-cinza">NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.</p></div>' +
         '<table class="flash-tabela flash-matriz"><thead><tr><th>TUBO</th>' +
@@ -715,9 +715,11 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
                   (c.naoAplicavel
                     ? '<span class="flash-traco-na" title="' +
                       (c.semRegistro ? 'Sem registro neste tubo' : 'Não aplicável') + '">—</span>'
-                    : iconeHtml(c.status) +
-                      (c.valorMatriz ? '<span class="flash-cel-valor" title="' +
-                        esc(c.valorCompleto || c.valorMatriz) + '">' + esc(c.valorMatriz) + '</span>' : '')) +
+                    : (c.valorMatriz
+                        ? '<span class="flash-cel-status-valor">' + iconeHtml(c.status) +
+                          '<span class="flash-cel-valor" title="' +
+                          esc(c.valorCompleto || c.valorMatriz) + '">' + esc(c.valorMatriz) + '</span></span>'
+                        : iconeHtml(c.status))) +
                   '</td>').join('')) +
             '</tr>').join('')).join('') +
         '</tbody></table>';
@@ -3009,6 +3011,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v63</b> — Matriz opção B: ícone de status pequeno ao lado do valor, na mesma linha, sem empilhar; item Não aplicável continua com traço cinza (—).</li>' +
     '<li><b>29/12/2026 · v62</b> — Matriz mais legível: item Não aplicável com traço cinza (—) em vez de espaço vazio, cabeçalhos como FBE+AE e CHANF cabendo na coluna sem sobrepor e valores das inspeções maiores embaixo do ícone.</li>' +
     '<li><b>29/12/2026 · v61</b> — Valores das inspeções no relatório, sem mudar o padrão: valor lançado embaixo do ícone na matriz (unidade na legenda; nas 12 medições, média na célula e menor/maior/média na tabela de medições calculadas), valores no detalhe dos tubos de linha mesclada e todos os valores com unidade na linha de cada tubo no e-mail/WhatsApp.</li>' +
     '<li><b>28/12/2026 · v58</b> — PDF leve removido de todas as telas (Finalizar report, Histórico e Consulta, turno e individual): fica só o PDF, sempre completo com fotos.</li>' +

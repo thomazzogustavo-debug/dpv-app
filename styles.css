@@ -179,7 +179,9 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .flash-matriz td{border-right:1px solid #dbe4ee}
 .flash-tubo{font-weight:800;white-space:nowrap}
 .flash-cel-icone{text-align:center;vertical-align:top}
-.flash-cel-valor{display:block;font-size:12.5px;font-weight:800;color:#16202a;margin-top:2px;overflow-wrap:anywhere;line-height:1.15}
+.flash-cel-status-valor{display:inline-flex;align-items:center;justify-content:center;gap:2px;flex-wrap:nowrap;white-space:nowrap;max-width:100%}
+.flash-cel-status-valor .flash-icone{width:14px;height:14px;font-size:9px;flex:0 0 auto}
+.flash-cel-valor{display:inline;font-size:11px;font-weight:800;color:#16202a;line-height:1.15;white-space:nowrap}
 .flash-traco-na{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;color:#52677a;font-size:16px;font-weight:800;line-height:1;vertical-align:middle}
 .flash-nota-teal{color:#006b6b;font-weight:700}
 .flash-grupo td{background:#eef3f8!important;font-weight:800;border-left:6px solid #006633;padding:8px 12px}
