@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v58 · 28/12/2026';
+const APP_VERSION = 'v59 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -2353,11 +2353,17 @@ function reportCard(r0) {
   const opcoesPosto = postos.map((p, i) =>
     '<option value="' + i + '">' + (i + 1) + '. ' +
     esc([p.planta, p.posto].filter(Boolean).join(' / ') || 'Posto sem nome') + '</option>').join('');
-  return '<details class="tube"><summary>' + esc(r.data) + ' · ' + esc(C.turnoLabel(r)) +
-    ' — ' + postos.length + ' posto(s): ' + esc(nomes) +
-    ' <span class="hint">(' + tubos + ' tubos' + (params ? ' · ' + params + ' parâmetros' : '') +
-    ' · ' + esc(r.verificador || '') + ' · UIM registrado em ' + uimReg + '/' + postos.length +
-    ' posto(s) · ' + esc(r.sync === 'sincronizado' ? 'sincronizado' : 'salvo neste aparelho') + ')</span></summary>' +
+  const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+  const uimTxt = uimReg === postos.length ? 'UIM registrado'
+    : uimReg === 0 ? 'UIM não registrado'
+    : 'UIM registrado em ' + uimReg + ' de ' + plural(postos.length, 'posto', 'postos');
+  const meta = [postos.length > 1 ? plural(postos.length, 'posto', 'postos') + ': ' + nomes : nomes,
+    tubos ? plural(tubos, 'tubo', 'tubos') : '',
+    params ? plural(params, 'parâmetro', 'parâmetros') : '',
+    r.verificador || '', uimTxt].filter(Boolean).join(' · ');
+  return '<details class="tube hist-card"><summary><span class="hist-data">' +
+    esc(C.dataBR(r.data) || r.data || '') + ' · ' + esc(C.turnoLabel(r)) + '</span>' +
+    '<span class="hist-meta">' + esc(meta) + '</span></summary>' +
     '<pre class="email">' + esc(C.reportText(r, false)) + '</pre>' +
     '<div class="row"><button class="ghost" data-editar-report="' + r.id + '">Editar turno</button>' +
     '<button class="danger" data-delreport="' + r.id + '">excluir</button></div>' +
@@ -2419,7 +2425,8 @@ function lixeiraHtml() {
     itens.map(x => { const it = x.item || {};
       const titulo = x.tipo === 'nc'
         ? 'NC ' + esc(it.numero || '') + ' · ' + esc(it.titulo || 'Sem título')
-        : 'Report do turno ' + esc(it.data || '') + ' · ' + C.expandirPostos([it]).length + ' posto(s): ' +
+        : 'Report do turno ' + esc(C.dataBR(it.data) || it.data || '') + ' · ' +
+          C.expandirPostos([it]).length + (C.expandirPostos([it]).length === 1 ? ' posto: ' : ' postos: ') +
           esc(C.expandirPostos([it]).map(p => [p.planta, p.posto].filter(Boolean).join(' / ')).join(' · '));
       return '<div class="tube"><b>' + titulo + '</b> <span class="hint">excluído em ' +
         esc(String(x.excluidoEm || '').slice(0, 10).split('-').reverse().join('/')) + '</span>' +
@@ -2443,8 +2450,10 @@ function bindLixeira(el) {
 }
 function renderHistorico() {
   const el = $('#tab-historico');
-  el.innerHTML = '<div class="card"><h2>Histórico neste aparelho</h2><p class="hint">' + db.reports.length +
-    ' report(s) de turno salvo(s), com ' + C.expandirPostos(db.reports).length + ' posto(s) verificado(s). Com a sincronização central ligada (após alinhamento com TI), eles sobem para a base da área.</p>' +
+  const nPostosHist = C.expandirPostos(db.reports).length;
+  el.innerHTML = '<div class="card"><h2>Histórico</h2><p class="hint">' + db.reports.length +
+    (db.reports.length === 1 ? ' report de turno' : ' reports de turno') + ' · ' + nPostosHist +
+    (nPostosHist === 1 ? ' posto verificado' : ' postos verificados') + '.</p>' +
     (db.reports.map(reportCard).join('') || '<p class="hint">Nenhum report ainda. Monte o primeiro na aba Montar report.</p>') + '</div>' +
     lixeiraHtml();
   bindReportCards(el); bindLixeira(el);
@@ -2948,6 +2957,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v58</b> — PDF leve removido de todas as telas (Finalizar report, Histórico e Consulta, turno e individual): fica só o PDF, sempre completo com fotos.</li>' +
     '<li><b>28/12/2026 · v57</b> — Corte de Compressão (CP) e situação Outro iguais às outras na matriz: selo maiúsculo colorido na frente do tubo, linha mesclada no padrão Pendente/Não acompanhado e presença no detalhe.</li>' +
     '<li><b>28/12/2026 · v56</b> — Matéria-prima sem coluna Troca: tabela Produto, Lote, Fabricante e Data e hora; se o lote trocar, entra uma linha nova logo abaixo do produto com a data/hora e o novo lote, só quando houver troca.</li>' +
