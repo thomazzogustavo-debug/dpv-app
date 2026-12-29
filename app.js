@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v59 · 28/12/2026';
+const APP_VERSION = 'v60 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -2458,10 +2458,44 @@ function renderHistorico() {
     lixeiraHtml();
   bindReportCards(el); bindLixeira(el);
 }
-function barras(obj) {
+/* v60: Consulta e Análise nas cores do report/PDF (dpv-pdf.js CORES):
+   Liberado verde, Pendente âmbar, Reprovado vermelho, Sucateado preto,
+   Não acompanhado cinza-azulado, CP roxo, retrabalhado teal, Outro marrom. */
+const CORES_CONSULTA = {
+  Liberado: '#006633', Pendente: '#8a5a00', Reprovado: '#c1270b', Sucateado: '#333333',
+  'Não acompanhado': '#52677a', 'Corte de Compressão': '#660066', CP: '#660066',
+  'Tubo retrabalhado': '#006b6b', Conforme: '#006633', 'Não conforme': '#c1270b',
+  'Não aplicável': '#52677a', Registrado: '#000099', 'Não registrado': '#8a5a00',
+  'Não aplicável ': '#52677a'
+};
+const PALETA_CONSULTA = ['#0b3d66', '#006b6b', '#cc0066', '#009900', '#660066', '#003366', '#3399cc'];
+function corConsulta(rotulo, tipo, indice) {
+  const k = String(rotulo || '').trim();
+  if (tipo === 'situacao') return CORES_CONSULTA[k] || '#7b341e'; /* Outro/personalizada */
+  if (tipo === 'parametro') {
+    const l = k.toLowerCase();
+    if (l.includes('não conforme') || l.includes('nao_conforme')) return '#c1270b';
+    if (l.includes('pendente')) return '#8a5a00';
+    if (l.includes('não aplic') || l.includes('nao_aplic')) return '#52677a';
+    if (l.includes('conforme')) return '#006633';
+    return '#52677a';
+  }
+  if (tipo === 'uim') return CORES_CONSULTA[k] || '#52677a';
+  if (tipo === 'nc') return '#c1270b';
+  return PALETA_CONSULTA[(indice || 0) % PALETA_CONSULTA.length];
+}
+function kpiConsulta(rotulo, valor, cor) {
+  return '<div class="kpi" style="border-top-color:' + cor + '"><b style="color:' + cor + '">' +
+    valor + '</b><span>' + esc(rotulo) + '</span></div>';
+}
+function barras(obj, tipo) {
   const max = Math.max(1, ...Object.values(obj));
-  return Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
-    '<div class="bar"><span>' + esc(k) + '</span><i style="width:' + Math.round(v / max * 100) + '%"></i><b>' + v + '</b></div>').join('') || '<p class="hint">Sem dados.</p>';
+  return Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v], i) => {
+    const cor = corConsulta(k, tipo, i);
+    return '<div class="bar"><span><i class="bar-dot" style="background:' + cor + '"></i>' + esc(k) +
+      '</span><i class="bar-fill" style="width:' + Math.round(v / max * 100) + '%;background:' + cor +
+      '"></i><b style="color:' + cor + '">' + v + '</b></div>';
+  }).join('') || '<p class="hint">Sem dados.</p>';
 }
 function renderConsulta() {
   const el = $('#tab-consulta');
@@ -2486,13 +2520,14 @@ function renderConsulta() {
   }).join('');
   const blocoNC = '<div class="card"><h2>Não conformidades</h2>' +
     '<div class="kpis">' +
-    [['Não conformidades', snc.total], ['Abertas', snc.abertas], ['Fechadas', snc.fechadas],
-     ['Resolvidas (Minor)', snc.resolvidasMinor], ['Não resolvidas (NC)', snc.naoResolvidas]]
-     .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
+    [['Não conformidades', snc.total, '#c1270b'], ['Abertas', snc.abertas, '#8a5a00'],
+     ['Fechadas', snc.fechadas, '#006633'], ['Resolvidas (Minor)', snc.resolvidasMinor, '#006b6b'],
+     ['Não resolvidas (NC)', snc.naoResolvidas, '#cc0066']]
+     .map(([k, v, cor]) => kpiConsulta(k, v, cor)).join('') + '</div>' +
     (barrasNC.length ? '<h3>Itens que mais geram não conformidade</h3>' +
-      barrasNC.map(([k, v]) => '<div class="bar"><span>' + esc(k) +
-        (v.abertas ? ' (' + v.abertas + ' aberta(s))' : '') + '</span><i style="width:' +
-        Math.round(v.total / maxNC * 100) + '%"></i><b>' + v.total + '</b></div>').join('') : '') +
+      barrasNC.map(([k, v]) => '<div class="bar"><span><i class="bar-dot" style="background:#c1270b"></i>' + esc(k) +
+        (v.abertas ? ' (' + v.abertas + ' aberta(s))' : '') + '</span><i class="bar-fill" style="width:' +
+        Math.round(v.total / maxNC * 100) + '%;background:#c1270b"></i><b style="color:#c1270b">' + v.total + '</b></div>').join('') : '') +
     niveisNC + '</div>';
   el.innerHTML = '<div class="card"><h2>Consulta e Análise</h2>' +
     '<div class="grid"><label>Área<select id="c-area"><option value="">Todas</option>' +
@@ -2507,18 +2542,23 @@ function renderConsulta() {
     '<div class="row"><button class="ghost" id="c-limpar">Limpar filtros</button>' +
     '<span class="hint" style="margin:0">' + rs.length + ' report(s) e ' + ncsFiltradas.length + ' NC(s) com os filtros atuais.</span></div>' +
     '<div class="kpis" style="margin-top:14px">' +
-    [['Turnos', s.reports], ['Postos', s.postos || 0], ['Tubos', s.tubos], ['Liberados', s.porSituacao['Liberado'] || 0],
-     ['Pendentes', s.porSituacao['Pendente'] || 0], ['Reprovados', s.porSituacao['Reprovado'] || 0],
-     ['Sucateados', s.porSituacao['Sucateado'] || 0], ['Recebimentos', s.recebimentos],
-     ['Parâmetros', s.parametros || 0], ['Parâm. não conformes', s.parametrosNaoConformes || 0],
-     ['UIM registrados', s.uimRegistrados || 0], ['Trocas de lote', s.trocasLote || 0]]
-     .map(([k, v]) => '<div class="kpi"><b>' + v + '</b><span>' + k + '</span></div>').join('') + '</div>' +
-    '<h3>Tubos por situação</h3>' + barras(s.porSituacao) +
-    '<h3>Parâmetros por situação</h3>' + barras(s.porParametro || {}) +
-    '<h3>Postos por área</h3>' + barras(s.porArea) +
-    '<h3>Postos por planta / local</h3>' + barras(s.porPlanta) +
-    '<h3>Postos por Registro no UIM</h3>' + barras(s.porUIM) +
-    '<h3>Matérias-primas — lotes usados (rastreabilidade)</h3>' + barras(s.lotesMateriaPrima || {}) +
+    [['Turnos', s.reports, '#0b3d66'], ['Postos', s.postos || 0, '#006b6b'], ['Tubos', s.tubos, '#003366'],
+     ['Liberados', s.porSituacao['Liberado'] || 0, '#006633'],
+     ['Pendentes', s.porSituacao['Pendente'] || 0, '#8a5a00'],
+     ['Reprovados', s.porSituacao['Reprovado'] || 0, '#c1270b'],
+     ['Sucateados', s.porSituacao['Sucateado'] || 0, '#333333'],
+     ['Recebimentos', s.recebimentos, '#3399cc'],
+     ['Parâmetros', s.parametros || 0, '#006b6b'],
+     ['Parâm. não conformes', s.parametrosNaoConformes || 0, '#c1270b'],
+     ['UIM registrados', s.uimRegistrados || 0, '#000099'],
+     ['Trocas de lote', s.trocasLote || 0, '#cc0066']]
+     .map(([k, v, cor]) => kpiConsulta(k, v, cor)).join('') + '</div>' +
+    '<h3>Tubos por situação</h3>' + barras(s.porSituacao, 'situacao') +
+    '<h3>Parâmetros por situação</h3>' + barras(s.porParametro || {}, 'parametro') +
+    '<h3>Postos por área</h3>' + barras(s.porArea, 'paleta') +
+    '<h3>Postos por planta / local</h3>' + barras(s.porPlanta, 'paleta') +
+    '<h3>Postos por Registro no UIM</h3>' + barras(s.porUIM, 'uim') +
+    '<h3>Matérias-primas — lotes usados (rastreabilidade)</h3>' + barras(s.lotesMateriaPrima || {}, 'paleta') +
     '<div class="row"><button class="ghost" id="c-csv">Baixar CSV (tubos e parâmetros)</button></div></div>' + blocoNC +
     '<div class="card"><h2>Reports de turno</h2>' + (rs.map(reportCard).join('') || '<p class="hint">Nada com esse filtro.</p>') + '</div>';
   $('#c-area').onchange = e => { el.dataset.area = e.target.value; renderConsulta(); };
@@ -2958,6 +2998,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
+    '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
     '<li><b>28/12/2026 · v58</b> — PDF leve removido de todas as telas (Finalizar report, Histórico e Consulta, turno e individual): fica só o PDF, sempre completo com fotos.</li>' +
     '<li><b>28/12/2026 · v57</b> — Corte de Compressão (CP) e situação Outro iguais às outras na matriz: selo maiúsculo colorido na frente do tubo, linha mesclada no padrão Pendente/Não acompanhado e presença no detalhe.</li>' +
     '<li><b>28/12/2026 · v56</b> — Matéria-prima sem coluna Troca: tabela Produto, Lote, Fabricante e Data e hora; se o lote trocar, entra uma linha nova logo abaixo do produto com a data/hora e o novo lote, só quando houver troca.</li>' +
