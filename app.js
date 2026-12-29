@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v75 · 29/12/2026';
+const APP_VERSION = 'v76 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -3261,6 +3261,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v76</b> — Corpo do e-mail/WhatsApp enxuto: cada tubo sai só com número, situação e motivo/disposição (Pendente e demais situações), sem os valores das inspeções dos tubos liberados. Os valores completos continuam no relatório/PDF, na matriz e no detalhe.</li>' +
     '<li><b>29/12/2026 · v75</b> — Impactos removido das telas e saídas: ocorrências e paradas já abrangem o efeito na produção. Reports antigos continuam legíveis, sem o campo sair no Geral, PDF, e-mail, WhatsApp ou CSV.</li>' +
     '<li><b>29/12/2026 · v74</b> — Tubo Pendente pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe, nas pendências, no e-mail/WhatsApp e no CSV.</li>' +
     '<li><b>29/12/2026 · v73</b> — Unidade de medida no cabeçalho da matriz de verificações, entre parênteses e em duas linhas (item / unidade): FBE (mm), FBE+AE (mm), LUM (lux), na prévia e no PDF. A célula continua só com o número, sem unidade na frente dele.</li>' +

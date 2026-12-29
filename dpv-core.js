@@ -896,20 +896,12 @@
     return s;
   }
   function tubeLine(t) {
-    /* v61: a linha do tubo no e-mail/WhatsApp leva TODOS os valores das
-       inspeções (com unidade; 12 medições com menor/maior/média), não só
-       os não conformes. Item conforme sem valor e Não aplicável ficam fora. */
-    const itens = aplicarCalculosChecklist(t.checklist || [])
-      .filter(c => !ehNaoAplicavel(c) && (valorComUnidade(c) ||
-        (c.status && c.status !== 'conforme') || alertaFaixaTexto(c)))
-      .map(c => nomeInspecaoComUnidade(c) + ': ' +
-        (valorComUnidade(c) ? valorSemUnidade(c) +
-          (c.status && c.status !== 'conforme' ? ' (' + labelStatus(c.status) + ')' : '')
-          : (c.status && c.status !== 'conforme' ? labelStatus(c.status)
-            : 'fora da faixa (sugere Não conforme)')) +
-        (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
-        (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''));
-    return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (itens.length ? ' — ' + itens.join('; ') : '');
+    /* v76: corpo do e-mail/WhatsApp enxuto — a linha do tubo leva só
+       número, situação e motivo/disposição (Pendente e demais situações
+       com motivo). Os valores das inspeções (FBE, luminosidade etc.)
+       ficam no relatório/PDF (matriz e detalhe), sem poluir a mensagem. */
+    return t.numero + ' — ' + (t.situacao || '') +
+      (txt(t.motivo) ? ' — Motivo/disposição: ' + txt(t.motivo) : '');
   }
   /* Prefixo do tubo (ex.: "26 4"): número completo sem duplicar se já vier completo. */
   function numeroCompleto(prefixo, numero) {
@@ -1215,9 +1207,9 @@
         .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
           if (lista.length) { L.push(b + sit + ' (' + lista.length + '):' + b); lista.forEach(t => L.push('- ' + tubeLine(t))); } }); }
     if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
-    /* v61: sem seção separada de medições calculadas no texto — os valores
-       (incl. menor/maior/média das 12 medições, orvalho e Delta T) já vão
-       na linha de cada tubo/parâmetro, sem duplicar a mensagem. */
+    /* v76: sem valores de inspeção dos tubos no texto do e-mail/WhatsApp
+       (só situação e motivo); valores completos ficam no relatório/PDF.
+       Parâmetros do posto mantêm os valores, pois são o registro do posto. */
     if (sectionVisible(r, 'resumo')) { sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
     if (sectionVisible(r, 'uim')) {
@@ -1671,8 +1663,8 @@
       if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length)
         linha('Recebimentos', r.recebimentos.map(x => x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') +
           (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
-      /* v61: valores já vão na linha de cada tubo/parâmetro (tubeLine),
-         sem seção duplicada de medições calculadas no e-mail. */
+      /* v76: e-mail enxuto — tubo só com situação e motivo (tubeLine);
+         valores das inspeções ficam no relatório/PDF. */
       if (sectionVisible(r, 'resumo')) { linha('Ocorrências', r.ocorrencias);
         linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
       if (sectionVisible(r, 'uim')) {
