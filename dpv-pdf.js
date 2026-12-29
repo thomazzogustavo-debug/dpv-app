@@ -483,11 +483,11 @@
         }
         if (v.tipo === 'parametros' && v.parametros && v.parametros.length) {
           tabela([
-            { rotulo:'Parâmetro', w:250 }, { rotulo:'Valor', w:90 },
-            { rotulo:'Unidade', w:80 }, { rotulo:'Status', w:CW - 420 }
+            { rotulo:'Parâmetro', w:280 }, { rotulo:'Valor', w:110 },
+            { rotulo:'Status', w:CW - 390 }
           ], v.parametros.map(c => ({ celulas: [
-            c.nome + (c.faixa ? ' (' + c.faixa + ')' : ''),
-            c.alertaFaixa || c.valor, c.unidade,
+            (c.nomeComUnidade || c.nome) + (c.faixa ? ' (' + c.faixa + ')' : ''),
+            c.alertaFaixa || (c.valorSemUnidade !== undefined ? c.valorSemUnidade : c.valor),
             { texto:c.statusLabel || '', bold:!!c.status,
               color: c.status === 'conforme' ? CORES.verdeEscuro
                 : c.status === 'nao_conforme' ? CORES.vermelho
@@ -515,8 +515,8 @@
             { rotulo:'Origem', w:105 }, { rotulo:'Item', w:150 },
             { rotulo:'Resultado', w:CW - 350 }, { rotulo:'Status', w:95 }
           ], v.medicoesCalculadas.map(l => ({ celulas: [
-            l.origem, l.nome + (l.faixa ? ' (' + l.faixa + ')' : ''),
-            l.alertaFaixa || (l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '')),
+            l.origem, (l.nomeComUnidade || l.nome) + (l.faixa ? ' (' + l.faixa + ')' : ''),
+            l.alertaFaixa || (l.valorSemUnidade !== undefined ? l.valorSemUnidade : l.valor),
             { texto:l.statusLabel || '', bold:!!l.status,
               color: l.status === 'conforme' ? CORES.verdeEscuro
                 : l.status === 'nao_conforme' ? CORES.vermelho

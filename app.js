@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v71 · 29/12/2026';
+const APP_VERSION = 'v72 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -266,6 +266,19 @@ const area = () => db.estrutura.find(a => a.id === draft.areaId) || db.estrutura
 const planta = () => area().plantas.find(p => p.id === draft.plantaId) || area().plantas[0] || null;
 const posto = () => { const p = planta(); return p ? (p.postos.find(x => x.id === draft.postoId) || p.postos[0] || null) : null; };
 const rotuloPlantaAtual = () => C.rotuloPlanta(area());
+/* v72: editar a unidade de uma inspeção salva no checklist deste posto
+   (estrutura local), p/ próximo tubo/parâmetros e próximos reports.
+   Sem rerender: não perde foco/teclado enquanto digita. */
+function salvarUnidadeInspecao(nome, unidade, indice) {
+  if (!db || !draft) return false;
+  const mudou = C.salvarUnidadeChecklistPosto(db.estrutura, draft.areaId,
+    draft.plantaId, draft.postoId, nome, unidade, indice);
+  (draft.parametros || []).forEach(c => {
+    if (C.nomeItemAtual(c.nome) === C.nomeItemAtual(nome)) c.unidade = String(unidade || '').trim();
+  });
+  if (mudou) save();
+  return mudou;
+}
 function novoDraft() {
   /* v35: data local America/Sao_Paulo (UTC virava o dia às 21h) e último
      área/planta-local/posto deste usuário, validado contra a estrutura. */
@@ -439,17 +452,24 @@ function sincronizarParametros() {
   if (!st || C.tipoPosto(st) !== 'parametros') return;
   const antigos = {};
   draft.parametros.forEach(c => { antigos[String(c.nome || '').toLowerCase()] = c; });
-  draft.parametros = C.aplicarCalculosChecklist((st.itens || []).map(it => {
+  let unidadeMigrada = false;
+  draft.parametros = C.aplicarCalculosChecklist((st.itens || []).map((it, i) => {
     const a = antigos[String(C.nomeItemAtual(it.nome) || '').toLowerCase()] ||
       antigos[String(it.nome || '').toLowerCase()] || {};
+    /* v72: unidade que só estava no rascunho de parâmetros (antes da
+       correção) sobe p/ o checklist do posto; depois o cadastro prevalece. */
+    if (String(a.unidade || '').trim() && !String(it.unidade || '').trim())
+      unidadeMigrada = C.salvarUnidadeChecklistPosto(db.estrutura, draft.areaId,
+        draft.plantaId, draft.postoId, it.nome, a.unidade, i) || unidadeMigrada;
     return { nome: C.nomeItemAtual(it.nome),
-      unidade: a.unidade !== undefined && a.unidade !== '' ? a.unidade : (it.unidade || ''),
+      unidade: it.unidade || '',
       status: a.status || '', valor: a.valor || '',
       calculado: !!a.calculado || C.ehPontoOrvalho(it.nome) || C.ehDeltaT(it.nome),
       ...C.faixaFields(it),
       ...(C.qtdMedicoesItem(it) ? { qtdMedicoes: C.qtdMedicoesItem(it),
         medicoes: Array.isArray(a.medicoes) ? a.medicoes : [] } : {}) };
   }));
+  if (unidadeMigrada) save();
 }
 function visAtual() { const s = posto();
   return C.resolveSectionVisibility(db.secoesConfig || {}, draft.areaId, draft.plantaId, draft.postoId, s ? C.tipoPosto(s) : 'tubos'); }
@@ -744,14 +764,14 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
     }
     if (v.tipo === 'parametros') {
       corpo += '<table class="flash-tabela"><thead><tr><th>Parâmetro</th><th>Valor</th>' +
-        '<th>Unidade</th><th>Status</th></tr></thead><tbody>' +
-        (v.parametros.length ? v.parametros.map(c => '<tr><td>' + esc(c.nome) +
+        '<th>Status</th></tr></thead><tbody>' +
+        (v.parametros.length ? v.parametros.map(c => '<tr><td>' + esc(c.nomeComUnidade || c.nome) +
           (c.faixa ? '<br><small>' + esc(c.faixa) + '</small>' : '') + '</td><td>' +
-          (c.alertaFaixa ? '<b>' + esc(c.alertaFaixa) + '</b>' : esc(c.valor)) +
-          '</td><td>' + esc(c.unidade) + '</td><td>' +
+          (c.alertaFaixa ? '<b>' + esc(c.alertaFaixa) + '</b>' : esc(c.valorSemUnidade !== undefined ? c.valorSemUnidade : c.valor)) +
+          '</td><td>' +
           (c.status ? iconeHtml(c.status) + ' <b>' + esc(c.statusLabel) + '</b>' : '') +
           '</td></tr>').join('')
-          : '<tr><td colspan="4">Nenhum parâmetro no checklist do posto.</td></tr>') +
+          : '<tr><td colspan="3">Nenhum parâmetro no checklist do posto.</td></tr>') +
         '</tbody></table>';
     }
     if (v.recebimentos.length) corpo += '<table class="flash-tabela"><thead><tr><th>Produto / insumo</th>' +
@@ -763,10 +783,10 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
     if ((v.medicoesCalculadas || []).length) corpo +=
       '<div class="flash-detalhe-titulo">MEDIÇÕES CALCULADAS</div>' +
       '<table class="flash-tabela"><thead><tr><th>Origem</th><th>Item</th><th>Resultado</th><th>Status</th></tr></thead><tbody>' +
-      v.medicoesCalculadas.map(l => '<tr><td>' + esc(l.origem) + '</td><td>' + esc(l.nome) +
+      v.medicoesCalculadas.map(l => '<tr><td>' + esc(l.origem) + '</td><td>' + esc(l.nomeComUnidade || l.nome) +
         (l.faixa ? '<br><small>' + esc(l.faixa) + '</small>' : '') +
         '</td><td>' + (l.alertaFaixa ? '<b>' + esc(l.alertaFaixa) + '</b>'
-          : esc(l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : ''))) +
+          : esc(l.valorSemUnidade !== undefined ? l.valorSemUnidade : l.valor)) +
         '</td><td>' + esc(l.statusLabel || '') + '</td></tr>').join('') + '</tbody></table>';
     if (v.detalhe.length) corpo += '<div class="flash-detalhe-titulo">DETALHE — PENDENTES, NÃO CONFORMES, NÃO ACOMPANHADOS, CP E OUTRAS SITUAÇÕES</div>' +
       '<table class="flash-tabela flash-detalhe"><thead><tr><th>' + (v.tipo === 'parametros' ? 'Posto' : 'Tubo') + '</th><th>Item</th><th>Status</th>' +
@@ -1426,7 +1446,7 @@ function atualizarCalculosTela(prefixoParam) {
     if (prefixoParam) return it;
     const qtd = C.qtdMedicoesItem(it);
     return { nome: it.nome,
-      unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(),
+      unidade: (document.querySelector('[data-unidade="' + i + '"]') ? document.querySelector('[data-unidade="' + i + '"]').value : (it.unidade || '')).trim(),
       valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '',
       calculado: C.ehPontoOrvalho(it.nome) || C.ehDeltaT(it.nome),
       ...C.faixaFields(it),
@@ -1841,7 +1861,8 @@ function bindMontar() {
   }));
   document.querySelectorAll('[data-param-unidade]').forEach(inp => inp.addEventListener('input', () => {
     const c = (draft.parametros || [])[+inp.dataset.paramUnidade]; if (!c) return;
-    c.unidade = inp.value; tocarSecao('tubos'); atualizarCalculosTela(true);
+    c.unidade = inp.value; salvarUnidadeInspecao(c.nome, inp.value, +inp.dataset.paramUnidade);
+    tocarSecao('tubos'); atualizarCalculosTela(true);
   }));
   document.querySelectorAll('[data-param-medicao]').forEach(inp => inp.addEventListener('input', () => {
     const [i, j] = inp.dataset.paramMedicao.split(':').map(Number);
@@ -1862,6 +1883,10 @@ function bindMontar() {
   });
   document.querySelectorAll('[data-nc-param]').forEach(b => b.addEventListener('click', () =>
     abrirNC(null, (draft.parametros || [])[+b.dataset.ncParam])));
+  document.querySelectorAll('[data-unidade]').forEach(inp => inp.addEventListener('input', () => {
+    const i = +inp.dataset.unidade, s = posto(), it = s && s.itens[i];
+    if (it) salvarUnidadeInspecao(it.nome, inp.value, i);
+  }));
   document.querySelectorAll('[data-val],[data-unidade],[data-medicao]').forEach(inp =>
     inp.addEventListener('input', () => atualizarCalculosTela(false)));
   // checklist segmentado
@@ -1940,7 +1965,8 @@ function bindMontar() {
     if (tubosBloqueados()) return;
     const [ti, ci] = inp.dataset.editUnidade.split(':').map(Number);
     const c = draft.tubos[ti] && draft.tubos[ti].checklist[ci]; if (!c) return;
-    c.unidade = inp.value; atualizarCalculosTuboEdit(ti);
+    c.unidade = inp.value; salvarUnidadeInspecao(c.nome, inp.value, ci);
+    atualizarCalculosTuboEdit(ti);
   }));
   document.querySelectorAll('[data-edit-medicao]').forEach(inp => inp.addEventListener('input', () => {
     if (tubosBloqueados()) return;
@@ -1980,11 +2006,17 @@ function bindMontar() {
     if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
     lembrarSituacaoOutro(situacao);
     const s = posto();
+    /* v72: garante a unidade digitada no checklist do posto mesmo se o
+       evento de digitação não tiver disparado; vazio limpa a unidade. */
+    s.itens.forEach((it, i) => {
+      const inp = document.querySelector('[data-unidade="' + i + '"]');
+      if (inp) salvarUnidadeInspecao(it.nome, inp.value, i);
+    });
     tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
       checklist: C.aplicarCalculosChecklist(s.itens.map((it, i) => {
         const qtd = C.qtdMedicoesItem(it);
         return { nome: C.nomeItemAtual(it.nome),
-          unidade: ((document.querySelector('[data-unidade="' + i + '"]') || {}).value || it.unidade || '').trim(),
+          unidade: (document.querySelector('[data-unidade="' + i + '"]') ? document.querySelector('[data-unidade="' + i + '"]').value : (it.unidade || '')).trim(),
           status: estado[i] || '',
           valor: (document.querySelector('[data-val="' + i + '"]') || {}).value || '',
           calculado: C.ehPontoOrvalho(it.nome) || C.ehDeltaT(it.nome),
@@ -3221,6 +3253,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v72</b> — Unidade de medida editada numa inspeção fica salva no checklist daquele posto: vale para o próximo tubo, parâmetros e próximos reports, sem mexer em outro posto nem em reports antigos. Nas tabelas de verificações/valores, a unidade vai entre parênteses após o nome da inspeção.</li>' +
     '<li><b>29/12/2026 · v71</b> — Chips dos recentes otimizados para a tela do celular: quebram para a linha de baixo, um embaixo do outro quando necessário, sem rolagem lateral da página.</li>' +
     '<li><b>29/12/2026 · v70</b> — Chips dos recentes acima do campo em todos os temas: um toque preenche o item e os campos ligados, sem abrir teclado nem lista; se não for nenhum dos recentes, digita um novo no campo.</li>' +
     '<li><b>29/12/2026 · v69</b> — Correção no iPhone: a lista de já cadastrados não fica mais atrás do teclado — ela abre acima do campo quando embaixo não cabe, com altura limitada à área visível, e a página rola para trazer o campo para a área útil.</li>' +

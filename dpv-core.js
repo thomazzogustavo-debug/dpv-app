@@ -303,13 +303,34 @@
       valor = valor.slice(0, valor.length - unidade.length - 1).trim();
     return valor;
   }
-  /* v61: valores lançados num checklist, em texto corrido p/ detalhe e
-     saídas de texto: "Luminosidade: 800 lux; FBE Tail: 45 mm". Item sem
+  /* v72: nas tabelas/linhas de verificações e valores, a unidade vai
+     entre parênteses logo após o nome da inspeção — "Tipagem (mm): 65" —
+     e não repetida depois do valor. */
+  function nomeInspecaoComUnidade(c) {
+    const nome = nomeItemAtual(c && c.nome);
+    const unidade = String((c && c.unidade) || '').trim();
+    return nome + (unidade ? ' (' + unidade + ')' : '');
+  }
+  function valorSemUnidade(c) {
+    if (!c || ehNaoAplicavel(c)) return '';
+    const resumo = resumoMedicoes(Object.assign({}, c, { unidade: '' }));
+    if (resumo) return resumo.texto;
+    let valor = String(c.valor || '').trim();
+    const unidade = String(c.unidade || '').trim();
+    if (unidade && valor.toLowerCase().endsWith(' ' + unidade.toLowerCase()))
+      valor = valor.slice(0, valor.length - unidade.length - 1).trim();
+    else if (unidade && valor.toLowerCase().endsWith(unidade.toLowerCase()) &&
+        valor.length > unidade.length && /\d/.test(valor[valor.length - unidade.length - 1] || ''))
+      valor = valor.slice(0, valor.length - unidade.length).trim();
+    return valor;
+  }
+  /* v61/v72: valores lançados num checklist, em texto corrido p/ detalhe e
+     saídas de texto: "Luminosidade (lux): 800; FBE Tail (mm): 45". Item sem
      valor ou Não aplicável fica fora; status só quando não é conforme. */
   function valoresChecklistTexto(lista) {
     return aplicarCalculosChecklist(lista || [])
       .filter(c => !ehNaoAplicavel(c) && valorComUnidade(c))
-      .map(c => nomeItemAtual(c.nome) + ': ' + valorComUnidade(c) +
+      .map(c => nomeInspecaoComUnidade(c) + ': ' + valorSemUnidade(c) +
         (c.status && c.status !== 'conforme' ? ' (' + labelStatus(c.status) + ')' : ''))
       .join('; ');
   }
@@ -320,7 +341,8 @@
     const coletar = (origem, lista) => aplicarCalculosChecklist(lista || []).forEach(c => {
       if (ehNaoAplicavel(c) || !valorComUnidade(c)) return;
       const validacao = validarFaixa(c);
-      linhas.push({ origem, nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
+      linhas.push({ origem, nome: nomeItemAtual(c.nome), nomeComUnidade: nomeInspecaoComUnidade(c),
+        valor: valorExibicao(c), valorSemUnidade: valorSemUnidade(c),
         valorComUnidade: valorComUnidade(c), valorMatriz: valorMatriz(c),
         unidade: String(c.unidade || '').trim(), status: c.status || '',
         statusLabel: c.status ? labelStatus(c.status) : '',
@@ -338,7 +360,8 @@
       const validacao = validarFaixa(c);
       if (resumoMedicoes(c) || ((ehPontoOrvalho(c.nome) || ehDeltaT(c.nome)) &&
           String(c.valor || '').trim()) || (validacao && validacao.fora))
-        linhas.push({ origem, nome: c.nome, valor: valorExibicao(c),
+        linhas.push({ origem, nome: c.nome, nomeComUnidade: nomeInspecaoComUnidade(c),
+          valor: valorExibicao(c), valorSemUnidade: valorSemUnidade(c),
           unidade: c.unidade || '', status: c.status || '',
           statusLabel: c.status ? labelStatus(c.status) : '',
           faixa: textoFaixa(c), foraFaixa: !!(validacao && validacao.fora),
@@ -878,8 +901,8 @@
     const itens = aplicarCalculosChecklist(t.checklist || [])
       .filter(c => !ehNaoAplicavel(c) && (valorComUnidade(c) ||
         (c.status && c.status !== 'conforme') || alertaFaixaTexto(c)))
-      .map(c => nomeItemAtual(c.nome) + ': ' +
-        (valorComUnidade(c) ? valorComUnidade(c) +
+      .map(c => nomeInspecaoComUnidade(c) + ': ' +
+        (valorComUnidade(c) ? valorSemUnidade(c) +
           (c.status && c.status !== 'conforme' ? ' (' + labelStatus(c.status) + ')' : '')
           : (c.status && c.status !== 'conforme' ? labelStatus(c.status)
             : 'fora da faixa (sugere Não conforme)')) +
@@ -1181,8 +1204,8 @@
     if (sectionVisible(r, 'resumo')) sec('Resumo', r.resumo);
     if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length) {
       L.push('', b + 'Parâmetros do posto' + b);
-      aplicarCalculosChecklist(parametrosDe(r)).filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).forEach(c => L.push('- ' + nomeItemAtual(c.nome) +
-        (valorComUnidade(c) ? ': ' + valorComUnidade(c) : '') +
+      aplicarCalculosChecklist(parametrosDe(r)).filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).forEach(c => L.push('- ' + nomeInspecaoComUnidade(c) +
+        (valorComUnidade(c) ? ': ' + valorSemUnidade(c) : '') +
         (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
         (c.status ? ' — ' + labelStatus(c.status) : '') +
         (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''))); }
@@ -1634,8 +1657,8 @@
           r.instrumentos.map(i => '<tr>' + td(i.nome) + td(i.codigo) + td(dataBR(i.calibracao)) + td(i.situacao) + '</tr>').join('') + '</table>');
       if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length)
         linha('Parâmetros do posto', aplicarCalculosChecklist(parametrosDe(r))
-          .filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).map(c => nomeItemAtual(c.nome) +
-          (valorComUnidade(c) ? ': ' + valorComUnidade(c) : '') +
+          .filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).map(c => nomeInspecaoComUnidade(c) +
+          (valorComUnidade(c) ? ': ' + valorSemUnidade(c) : '') +
           (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
           (c.status ? ' — ' + labelStatus(c.status) : '') +
           (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : '')).join('\n'));
@@ -1855,10 +1878,10 @@
       const excecoes = (t.checklist || []).filter(c =>
         c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c));
       if (excecoes.length) excecoes.forEach(c => detalhe.push({
-        tubo: txt(t.numero), item: txt(c.nome),
+        tubo: txt(t.numero), item: nomeInspecaoComUnidade(c),
         status: c.status && c.status !== 'conforme' ? labelStatus(c.status)
           : 'Fora da faixa (sugere Não conforme)',
-        disposicao: [alertaFaixaTexto(c) || (valorComUnidade(c) ? 'Valor encontrado: ' + valorComUnidade(c) +
+        disposicao: [alertaFaixaTexto(c) || (valorComUnidade(c) ? 'Valor encontrado: ' + valorSemUnidade(c) +
           (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') : ''),
           txt(t.motivo)]
           .filter(Boolean).join(' — ') || '—'
@@ -1878,10 +1901,10 @@
     });
     aplicarCalculosChecklist(parametros)
       .filter(c => c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c))
-      .forEach(c => detalhe.push({ tubo: '—', item: txt(c.nome),
+      .forEach(c => detalhe.push({ tubo: '—', item: nomeInspecaoComUnidade(c),
         status: c.status && c.status !== 'conforme' ? labelStatus(c.status)
           : 'Fora da faixa (sugere Não conforme)',
-        disposicao: [alertaFaixaTexto(c) || (valorComUnidade(c) ? 'Valor encontrado: ' + valorComUnidade(c) +
+        disposicao: [alertaFaixaTexto(c) || (valorComUnidade(c) ? 'Valor encontrado: ' + valorSemUnidade(c) +
           (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') : '')]
           .filter(Boolean).join(' — ') || '—' }));
     const contagem = lista => {
@@ -1940,7 +1963,8 @@
       verificacoes: vis('tubos') ? {
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
         parametros: aplicarCalculosChecklist(parametros).filter(c => !ehNaoAplicavel(c))
-          .map(c => ({ nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
+          .map(c => ({ nome: nomeItemAtual(c.nome), nomeComUnidade: nomeInspecaoComUnidade(c),
+          valor: valorExibicao(c), valorSemUnidade: valorSemUnidade(c),
           valorCompleto: valorComUnidade(c), valorMatriz: valorMatriz(c),
           unidade: txt(c.unidade), status: c.status || '',
           statusLabel: c.status ? labelStatus(c.status) : '',
@@ -2024,6 +2048,26 @@
       if (it && !vistos.has(chaveItem(it.nome))) { vistos.add(chaveItem(it.nome)); itens.push(it); }
     });
     return garantirDeltaT(itens).itens;
+  }
+  /* v72: unidade editada no lançamento vira cadastro do checklist do posto.
+     Atualiza só o item daquele área/planta/posto (índice conferido pelo nome;
+     se o índice não bater, procura pelo nome normalizado), inclusive limpar
+     a unidade. Assim vale p/ próximo tubo, parâmetros e próximos reports,
+     sem mexer em outro posto nem reescrever tubos/reports antigos. */
+  function salvarUnidadeChecklistPosto(estrutura, areaId, plantaId, postoId, nome, unidade, indice) {
+    const ar = (estrutura || []).find(a => a && a.id === areaId);
+    const pl = ar && (ar.plantas || []).find(x => x && x.id === plantaId);
+    const st = pl && (pl.postos || []).find(x => x && x.id === postoId);
+    if (!st || !Array.isArray(st.itens)) return false;
+    const chave = chaveItem(nomeItemAtual(nome));
+    let item = Number.isInteger(indice) ? st.itens[indice] : null;
+    if (!item || chaveItem(nomeItemAtual(item.nome)) !== chave)
+      item = st.itens.find(it => it && chaveItem(nomeItemAtual(it.nome)) === chave);
+    if (!item) return false;
+    const nova = txt(unidade);
+    if (txt(item.unidade) === nova) return false;
+    item.unidade = nova;
+    return true;
   }
   /* Mescla sem duplicar (ignora maiúsculas/acentos/espaços); existente prevalece. */
   /* opcoes.atualizarFaixa=false (pacote oficial): faixa do aparelho prevalece,
@@ -2894,5 +2938,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });
