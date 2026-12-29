@@ -37,7 +37,7 @@
   };
   const tomCor = tom => ({ verde:CORES.verdeEscuro, vermelho:CORES.vermelho,
     marrom:CORES.marrom, cinza:CORES.cinzaAzul, preto:'#333333',
-    roxo:CORES.roxo, teal:CORES.teal })[tom] || CORES.navy;
+    roxo:CORES.roxo, teal:CORES.teal, outra:'#7b341e' })[tom] || CORES.navy;
   const PW = 595.28, PH = 841.89, MX = 48, CW = PW - MX * 2;
   const BOTTOM = 776, TOP_NEXT = 78;
 
@@ -205,9 +205,11 @@
           if (cel && typeof cel === 'object' && cel.mesclado) return { mesclado: cel.mesclado };
           const ehObj = cel && typeof cel === 'object';
           const textoCel = ehObj ? cel.texto : cel;
+          const seloW = ehObj && cel.selo ? measure(cel.selo, 'bold', 8) + 18 : 0;
           return { linhas: wrap(textoCel || '', (ehObj && cel.bold) ? 'bold' : 'regular',
-              9.5, c.w - 14),
-            bold: !!(ehObj && cel.bold), color: (ehObj && cel.color) || CORES.preto };
+              9.5, Math.max(24, c.w - 14 - seloW)),
+            bold: !!(ehObj && cel.bold), color: (ehObj && cel.color) || CORES.preto,
+            selo: ehObj ? cel.selo : '', seloCor: ehObj ? cel.seloCor : '', seloW };
         });
         const mesclado = celulas.find(c => c.mesclado);
         const nLinhas = Math.max(1, ...celulas.map(c => c.linhas ? c.linhas.length : 1));
@@ -240,9 +242,17 @@
             texto(cel.mesclado, x + 7, y + (h - 12) / 2 + 1, 'bold', 9.5,
               linha.corMesclado || CORES.marrom);
           } else if (!mesclado || ci === 0) {
+            let dx = 0;
+            if (cel.selo) {
+              const pw = cel.seloW - 6;
+              op({ t:'rect', x:x + 5, y:y + 3, w:pw, h:14, fill:tomCor(cel.seloCor) });
+              texto(cel.selo, x + 5 + (pw - measure(cel.selo, 'bold', 8)) / 2,
+                y + 6, 'bold', 8, CORES.branco);
+              dx = cel.seloW;
+            }
             cel.linhas.forEach((l, li) => {
               const tw = measure(l, cel.bold ? 'bold' : 'regular', 9.5);
-              texto(l, c.centro ? x + (c.w - tw) / 2 : x + 7, y + 5 + li * 12,
+              texto(l, c.centro ? x + (c.w - tw) / 2 : x + 7 + dx, y + 5 + li * 12,
                 cel.bold ? 'bold' : 'regular', 9.5, cel.color);
             });
           }
@@ -416,13 +426,13 @@
           texto('NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.',
             MX + 14, ly + 15, 'bold', 9, CORES.cinzaAzul);
           y += hLeg + 10;
-          const wTubo = 94, wItem = (CW - wTubo) / v.itens.length;
+          const wTubo = 122, wItem = (CW - wTubo) / v.itens.length;
           const linhasMatriz = [];
           v.grupos.forEach(g => {
             linhasMatriz.push({ grupo: g.rotulo + ' (' + g.tubos.length + ')', cor: g.cor });
             g.tubos.forEach(t => linhasMatriz.push({
               corMesclado: tomCor(g.cor),
-              celulas: [{ texto:t.numero, bold:true }].concat(t.mesclado
+              celulas: [{ texto:t.numero, bold:true, selo:t.selo, seloCor:t.seloCor }].concat(t.mesclado
                 ? [{ mesclado:t.mesclado }].concat(v.itens.slice(1).map(() => ''))
                 : t.celulas.map(c => c.status && c.status !== 'nao_aplicavel' ? { icone: c.status } : ''))
             }));
@@ -475,19 +485,21 @@
         }
         if (v.detalhe.length) {
           ensure(70);
-          texto('DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS',
+          texto('DETALHE — PENDENTES, NÃO CONFORMES, NÃO ACOMPANHADOS, CP E OUTRAS',
             MX, y + 2, 'bold', 11.5, CORES.navy);
           y += 22;
           tabela([
-            { rotulo:(v.tipo === 'parametros' ? 'Posto' : 'Tubo'), w:105 }, { rotulo:'Item', w:130 },
-            { rotulo:'Status', w:95 }, { rotulo:'Disposição / motivo / observação', w:CW - 330 }
+            { rotulo:(v.tipo === 'parametros' ? 'Posto' : 'Tubo'), w:105 }, { rotulo:'Item', w:112 },
+            { rotulo:'Status', w:118 }, { rotulo:'Disposição / motivo / observação', w:CW - 335 }
           ], v.detalhe.map(d => ({ celulas: [
             d.tubo, d.item,
             { texto:d.status, bold:true,
-              color: /pendente/i.test(d.status) ? CORES.marrom
+              color: d.status === 'Corte de Compressão' ? CORES.roxo
+                : !['Liberado','Pendente','Reprovado','Sucateado','Não acompanhado','Tubo retrabalhado'].includes(d.status) && !/conforme|faixa/i.test(d.status) ? '#7b341e'
+                : /pendente/i.test(d.status) ? CORES.marrom
                 : /não acompanhado/i.test(d.status) ? CORES.cinzaAzul : CORES.vermelho },
             { texto:d.disposicao,
-              color: /pendente/i.test(d.status) ? CORES.marrom
+              color: d.status === 'Corte de Compressão' ? CORES.roxo : /pendente/i.test(d.status) ? CORES.marrom
                 : /não acompanhado/i.test(d.status) ? CORES.cinzaAzul : CORES.preto } ] })),
             { headerCor: CORES.navy });
         }

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v56 · 28/12/2026';
+const APP_VERSION = 'v58 · 28/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -629,7 +629,7 @@ function capturarGeralEditado() {
   return geral;
 }
 const TOM_CSS = { verde:'#006633', vermelho:'#c1270b', marrom:'#8a5a00',
-  cinza:'#52677a', preto:'#333', roxo:'#660066', teal:'#006b6b' };
+  cinza:'#52677a', preto:'#333', roxo:'#660066', teal:'#006b6b', outra:'#7b341e' };
 function iconeHtml(status) {
   if (!status || status === 'nao_aplicavel') return '';
   const simbolo = { conforme:'✓', nao_conforme:'✕', pendente:'!' }[status] || '';
@@ -701,7 +701,10 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
         v.grupos.map(g => '<tr class="flash-grupo"><td colspan="' + (v.itens.length + 1) +
           '" style="border-left-color:' + TOM_CSS[g.cor] + ';color:' + TOM_CSS[g.cor] + '">' +
           esc(g.rotulo) + ' (' + g.tubos.length + ')</td></tr>' +
-          g.tubos.map(t => '<tr><td class="flash-tubo">' + esc(t.numero) + '</td>' +
+          g.tubos.map(t => '<tr><td class="flash-tubo">' +
+            (t.selo ? '<span class="flash-selo-situacao" style="background:' +
+              (TOM_CSS[t.seloCor] || TOM_CSS.outra) + '">' + esc(t.selo) + '</span> ' : '') +
+            esc(t.numero) + '</td>' +
             (t.mesclado
               ? '<td colspan="' + v.itens.length + '" class="flash-mesclado" style="color:' +
                 TOM_CSS[g.cor] + '">' + esc(t.mesclado) + '</td>'
@@ -735,11 +738,13 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
         '</td><td>' + (l.alertaFaixa ? '<b>' + esc(l.alertaFaixa) + '</b>'
           : esc(l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : ''))) +
         '</td><td>' + esc(l.statusLabel || '') + '</td></tr>').join('') + '</tbody></table>';
-    if (v.detalhe.length) corpo += '<div class="flash-detalhe-titulo">DETALHE — PENDENTES, NÃO CONFORMES E NÃO ACOMPANHADOS</div>' +
+    if (v.detalhe.length) corpo += '<div class="flash-detalhe-titulo">DETALHE — PENDENTES, NÃO CONFORMES, NÃO ACOMPANHADOS, CP E OUTRAS SITUAÇÕES</div>' +
       '<table class="flash-tabela flash-detalhe"><thead><tr><th>' + (v.tipo === 'parametros' ? 'Posto' : 'Tubo') + '</th><th>Item</th><th>Status</th>' +
       '<th>Disposição / motivo / observação</th></tr></thead><tbody>' +
       v.detalhe.map(d => {
-        const cor = /pendente/i.test(d.status) ? TOM_CSS.marrom
+        const cor = d.status === 'Corte de Compressão' ? TOM_CSS.roxo
+          : C.ehSituacaoPersonalizada(d.status) ? TOM_CSS.outra
+          : /pendente/i.test(d.status) ? TOM_CSS.marrom
           : /não acompanhado/i.test(d.status) ? TOM_CSS.cinza : TOM_CSS.vermelho;
         return '<tr><td>' + esc(d.tubo) + '</td><td>' + esc(d.item) + '</td>' +
           '<td><b style="color:' + cor + '">' + esc(d.status) + '</b></td>' +
@@ -780,7 +785,7 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
       '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
       esc(f.legenda) + '</figcaption></figure>').join('') + '</div>');
   else if (!completo && m.fotosTotal) h += '<p class="hint">' + m.fotosTotal +
-    ' foto(s) entram no PDF completo.</p>';
+    ' foto(s) entram no PDF.</p>';
   if (m.assinatura) h += '<div class="flash-assinatura"><b>' + esc(m.assinatura) +
     '</b><span>Verificação e Controle</span></div>';
   if (!continuaTurno) h += '<div class="flash-rodape"><div class="flash-stripe"><i></i><i></i><i></i><i></i><i></i></div>' +
@@ -833,8 +838,7 @@ function secaoFinalHtml() {
       '<div class="final-acoes">' +
       '<button class="alt" id="btn-pdf">PDF do turno</button>' +
       '<button class="ghost" id="btn-email">Copiar e-mail do turno</button>' +
-      '<button class="ghost" id="btn-whats">Copiar WhatsApp do turno</button>' +
-      '<button class="ghost" id="btn-pdf-leve">PDF leve do turno (sem fotos)</button></div></div>';
+      '<button class="ghost" id="btn-whats">Copiar WhatsApp do turno</button></div></div>';
   } else if (finalEscolha === 'posto') {
     painel = '<div class="saida-bloco"><h3>Enviar só este posto</h3>' +
       '<p class="hint">Report individual por posto: sai só o posto escolhido, como um flash report individual deste turno. Os dados do turno não mudam.</p>' +
@@ -843,8 +847,7 @@ function secaoFinalHtml() {
       '<div class="final-acoes">' +
       '<button class="alt" id="btn-pdf-individual">PDF individual</button>' +
       '<button class="ghost" id="btn-email-individual">Copiar e-mail individual</button>' +
-      '<button class="ghost" id="btn-whats-individual">Copiar WhatsApp individual</button>' +
-      '<button class="ghost" id="btn-pdf-leve-individual">PDF leve individual (sem fotos)</button></div></div>';
+      '<button class="ghost" id="btn-whats-individual">Copiar WhatsApp individual</button></div></div>';
   } else if (finalEscolha === 'salvar') {
     painel = '<div class="saida-bloco"><h3>Salvar e fechar</h3>' +
       '<p class="hint">Salvar report guarda o turno inteiro (todos os postos) no Histórico e alimenta a Consulta e Análise. ' +
@@ -1153,7 +1156,7 @@ function fotoLegenda(f) { return (f && typeof f === 'object' && f.legenda) || ''
 const ICONE_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
 function fotosCard() {
   const total = draft.fotos.length, cheio = total >= 12;
-  return '<p class="hint">' + total + ' de 12 foto(s). As evidências entram na seção 9 do relatório/PDF completo, ' +
+  return '<p class="hint">' + total + ' de 12 foto(s). As evidências entram no relatório/PDF, ' +
     'com legenda “Foto N — …” quando você escrever uma.</p>' +
     '<div class="foto-acoes">' +
     '<label class="foto-btn foto-coletar' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
@@ -1169,8 +1172,8 @@ function fotosCard() {
     '</div>';
 }
 /* Otimização das evidências (como no flash report): redimensiona e comprime
-   em JPEG mirando ~170 KB por foto, p/ o PDF completo não ficar pesado
-   (12 fotos ≈ até ~2 MB) e caber no aparelho. PDF leve não leva fotos. */
+   em JPEG mirando ~170 KB por foto, p/ o PDF não ficar pesado
+   (12 fotos ≈ até ~2 MB) e caber no aparelho. */
 function comprimirFoto(img) {
   const ALVO = 170 * 1024;
   for (const lado of [1280, 1024, 800, 640]) {
@@ -1829,12 +1832,10 @@ function bindMontar() {
   on('#btn-whats', 'click', () => { const t = turnoDoDraft();
     copiar(C.consolidatedText(t, true, { ncs: ncsDoTurno(t), geral: true }),
       'WhatsApp do turno (Geral + todos os postos) copiado.'); });
-  on('#btn-pdf-leve', 'click', () => imprimir(turnoDoDraft(), false, 'turno'));
-  on('#btn-pdf', 'click', () => imprimir(turnoDoDraft(), true, 'turno'));
+  on('#btn-pdf', 'click', () => imprimir(turnoDoDraft(), 'turno'));
   on('#btn-email-individual', 'click', () => copiarEmail(reportsConsolidados(postoIndividualSelecionado())));
   on('#btn-whats-individual', 'click', () => copiar(C.consolidatedText(reportsConsolidados(postoIndividualSelecionado()), true), 'WhatsApp individual do posto copiado.'));
-  on('#btn-pdf-leve-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), false, 'individual'));
-  on('#btn-pdf-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), true, 'individual'));
+  on('#btn-pdf-individual', 'click', () => imprimir(reportsConsolidados(postoIndividualSelecionado()), 'individual'));
   document.querySelectorAll('[data-trocar-posto]').forEach(b =>
     b.addEventListener('click', () => trocarPostoTurno(+b.dataset.trocarPosto)));
   on('#add-posto-turno', 'click', () => adicionarPostoTurno(false));
@@ -1929,7 +1930,8 @@ function fotoParaJpeg(src) {
     img.src = src;
   });
 }
-async function imprimir(rs, completo, escopo) {
+async function imprimir(rs, escopo) {
+  const completo = true; /* v58: sem PDF leve — PDF sempre completo, com fotos */
   const turnoObj = (rs && !Array.isArray(rs) && C.ehReportTurno(rs)) ? rs : null;
   const lista = C.expandirPostos((Array.isArray(rs) ? rs : [rs]).filter(Boolean));
   if (!lista.length) return;
@@ -1953,7 +1955,7 @@ async function imprimir(rs, completo, escopo) {
     const nome = 'flash-report-' + (lista[0].data || 'sem-data') + '-' +
       (escopo === 'individual' ? 'individual-' + C.slug(lista[0].posto || 'posto')
         : 'turno-todos-os-postos') +
-      (completo ? '' : '-leve') + '.pdf';
+      '.pdf';
     const arquivo = new File([blob], nome, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
       try {
@@ -2363,14 +2365,12 @@ function reportCard(r0) {
     '<h3>Report do turno — todos os postos</h3>' +
     '<div class="row">' +
     '<button class="ghost" data-saida="pdf-turno">PDF do turno</button>' +
-    '<button class="ghost" data-saida="pdf-leve-turno">PDF leve do turno</button>' +
     '<button class="ghost" data-saida="email-turno">Copiar e-mail do turno</button>' +
     '<button class="ghost" data-saida="whats-turno">Copiar WhatsApp do turno</button></div>' +
     '<h3>Report individual por posto</h3>' +
     '<label>Posto do report individual<select class="saida-posto-individual">' + opcoesPosto + '</select></label>' +
     '<div class="row">' +
     '<button class="ghost" data-saida="pdf-individual">PDF individual</button>' +
-    '<button class="ghost" data-saida="pdf-leve-individual">PDF leve individual</button>' +
     '<button class="ghost" data-saida="email-individual">Copiar e-mail individual</button>' +
     '<button class="ghost" data-saida="whats-individual">Copiar WhatsApp individual</button></div></div></details>';
 }
@@ -2383,8 +2383,7 @@ function bindReportCards(el) {
       const individual = b.dataset.saida.endsWith('-individual');
       const lista = C.selecionarPostosSaida(r, individual ? (sel ? sel.value : '0') : 'todos');
       const escopo = individual ? 'individual' : 'turno';
-      if (b.dataset.saida.startsWith('pdf-leve')) imprimir(individual ? lista : r, false, escopo);
-      else if (b.dataset.saida.startsWith('pdf')) imprimir(individual ? lista : r, true, escopo);
+      if (b.dataset.saida.startsWith('pdf')) imprimir(individual ? lista : r, escopo);
       else if (b.dataset.saida.startsWith('email'))
         copiarEmail(individual ? lista : r, individual ? undefined : { ncs: ncsDoTurno(r), geral: true });
       else copiar(individual ? C.consolidatedText(lista, true)
@@ -2949,6 +2948,8 @@ function renderSobre() {
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
+    '<li><b>28/12/2026 · v58</b> — PDF leve removido de todas as telas (Finalizar report, Histórico e Consulta, turno e individual): fica só o PDF, sempre completo com fotos.</li>' +
+    '<li><b>28/12/2026 · v57</b> — Corte de Compressão (CP) e situação Outro iguais às outras na matriz: selo maiúsculo colorido na frente do tubo, linha mesclada no padrão Pendente/Não acompanhado e presença no detalhe.</li>' +
     '<li><b>28/12/2026 · v56</b> — Matéria-prima sem coluna Troca: tabela Produto, Lote, Fabricante e Data e hora; se o lote trocar, entra uma linha nova logo abaixo do produto com a data/hora e o novo lote, só quando houver troca.</li>' +
     '<li><b>28/12/2026 · v55</b> — PDF do turno sem duplicar: abertura com resumo e postos verificados, detalhe de cada posto com verificações realizadas, matéria-prima, inspetores e instrumentos, e ocorrências, paradas/impactos, segurança, pendências e Registro no UIM uma única vez no final.</li>' +
     '<li><b>28/12/2026 · v54</b> — PDF do turno completo: abre com o Geral do turno e depois traz o bloco detalhado de cada posto verificado — verificações realizadas com matriz e detalhe, matéria-prima, inspetores e instrumentos — inclusive com um posto só. Numeração das seções sequencial, sem pular nem repetir.</li>' +
