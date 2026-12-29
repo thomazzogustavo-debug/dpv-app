@@ -1014,6 +1014,115 @@
         .filter(m => txt(m.tipo));
     return resultado;
   }
+
+  /* v65: listas de dados salvos para o verificador ESCOLHER — nada entra
+     sozinho no novo report. Reúne cadastros e reports antigos (inclusive
+     o de ontem), mais recentes primeiro, sem duplicar. Em todos os temas
+     vale o mesmo fluxo: escolher um cadastrado ou cadastrar um novo. */
+  function opcoesDadosSalvos(dados) {
+    const d = dados || {};
+    const ordenados = reportsPorRecencia(d.reports || [])
+      .map(r => normalizarReportTurno(r));
+    const postos = ordenados.flatMap(r => expandirPostos([r]));
+    const rotuloProjeto = x => [x.projeto, x.cliente, x.dimensoes]
+      .map(txt).filter(Boolean).join(' · ');
+    const projetosMap = new Map();
+    const juntarProjeto = x0 => {
+      const x = { projeto: txt(x0 && x0.projeto), cliente: txt(x0 && x0.cliente),
+        dimensoes: txt(x0 && x0.dimensoes) };
+      if (!x.projeto && !x.cliente && !x.dimensoes) return;
+      const chave = x.projeto ? 'p|' + chaveTexto(x.projeto)
+        : 'c|' + chaveTexto(x.cliente) + '|' + chaveTexto(x.dimensoes);
+      const atual = projetosMap.get(chave);
+      if (!atual) projetosMap.set(chave, x);
+      else { if (!atual.cliente) atual.cliente = x.cliente;
+        if (!atual.dimensoes) atual.dimensoes = x.dimensoes; }
+    };
+    ordenados.forEach(juntarProjeto);
+    [...(d.projetos || [])].reverse().forEach(juntarProjeto);
+    const projetos = [...projetosMap.values()]
+      .map(x => Object.assign({}, x, { rotulo: rotuloProjeto(x) }));
+
+    const shiftMap = new Map();
+    const juntarShift = nome => { const n = txt(nome);
+      if (n && !shiftMap.has(chaveTexto(n))) shiftMap.set(chaveTexto(n), n); };
+    postos.forEach(p => juntarShift(p.shiftLeader));
+    [...(d.shiftLeaders || [])].reverse().forEach(juntarShift);
+
+    const mpMap = new Map();
+    const juntarMP = m0 => {
+      const m = normalizarMateriaPrima(cloneJson(m0) || {});
+      m.tipo = txt(m.tipo); m.lote = txt(m.lote); m.fabricante = txt(m.fabricante);
+      m.obs = txt(m.obs); m.escopo = m.escopo === 'posto' ? 'posto' : 'geral';
+      if (!m.tipo) return;
+      const chave = [m.tipo, m.lote, m.fabricante, m.dataHoraInicio,
+        m.horaInicio, m.escopo, m.obs,
+        JSON.stringify(m.historicoLotes || [])].map(chaveTexto).join('|');
+      if (mpMap.has(chave)) return;
+      m.rotulo = [m.tipo, m.lote ? 'lote ' + m.lote : '', m.fabricante,
+        m.dataHoraInicio ? fmtDataHora(m.dataHoraInicio) : m.horaInicio,
+        m.escopo === 'posto' ? 'só neste posto' : 'geral']
+        .filter(Boolean).join(' · ');
+      mpMap.set(chave, m);
+    };
+    postos.forEach(p => (p.materiasPrimas || []).forEach(juntarMP));
+    [...(d.materiasPrimas || [])].reverse().forEach(juntarMP);
+
+    const inspMap = new Map();
+    const juntarInsp = i0 => {
+      const i = { nome: txt(i0 && i0.nome), matricula: txt(i0 && i0.matricula) };
+      if (!i.nome) return;
+      const chave = chaveTexto(i.nome) + '|' + chaveTexto(i.matricula);
+      if (!inspMap.has(chave))
+        inspMap.set(chave, Object.assign({}, i,
+          { rotulo: i.nome + (i.matricula ? ' · matrícula ' + i.matricula : '') }));
+    };
+    postos.forEach(p => (p.inspetores || []).forEach(juntarInsp));
+    [...(d.inspetores || [])].reverse().forEach(juntarInsp);
+
+    const instMap = new Map();
+    const juntarInst = i0 => {
+      const i = { nome: txt(i0 && i0.nome), codigo: txt(i0 && i0.codigo),
+        calibracao: txt(i0 && i0.calibracao),
+        situacao: txt(i0 && i0.situacao) || 'Conforme' };
+      if (!i.nome) return;
+      const chave = chaveTexto(i.nome) + '|' + chaveTexto(i.codigo);
+      if (!instMap.has(chave))
+        instMap.set(chave, Object.assign({}, i, { rotulo: [i.nome, i.codigo,
+          i.calibracao ? 'calibração ' + dataBR(i.calibracao) : '', i.situacao]
+          .filter(Boolean).join(' · ') }));
+    };
+    postos.forEach(p => (p.instrumentos || []).forEach(juntarInst));
+    [...(d.instrumentos || [])].reverse().forEach(juntarInst);
+
+    const recebProdutos = new Map(), recebFornecedores = new Map();
+    postos.forEach(p => (p.recebimentos || []).forEach(r => {
+      const prod = txt(r && r.produto), forn = txt(r && r.fornecedor);
+      if (prod && !recebProdutos.has(chaveTexto(prod))) recebProdutos.set(chaveTexto(prod), prod);
+      if (forn && !recebFornecedores.has(chaveTexto(forn))) recebFornecedores.set(chaveTexto(forn), forn);
+    }));
+    /* Checklists já cadastrados em QUALQUER área/planta/posto do sistema. */
+    const checklists = [];
+    (d.estrutura || []).forEach(a => (a.plantas || []).forEach(pl =>
+      (pl.postos || []).forEach(st => {
+        const itens = (st.itens || []).filter(it => txt(it && it.nome));
+        if (!itens.length) return;
+        checklists.push({ areaId: a.id, plantaId: pl.id, postoId: st.id,
+          area: a.nome, planta: pl.nome, posto: st.nome,
+          itens: itens.map(it => Object.assign({}, cloneJson(it))),
+          rotulo: a.nome + ' · ' + pl.nome + ' · ' + st.nome +
+            ' (' + itens.length + (itens.length === 1 ? ' item' : ' itens') + ')' });
+      })));
+    return { projetos,
+      clientes: [...new Set(projetos.map(x => x.cliente).filter(Boolean))],
+      dimensoes: [...new Set(projetos.map(x => x.dimensoes).filter(Boolean))],
+      shiftLeaders: [...shiftMap.values()],
+      materiasPrimas: [...mpMap.values()],
+      inspetores: [...inspMap.values()],
+      instrumentos: [...instMap.values()], checklists,
+      recebimentoProdutos: [...recebProdutos.values()],
+      recebimentoFornecedores: [...recebFornecedores.values()] };
+  }
   /* v64: matéria-prima pré-preenchida continua editável campo a campo,
      sem perder a linha do tempo: lote/fabricante editados são os atuais
      (última entrada); data e hora editada é a de início (primeira). */
@@ -2785,5 +2894,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });

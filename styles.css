@@ -408,3 +408,9 @@ input[type="datetime-local"],input[type="date"],input[type="time"]{box-sizing:bo
 .previa-saida h4{margin:0 0 6px;color:var(--azul2)}
 .previa-saida ul{margin:0;padding-left:18px}
 .previa-texto-exato{max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+
+/* v65: escolher cadastrado ou cadastrar novo, em todos os temas */
+.salvos-box{background:#eef6f6;border:1.5px solid #9fc4c4;border-radius:12px;padding:12px;margin:10px 0}
+.salvos-box>b{display:block;color:var(--teal);font-size:15px;margin-bottom:6px}
+.salvos-grid{align-items:start}
+.novo-titulo{color:var(--teal);font-size:15px;margin:16px 0 8px}
