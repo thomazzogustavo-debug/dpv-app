@@ -171,9 +171,13 @@
         let x = MX;
         op({ t:'rect', x:MX, y, w:CW, h:23, fill:headerCor });
         colunas.forEach(c => {
-          const tw = measure(c.rotulo, 'bold', headerSize);
-          texto(c.rotulo, c.centro ? x + (c.w - tw) / 2 : x + 7, y + 6.5,
-            'bold', headerSize, CORES.branco);
+          /* v62: cabeçalho encolhe p/ caber na coluna (FBE+AE/CHANF sem
+             sobrepor o vizinho), nunca estoura a célula. */
+          let hs = headerSize;
+          while (hs > 6 && measure(c.rotulo, 'bold', hs) > c.w - 5) hs -= .2;
+          const tw = measure(c.rotulo, 'bold', hs);
+          texto(c.rotulo, c.centro ? x + (c.w - tw) / 2 : x + 7, y + (23 - hs) / 2 - 1,
+            'bold', hs, CORES.branco);
           x += c.w;
         });
         y += 23;
@@ -206,7 +210,7 @@
           if (cel && typeof cel === 'object' && (cel.icone || cel.valorMatriz))
             return { icone: cel.icone || '', valorMatriz: cel.valorMatriz || '',
               linhasValor: cel.valorMatriz
-                ? wrap(cel.valorMatriz, 'bold', 7.5, Math.max(18, c.w - 4)) : [] };
+                ? wrap(cel.valorMatriz, 'bold', 8.4, Math.max(18, c.w - 3)) : [] };
           if (cel && typeof cel === 'object' && cel.mesclado) return { mesclado: cel.mesclado };
           const ehObj = cel && typeof cel === 'object';
           const textoCel = ehObj ? cel.texto : cel;
@@ -219,7 +223,7 @@
         const mesclado = celulas.find(c => c.mesclado);
         const nLinhas = Math.max(1, ...celulas.map(c => c.linhas ? c.linhas.length : 1));
         const hValor = Math.max(0, ...celulas.map(c => c.linhasValor && c.linhasValor.length
-          ? (c.icone ? 24 : 8) + c.linhasValor.length * 9.5 : 0));
+          ? (c.icone ? 25 : 8) + c.linhasValor.length * 10.5 : 0));
         const h = Math.max(20, nLinhas * 12 + 9, hValor);
         if (y + h > BOTTOM) { novaPagina(false); desenhaHeader(); }
         if (zebra % 2 === 1) op({ t:'rect', x:MX, y, w:CW, h, fill:CORES.zebra });
@@ -242,14 +246,17 @@
             } else if (cel.icone === 'pendente') {
               op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.laranja });
               texto('!', cx - measure('!', 'bold', 10) / 2, cy - 5, 'bold', 10, CORES.branco);
+            } else if (cel.icone === 'nao_aplicavel') {
+              /* v62: traço cinza, sem círculo, p/ Não aplicável. */
+              texto('—', cx - measure('—', 'bold', 11) / 2, cy - 5.5, 'bold', 11, CORES.cinzaAzul);
             } else if (cel.icone) {
               op({ t:'circle', x:cx, y:cy, r:7, fill:'#e2e8f0' });
               texto('—', cx - measure('—', 'bold', 9) / 2, cy - 4.5, 'bold', 9, CORES.cinzaAzul);
             }
             (cel.linhasValor || []).forEach((lv, li) => {
-              const twv = measure(lv, 'bold', 7.5);
+              const twv = measure(lv, 'bold', 8.4);
               texto(lv, x + (c.w - twv) / 2,
-                y + (cel.icone ? 21 : 6) + li * 9.5, 'bold', 7.5, CORES.preto);
+                y + (cel.icone ? 21.5 : 6) + li * 10.5, 'bold', 8.4, CORES.preto);
             });
           } else if (cel.mesclado) {
             texto(cel.mesclado, x + 7, y + (h - 12) / 2 + 1, 'bold', 9.5,
@@ -418,7 +425,7 @@
           op({ t:'rect', x:MX, y, w:CW, h:hLeg, fill:CORES.fundo, stroke:CORES.borda, sw:.7 });
           let lx = MX + 14;
           [['conforme','Conforme',CORES.verdeEscuro],['nao_conforme','Não conforme',CORES.vermelho],
-           ['pendente','Pendente',CORES.laranja]]
+           ['pendente','Pendente',CORES.laranja],['nao_aplicavel','Não aplicável',CORES.cinzaAzul]]
           .forEach(([icone, rotulo, cor]) => {
             const cx = lx + 7, cy = y + 17;
             if (icone === 'conforme') { op({ t:'circle', x:cx, y:cy, r:7, fill:cor });
@@ -428,8 +435,7 @@
               op({ t:'path', pts:[[cx+3,cy-3],[cx-3,cy+3]], color:CORES.branco, w:1.8 }); }
             else if (icone === 'pendente') { op({ t:'circle', x:cx, y:cy, r:7, fill:cor });
               texto('!', cx - measure('!', 'bold', 10) / 2, cy - 5, 'bold', 10, CORES.branco); }
-            else { op({ t:'circle', x:cx, y:cy, r:7, fill:'#e2e8f0' });
-              texto('—', cx - measure('—', 'bold', 9) / 2, cy - 4.5, 'bold', 9, cor); }
+            else texto('—', cx - measure('—', 'bold', 11) / 2, cy - 5.5, 'bold', 11, cor);
             texto(rotulo, lx + 19, y + 12, 'bold', 9.5, CORES.preto);
             lx += 19 + measure(rotulo, 'bold', 9.5) + 26;
           });
@@ -442,7 +448,7 @@
           texto('NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.',
             MX + 14, ly + 28, 'bold', 9, CORES.cinzaAzul);
           y += hLeg + 10;
-          const wTubo = 122, wItem = (CW - wTubo) / v.itens.length;
+          const wTubo = 112, wItem = (CW - wTubo) / v.itens.length;
           const linhasMatriz = [];
           v.grupos.forEach(g => {
             linhasMatriz.push({ grupo: g.rotulo + ' (' + g.tubos.length + ')', cor: g.cor });
@@ -450,9 +456,10 @@
               corMesclado: tomCor(g.cor),
               celulas: [{ texto:t.numero, bold:true, selo:t.selo, seloCor:t.seloCor }].concat(t.mesclado
                 ? [{ mesclado:t.mesclado }].concat(v.itens.slice(1).map(() => ''))
-                : t.celulas.map(c => (c.status && c.status !== 'nao_aplicavel') || c.valorMatriz
-                    ? { icone: c.status && c.status !== 'nao_aplicavel' ? c.status : '',
-                        valorMatriz: c.valorMatriz || '' } : ''))
+                : t.celulas.map(c => c.naoAplicavel
+                    ? { icone: 'nao_aplicavel', valorMatriz: '' }
+                    : (c.status || c.valorMatriz
+                      ? { icone: c.status || '', valorMatriz: c.valorMatriz || '' } : '')))
             }));
           });
           tabela([{ rotulo:'TUBO', w:wTubo }].concat(

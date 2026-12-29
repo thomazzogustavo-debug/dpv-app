@@ -173,12 +173,14 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .flash-tabela td{padding:7px 9px;border-bottom:1px solid #dbe4ee;vertical-align:top}
 .flash-tabela tbody tr:nth-child(even) td{background:#eef3f8}
 .flash-tabela tr.flash-mp-troca td{background:#f7fafc;color:#52677a;font-style:italic;padding-left:22px}
-.flash-matriz th{text-align:center;font-size:11px;padding:8px 2px}
+.flash-matriz{table-layout:fixed}.flash-matriz th{text-align:center;font-size:10px;padding:8px 1px;overflow-wrap:anywhere;line-height:1.15}
+.flash-matriz th:first-child{width:23%}
 .flash-matriz th:first-child{text-align:left;padding-left:9px}
 .flash-matriz td{border-right:1px solid #dbe4ee}
 .flash-tubo{font-weight:800;white-space:nowrap}
 .flash-cel-icone{text-align:center;vertical-align:top}
-.flash-cel-valor{display:block;font-size:11px;font-weight:700;color:#16202a;margin-top:2px;overflow-wrap:anywhere}
+.flash-cel-valor{display:block;font-size:12.5px;font-weight:800;color:#16202a;margin-top:2px;overflow-wrap:anywhere;line-height:1.15}
+.flash-traco-na{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;color:#52677a;font-size:16px;font-weight:800;line-height:1;vertical-align:middle}
 .flash-nota-teal{color:#006b6b;font-weight:700}
 .flash-grupo td{background:#eef3f8!important;font-weight:800;border-left:6px solid #006633;padding:8px 12px}
 .flash-mesclado{font-weight:800}

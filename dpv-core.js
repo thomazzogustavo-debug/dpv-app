@@ -1603,10 +1603,14 @@
             ? (sit === 'Corte de Compressão' ? 'CP — CORTE DE COMPRESSÃO'
               : String(sit).toUpperCase()) : '',
           celulas: itens.map(it => {
-            const c = (t.checklist || []).find(x => txt(x.nome) === it.nome) || {};
-            return ehNaoAplicavel(c)
-              ? { status: '', valor: '', valorMatriz: '', valorCompleto: '', unidade: '' }
-              : { status: c.status || '', valor: valorExibicao(c),
+            const c = (t.checklist || []).find(x => txt(x.nome) === it.nome);
+            /* v62: Não aplicável (e item sem registro neste tubo) vira traço
+               cinza na matriz, sem espaço vazio; valor continua fora. */
+            if (!c || ehNaoAplicavel(c))
+              return { status: 'nao_aplicavel', naoAplicavel: true,
+                semRegistro: !c, traco: '—', valor: '', valorMatriz: '',
+                valorCompleto: '', unidade: '' };
+            return { status: c.status || '', valor: valorExibicao(c),
                   valorMatriz: valorMatriz(c), valorCompleto: valorComUnidade(c),
                   unidade: txt(c.unidade),
                   faixa: textoFaixa(c), foraFaixa: !!alertaFaixaTexto(c),
