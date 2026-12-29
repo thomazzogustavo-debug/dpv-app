@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v66 · 29/12/2026';
+const APP_VERSION = 'v67 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -89,7 +89,8 @@ function load() {
 }
 let db = null, draft = null, turnoDraft = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
-    faixasSalvasMsg = '', tubosAbertos = new Set(), ultimoRascunhoSalvoEm = null;
+    faixasSalvasMsg = '', tubosAbertos = new Set(), ultimoRascunhoSalvoEm = null,
+    mpSalvaSelecionada = null;
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -931,10 +932,8 @@ function checklistCard() {
   return '<div class="checklist-editor"><h3>Adicionar Inspeções / Check List</h3>' +
     '<label>1. Escolha o posto / atividade<select id="check-posto">' +
     (opcoes || '<option value="">— cadastre um posto primeiro —</option>') + '</select></label>' +
-    listaSalvos('check-salvo', 'Checklist já cadastrado (todas as áreas, plantas e postos)',
-      dadosSalvos().checklists, 'Nenhum checklist cadastrado ainda') +
-    '<div class="row"><button type="button" class="ghost" id="check-usar-salvo">Usar checklist escolhido</button></div>' +
-    tituloNovo('escreva ou importe as inspeções abaixo.') +
+    '<label>Checklist de outro posto<input id="check-salvo" list="check-salvo-list" autocomplete="off" placeholder="Escolha na lista ou escreva abaixo">' +
+    datalistHtml('check-salvo-list', dadosSalvos().checklists.map(c => c.rotulo)) + '</label>' +
     '<p class="hint">O posto atual já vem selecionado; troque se as inspeções forem para outro posto. ' +
     'Depois escreva uma inspeção por linha, no modelo <b>Item;Unidade;Mínimo;Máximo</b> ' +
     '(unidade e faixa opcionais), ou importe um arquivo Excel (.xlsx) ou CSV com essas colunas. ' +
@@ -1080,28 +1079,36 @@ function removerPlantaUI(areaId, plantaId) {
   toast(info.rotulo + ' removido: ' + nomePlanta + '. Reports antigos preservados.');
 }
 
-/* v65: em todos os temas, escolher um cadastrado ou cadastrar um novo.
-   A lista é visível (select), não só sugestão ao digitar; nada é
-   preenchido sozinho — só entra o que o verificador escolher. */
+/* v67: simples e funcional — a escolha do já cadastrado fica na própria
+   caixa de texto do item (datalist/autocomplete). Escolheu um salvo, os
+   campos ligados preenchem; digitou algo novo, cadastra ao adicionar/
+   salvar. Sem blocos separados diferenciando cadastrado de novo. */
 function dadosSalvos() { return C.opcoesDadosSalvos(db || {}); }
-function listaSalvos(id, rotulo, itens, vazio) {
-  return '<div class="salvos-box"><b>Escolher cadastrado</b>' +
-    '<label>' + rotulo + '<select id="' + id + '">' +
-    '<option value="">— escolher na lista —</option>' +
-    (itens.length ? itens.map((x, i) =>
-      '<option value="' + i + '">' + esc(x.rotulo || x) + '</option>').join('')
-      : '<option value="" disabled>' + esc(vazio) + '</option>') +
-    '</select></label></div>';
+function datalistHtml(id, valores) {
+  return '<datalist id="' + id + '">' +
+    [...new Set((valores || []).filter(Boolean))].map(v =>
+      '<option value="' + esc(v) + '">').join('') + '</datalist>';
 }
-const tituloNovo = texto =>
-  '<p class="novo-titulo"><b>Ou cadastrar novo</b> — ' + texto + '</p>';
+/* Opções da caixa com valor único (rótulo completo do item salvo);
+   rótulo repetido ganha sufixo só para não confundir a escolha. */
+function opcoesCaixa(itens) {
+  const vistos = new Map();
+  return (itens || []).map(item => {
+    let valor = item.rotulo || '';
+    const n = (vistos.get(valor) || 0) + 1; vistos.set(valor, n);
+    if (n > 1) valor += ' (' + n + ')';
+    return { valor, item };
+  });
+}
+const normCaixa = v => String(v || '').trim().toLowerCase();
 function renderMontar() {
   sincronizarParametros();
   const a = area(), p = planta(), s = posto(), vis = visAtual();
   const el = $('#tab-montar');
   const sug = C.projectSuggestions(db.projetos || [], db.reports || []);
   const salvos = dadosSalvos();
-  const datalist = (id, valores) => '<datalist id="' + id + '">' + valores.map(v => '<option value="' + esc(v) + '">').join('') + '</datalist>';
+  mpSalvaSelecionada = null;
+  const datalist = datalistHtml;
   let n = 0; const num = () => ++n;
   const ocultas = C.SECOES.filter(x => !x.essencial && vis[x.id] === false);
   const barraOcultas = ocultas.length
@@ -1112,14 +1119,13 @@ function renderMontar() {
   postosTurnoCard() +
   secaoCard('onde', num(), 'Posto verificado — onde você está?',
   '<p class="hint">Área → ' + esc(rotuloPlantaAtual().toLowerCase()) + ' → posto. Não achou a planta/local ou o posto? Use os botões abaixo para cadastrar na hora — fica salvo para os próximos turnos. Para corrigir o nome, toque em Renomear; para tirar da lista, toque em Remover (pede confirmação e não apaga reports antigos). Seção usada e preenchida: toque em “Concluir seção” para minimizar com resumo e selo; toque de novo para conferir/editar. Seções que não servem para a área podem ser minimizadas (▾) ou ocultadas; o ajuste fica salvo por área e pode ser refinado em Cadastros.</p>' +
-  '<div class="salvos-box"><b>Escolher cadastrado</b><div class="grid">' +
+  '<div class="grid">' +
   '<label>Área<select id="f-area">' + opts(db.estrutura, a.id, x => x.nome + ' — ' + x.supervisor) + '</select></label>' +
   '<label>' + esc(rotuloPlantaAtual()) + '<select id="f-planta">' +
     (a.plantas.length ? opts(a.plantas, p && p.id)
       : '<option value="">— nenhum cadastrado ainda —</option>') + '</select></label>' +
   '<label>Posto / atividade<select id="f-posto">' + (p && p.postos.length ? opts(p.postos, s && s.id) : '<option value="">— nenhum posto ainda —</option>') + '</select></label>' +
-  '</div></div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
-  tituloNovo('cadastre planta/local, posto/atividade ou inspeções abaixo — vale para todas as áreas, plantas e postos.') +
+  '</div><p class="hint">Supervisor: <b>' + esc(a.supervisor) + '</b></p>' +
   '<div class="row">' +
   '<button class="ghost" id="add-planta">+ Cadastrar Planta/Local</button>' +
   (p ? '<button class="ghost" id="rename-planta">Renomear planta/local</button>' +
@@ -1135,62 +1141,52 @@ function renderMontar() {
   '<label>Data<input type="date" id="f-data" value="' + esc(draft.data) + '"></label>' +
   '<label>Início do turno<input type="time" id="f-ti" value="' + esc(draft.turnoInicio) + '"></label>' +
   '<label>Fim do turno<input type="time" id="f-tf" value="' + esc(draft.turnoFim) + '"></label></div>' +
-  '<div class="grid salvos-grid">' +
-  listaSalvos('salvo-projeto', 'Projeto · cliente · dimensões já salvos',
-    salvos.projetos, 'Nenhum projeto salvo ainda') +
-  listaSalvos('salvo-sl', 'Shift Leader já salvo',
-    salvos.shiftLeaders.map(nome => ({ rotulo: nome })),
-    'Nenhum Shift Leader salvo ainda') + '</div>' +
-  tituloNovo('preencha os campos abaixo; ao salvar o report, ficam na lista para os próximos.') +
   '<div class="grid">' +
-  '<label>Shift Leader / responsável da planta<input id="f-sl" list="sl-list" value="' + esc(draft.shiftLeader) + '" placeholder="Nome novo"><datalist id="sl-list">' +
-    salvos.shiftLeaders.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
-  '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Projeto novo">' + datalist('projeto-list', sug.projeto) + '</label>' +
-  '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Cliente novo">' + datalist('cliente-list', sug.cliente) + '</label>' +
-  '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Ex.: 24&quot; x 12,7 mm">' + datalist('dimensoes-list', sug.dimensoes) + '</label>' +
-  '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. <b>Nada entra sozinho:</b> escolha projeto/cliente/dimensões e Shift Leader nas listas de cadastrados ou cadastre novos nos campos.</p>') : '') +
+  '<label>Shift Leader / responsável da planta<input id="f-sl" list="sl-list" autocomplete="off" value="' + esc(draft.shiftLeader) + '" placeholder="Escolha ou digite">' +
+    datalist('sl-list', salvos.shiftLeaders) + '</label>' +
+  '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Escolha ou digite">' +
+    datalist('projeto-list', salvos.projetos.map(x => x.projeto).concat(sug.projeto)) + '</label>' +
+  '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Escolha ou digite">' +
+    datalist('cliente-list', salvos.clientes.concat(sug.cliente)) + '</label>' +
+  '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Escolha ou digite — ex.: 24&quot; x 12,7 mm">' +
+    datalist('dimensoes-list', salvos.dimensoes.concat(sug.dimensoes)) + '</label>' +
+  '</div><p class="hint">Toque num campo para escolher um já cadastrado ou digite um novo. Data, horário, verificador e projeto valem para todos os postos do turno.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
   '<div id="mp-list">' + chipsMP() + '</div>' +
-  listaSalvos('salvo-mp', 'Matéria-prima já salva (produto · lote · fabricante · data e hora)',
-    salvos.materiasPrimas, 'Nenhuma matéria-prima salva ainda') +
-  '<div class="row"><button class="ghost" id="mp-add-salva">+ Adicionar matéria-prima escolhida</button></div>' +
-  tituloNovo('preencha produto, lote, fabricante e data e hora abaixo.') +
   '<div class="grid">' +
-  '<label>Produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
-    [...new Set(C.MP_REV06.concat(salvos.materiasPrimas.map(m => m.tipo)))]
-      .map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
-  '<label>Lote<input id="mp-lote"></label><label>Fabricante<input id="mp-fab"></label><label>Data e hora<input type="datetime-local" id="mp-datahora"></label>' +
+  '<label>Produto<input id="mp-tipo" list="mp-list2" autocomplete="off" placeholder="Escolha ou digite">' +
+    datalist('mp-list2', opcoesCaixa(salvos.materiasPrimas).map(o => o.valor)
+      .concat(C.MP_REV06)) + '</label>' +
+  '<label>Lote<input id="mp-lote" list="mp-lote-list" autocomplete="off">' +
+    datalist('mp-lote-list', salvos.materiasPrimas.map(m => m.lote)) + '</label>' +
+  '<label>Fabricante<input id="mp-fab" list="mp-fab-list" autocomplete="off">' +
+    datalist('mp-fab-list', salvos.materiasPrimas.map(m => m.fabricante)) + '</label>' +
+  '<label>Data e hora<input type="datetime-local" id="mp-datahora"></label>' +
   '<label>Onde usa<select id="mp-escopo"><option value="geral">Geral</option><option value="posto">Só neste posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
-  '<div class="row"><button class="ghost" id="mp-add">+ Cadastrar e adicionar matéria-prima nova</button></div>' +
-  '<p class="hint">Escolhida da lista, entra com lote, fabricante, data e hora e troca de lote já salvos — tudo editável depois. Se o lote trocar durante o turno, use “Trocar lote”. Só marque “Só neste posto” quando a matéria-prima for específica dele.</p>') : '') +
+  '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div>' +
+  '<p class="hint">Escolher um produto já cadastrado preenche lote, fabricante e data e hora. Se o lote trocar durante o turno, use “Trocar lote” no item adicionado.</p>') : '') +
 
   (vis.inspetores ? secaoCard('inspetores', num(), 'Inspetores do posto',
   '<div id="insp-list">' + chipsInsp() + '</div>' +
-  listaSalvos('salvo-inspetor', 'Inspetor já salvo (nome · matrícula)',
-    salvos.inspetores, 'Nenhum inspetor salvo ainda') +
-  '<div class="row"><button class="ghost" id="insp-add-salvo">+ Adicionar inspetor escolhido</button></div>' +
-  tituloNovo('preencha nome e matrícula abaixo.') +
   '<div class="grid">' +
-  '<label>Nome<input id="insp-nome" list="insp-nome-list"><datalist id="insp-nome-list">' +
-    salvos.inspetores.map(i => '<option value="' + esc(i.nome) + '">').join('') + '</datalist></label>' +
-  '<label>Matrícula<input id="insp-mat"></label></div>' +
-  '<div class="row"><button class="ghost" id="insp-add">+ Cadastrar e adicionar inspetor novo</button></div>') : '') +
+  '<label>Nome<input id="insp-nome" list="insp-nome-list" autocomplete="off" placeholder="Escolha ou digite">' +
+    datalist('insp-nome-list', opcoesCaixa(salvos.inspetores).map(o => o.valor)) + '</label>' +
+  '<label>Matrícula<input id="insp-mat" list="insp-mat-list" autocomplete="off">' +
+    datalist('insp-mat-list', salvos.inspetores.map(i => i.matricula)) + '</label></div>' +
+  '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>') : '') +
 
   (vis.instrumentos ? secaoCard('instrumentos', num(), 'Instrumentos do posto',
   '<div id="inst-list">' + chipsInst() + '</div>' +
-  listaSalvos('salvo-instrumento', 'Instrumento já salvo (nome · código · calibração · situação)',
-    salvos.instrumentos, 'Nenhum instrumento salvo ainda') +
-  '<div class="row"><button class="ghost" id="inst-add-salvo">+ Adicionar instrumento escolhido</button></div>' +
-  tituloNovo('preencha nome, código, validade da calibração e situação abaixo.') +
   '<div class="grid">' +
-  '<label>Nome<input id="inst-nome" list="inst-nome-list"><datalist id="inst-nome-list">' +
-    salvos.instrumentos.map(i => '<option value="' + esc(i.nome) + '">').join('') + '</datalist></label>' +
-  '<label>Código<input id="inst-cod"></label>' +
+  '<label>Nome<input id="inst-nome" list="inst-nome-list" autocomplete="off" placeholder="Escolha ou digite">' +
+    datalist('inst-nome-list', opcoesCaixa(salvos.instrumentos).map(o => o.valor)) + '</label>' +
+  '<label>Código<input id="inst-cod" list="inst-cod-list" autocomplete="off">' +
+    datalist('inst-cod-list', salvos.instrumentos.map(i => i.codigo)) + '</label>' +
   '<label>Validade da calibração<input type="date" id="inst-cal"></label>' +
   '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
-  '<div class="row"><button class="ghost" id="inst-add">+ Cadastrar e adicionar instrumento novo</button></div>') : '') +
+  '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div>') : '') +
 
   (vis.tubos ? secaoCard('tubos', num(),
     (s && C.tipoPosto(s) === 'recebimento') ? 'Recebimentos de matéria-prima / insumos'
@@ -1531,11 +1527,10 @@ function parametrosCard(s) {
 function recebimentoCard() {
   const salvos = dadosSalvos();
   return '' +
-  '<p class="hint"><b>Escolher cadastrado:</b> toque no campo e escolha produto/fornecedor já salvo. <b>Ou cadastrar novo:</b> escreva um novo — ao salvar o report, entra na lista.</p>' +
-  '<div class="grid"><label>Produto / insumo<input id="r-produto" list="r-produto-list"><datalist id="r-produto-list">' +
-  salvos.recebimentoProdutos.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist></label>' +
-  '<label>Fornecedor<input id="r-forn" list="r-forn-list"><datalist id="r-forn-list">' +
-  salvos.recebimentoFornecedores.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist></label>' +
+  '<div class="grid"><label>Produto / insumo<input id="r-produto" list="r-produto-list" autocomplete="off" placeholder="Escolha ou digite">' +
+  datalistHtml('r-produto-list', salvos.recebimentoProdutos) + '</label>' +
+  '<label>Fornecedor<input id="r-forn" list="r-forn-list" autocomplete="off" placeholder="Escolha ou digite">' +
+  datalistHtml('r-forn-list', salvos.recebimentoFornecedores) + '</label>' +
   '<label>Lote<input id="r-lote"></label><label>Quantidade<input id="r-qtd"></label>' +
   '<label>Certificado / documentos<input id="r-cert" placeholder="Nº do certificado"></label>' +
   '<label>Resultado<select id="r-resultado"><option>Liberado</option><option>Pendente</option><option>Bloqueado</option></select></label>' +
@@ -1626,14 +1621,14 @@ function bindMontar() {
     checklistDestino = { areaId, plantaId, postoId };
     refresh();
   });
-  on('#check-usar-salvo', 'click', () => {
-    const sel = $('#check-salvo'), item = sel && dadosSalvos().checklists[+sel.value];
-    if (!item) return toast('Escolha um checklist cadastrado na lista.');
+  on('#check-salvo', 'change', e => {
+    const item = dadosSalvos().checklists.find(c => c.rotulo === e.target.value);
+    if (!item) return;
     checklistPreview = { texto: '', itens: item.itens.map(it =>
       Object.assign({}, it)) };
     checklistTexto = item.itens.map(it => [it.nome, it.unidade || '',
       it.faixaMin || '', it.faixaMax || ''].join(';').replace(/;+$/, '')).join('\n');
-    refresh(); toast('Checklist escolhido: ' + item.rotulo + '. Confira a prévia e salve no posto destino.');
+    refresh(); toast('Checklist de ' + item.posto + ' carregado. Confira a prévia e salve no posto destino.');
   });
   on('#check-previa', 'click', () => {
     const texto = ($('#check-texto') || {}).value || '';
@@ -1694,50 +1689,45 @@ function bindMontar() {
     if (achado.dimensoes) { draft.dimensoes = achado.dimensoes; const d = $('#f-dimensoes'); if (d) d.value = achado.dimensoes; }
     persistDraft();
   });
-  /* v65: escolher cadastrado preenche só o que foi escolhido. */
-  on('#salvo-projeto', 'change', e => {
-    const item = dadosSalvos().projetos[+e.target.value]; if (!item) return;
-    draft.projeto = item.projeto; draft.cliente = item.cliente;
-    draft.dimensoes = item.dimensoes; tocarSecao('turnoProjeto'); refresh();
-    toast('Projeto cadastrado escolhido: ' + item.rotulo + '.');
+  /* v67: escolher na própria caixa preenche os campos ligados. */
+  on('#mp-tipo', 'change', e => {
+    const salvos = dadosSalvos();
+    const achada = opcoesCaixa(salvos.materiasPrimas)
+      .find(o => o.valor === e.target.value) ||
+      opcoesCaixa(salvos.materiasPrimas)
+        .find(o => normCaixa(o.item.tipo) === normCaixa(e.target.value));
+    mpSalvaSelecionada = achada ? JSON.parse(JSON.stringify(achada.item)) : null;
+    if (!achada) return;
+    const m = achada.item;
+    e.target.value = m.tipo;
+    const lote = $('#mp-lote'), fab = $('#mp-fab'), dh = $('#mp-datahora'),
+          escopo = $('#mp-escopo'), obs = $('#mp-obs');
+    if (lote) lote.value = m.lote || '';
+    if (fab) fab.value = m.fabricante || '';
+    if (dh) dh.value = m.dataHoraInicio || '';
+    if (escopo) escopo.value = m.escopo === 'posto' ? 'posto' : 'geral';
+    if (obs) obs.value = m.obs || '';
   });
-  on('#salvo-sl', 'change', e => {
-    const nome = dadosSalvos().shiftLeaders[+e.target.value]; if (!nome) return;
-    draft.shiftLeader = nome; tocarSecao('turnoProjeto'); refresh();
-    toast('Shift Leader cadastrado escolhido: ' + nome + '.');
+  on('#insp-nome', 'change', e => {
+    const achado = opcoesCaixa(dadosSalvos().inspetores)
+      .find(o => o.valor === e.target.value) ||
+      opcoesCaixa(dadosSalvos().inspetores)
+        .find(o => normCaixa(o.item.nome) === normCaixa(e.target.value));
+    if (!achado) return;
+    e.target.value = achado.item.nome;
+    const mat = $('#insp-mat'); if (mat) mat.value = achado.item.matricula || '';
   });
-  on('#mp-add-salva', 'click', () => {
-    const sel = $('#salvo-mp'), item = sel && dadosSalvos().materiasPrimas[+sel.value];
-    if (!item) return toast('Escolha uma matéria-prima cadastrada na lista.');
-    const copia = C.normalizarMateriaPrima(JSON.parse(JSON.stringify(item)));
-    delete copia.rotulo;
-    const ja = draft.materiasPrimas.some(m0 => {
-      const m = C.normalizarMateriaPrima(m0);
-      return m.tipo === copia.tipo && m.lote === copia.lote &&
-        m.fabricante === copia.fabricante && m.escopo === copia.escopo;
-    });
-    if (ja) return toast('Essa matéria-prima já está neste posto.');
-    tocarSecao('materiaPrima'); draft.materiasPrimas.push(copia); refresh();
-    toast('Matéria-prima cadastrada adicionada: ' + item.rotulo + '.');
-  });
-  on('#insp-add-salvo', 'click', () => {
-    const sel = $('#salvo-inspetor'), item = sel && dadosSalvos().inspetores[+sel.value];
-    if (!item) return toast('Escolha um inspetor cadastrado na lista.');
-    if (draft.inspetores.some(i => i.nome === item.nome && i.matricula === item.matricula))
-      return toast('Esse inspetor já está neste posto.');
-    tocarSecao('inspetores');
-    draft.inspetores.push({ nome: item.nome, matricula: item.matricula }); refresh();
-    toast('Inspetor cadastrado adicionado: ' + item.rotulo + '.');
-  });
-  on('#inst-add-salvo', 'click', () => {
-    const sel = $('#salvo-instrumento'), item = sel && dadosSalvos().instrumentos[+sel.value];
-    if (!item) return toast('Escolha um instrumento cadastrado na lista.');
-    if (draft.instrumentos.some(i => i.nome === item.nome && i.codigo === item.codigo))
-      return toast('Esse instrumento já está neste posto.');
-    tocarSecao('instrumentos');
-    draft.instrumentos.push({ nome: item.nome, codigo: item.codigo,
-      calibracao: item.calibracao, situacao: item.situacao }); refresh();
-    toast('Instrumento cadastrado adicionado: ' + item.rotulo + '.');
+  on('#inst-nome', 'change', e => {
+    const achado = opcoesCaixa(dadosSalvos().instrumentos)
+      .find(o => o.valor === e.target.value) ||
+      opcoesCaixa(dadosSalvos().instrumentos)
+        .find(o => normCaixa(o.item.nome) === normCaixa(e.target.value));
+    if (!achado) return;
+    e.target.value = achado.item.nome;
+    const cod = $('#inst-cod'), cal = $('#inst-cal'), sit = $('#inst-sit');
+    if (cod) cod.value = achado.item.codigo || '';
+    if (cal) cal.value = achado.item.calibracao || '';
+    if (sit) sit.value = achado.item.situacao || 'Conforme';
   });
   [['#f-uim-status','status'],
    ['#f-uim-observacao','observacao']]
@@ -1760,14 +1750,30 @@ function bindMontar() {
         C.atualizarMateriaPrimaEditada(draft.materiasPrimas[i], inp.dataset.mpEdit, inp.value);
       if (inp.dataset.mpEdit === 'escopo') refresh(); else persistDraft();
     }));
-  on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
-    const nova = C.normalizarMateriaPrima({ tipo, lote: $('#mp-lote').value.trim(),
+  on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o produto.');
+    let nova;
+    if (mpSalvaSelecionada && normCaixa(mpSalvaSelecionada.tipo) === normCaixa(tipo)) {
+      /* veio da caixa: mantém a linha do tempo/troca de lote já salva */
+      nova = C.normalizarMateriaPrima(JSON.parse(JSON.stringify(mpSalvaSelecionada)));
+      delete nova.rotulo;
+      nova = C.atualizarMateriaPrimaEditada(nova, 'lote', $('#mp-lote').value.trim());
+      nova = C.atualizarMateriaPrimaEditada(nova, 'fabricante', $('#mp-fab').value.trim());
+      if ($('#mp-datahora').value)
+        nova = C.atualizarMateriaPrimaEditada(nova, 'dataHoraInicio', $('#mp-datahora').value);
+      nova = C.atualizarMateriaPrimaEditada(nova, 'escopo', $('#mp-escopo').value);
+      nova = C.atualizarMateriaPrimaEditada(nova, 'obs', $('#mp-obs').value.trim());
+      nova.tipo = tipo;
+    } else nova = C.normalizarMateriaPrima({ tipo, lote: $('#mp-lote').value.trim(),
       dataHoraInicio: $('#mp-datahora').value, fabricante: $('#mp-fab').value.trim(),
       escopo: $('#mp-escopo').value, obs: $('#mp-obs').value.trim() });
-    tocarSecao('materiaPrima'); draft.materiasPrimas.push(nova);
+    if (draft.materiasPrimas.some(m0 => { const m = C.normalizarMateriaPrima(m0);
+      return normCaixa(m.tipo) === normCaixa(nova.tipo) && m.lote === nova.lote &&
+        m.fabricante === nova.fabricante && m.escopo === nova.escopo; }))
+      return toast('Essa matéria-prima já está neste posto.');
+    tocarSecao('materiaPrima'); draft.materiasPrimas.push(nova); mpSalvaSelecionada = null;
     db.materiasPrimas = C.opcoesDadosSalvos(Object.assign({}, db,
       { materiasPrimas: [nova].concat(db.materiasPrimas || []) })).materiasPrimas;
-    refresh(); toast('Matéria-prima nova cadastrada e adicionada.'); });
+    refresh(); toast('Matéria-prima adicionada.'); });
   document.querySelectorAll('[data-trocar-lote]').forEach(b => b.addEventListener('click', () => {
     const i = +b.dataset.trocarLote, atual = draft.materiasPrimas[i]; if (!atual) return;
     const loteNovo = (document.querySelector('[data-mp-novo-lote="' + i + '"]') || {}).value || '';
@@ -1778,11 +1784,18 @@ function bindMontar() {
     toast('Troca de lote registrada em ' + C.fmtDataHora(dataHora) + ' — rastreabilidade guardada.');
   }));
   on('#insp-add', 'click', () => { const nome = $('#insp-nome').value.trim(); if (!nome) return toast('Informe o nome do inspetor.');
-    tocarSecao('inspetores'); const insp = { nome, matricula: $('#insp-mat').value.trim() }; draft.inspetores.push(insp);
-    db.inspetores = C.opcoesDadosSalvos(Object.assign({}, db, { inspetores: [insp].concat(db.inspetores || []) })).inspetores.map(({nome, matricula}) => ({ nome, matricula })); refresh(); toast('Inspetor novo cadastrado e adicionado.'); });
+    const insp = { nome, matricula: $('#insp-mat').value.trim() };
+    if (draft.inspetores.some(i => normCaixa(i.nome) === normCaixa(insp.nome) &&
+        normCaixa(i.matricula) === normCaixa(insp.matricula)))
+      return toast('Esse inspetor já está neste posto.');
+    tocarSecao('inspetores'); draft.inspetores.push(insp);
+    db.inspetores = C.opcoesDadosSalvos(Object.assign({}, db, { inspetores: [insp].concat(db.inspetores || []) })).inspetores.map(({nome, matricula}) => ({ nome, matricula })); refresh(); toast('Inspetor adicionado.'); });
   on('#inst-add', 'click', () => { const nome = $('#inst-nome').value.trim(); if (!nome) return toast('Informe o instrumento.');
-    tocarSecao('instrumentos'); const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
-    draft.instrumentos.push(inst); db.instrumentos = C.opcoesDadosSalvos(Object.assign({}, db, { instrumentos: [inst].concat(db.instrumentos || []) })).instrumentos.map(({nome, codigo, calibracao, situacao}) => ({ nome, codigo, calibracao, situacao }));
+    const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
+    if (draft.instrumentos.some(i => normCaixa(i.nome) === normCaixa(inst.nome) &&
+        normCaixa(i.codigo) === normCaixa(inst.codigo)))
+      return toast('Esse instrumento já está neste posto.');
+    tocarSecao('instrumentos'); draft.instrumentos.push(inst); db.instrumentos = C.opcoesDadosSalvos(Object.assign({}, db, { instrumentos: [inst].concat(db.instrumentos || []) })).instrumentos.map(({nome, codigo, calibracao, situacao}) => ({ nome, codigo, calibracao, situacao }));
     const avisoInst = C.statusCalibracao(inst, C.dataLocalISO());
     refresh(); if (avisoInst.texto) toast(avisoInst.texto); });
   document.querySelectorAll('[data-param-val]').forEach(inp => inp.addEventListener('input', () => {
@@ -2041,7 +2054,7 @@ function bindMontar() {
   on('#nc-nova', 'click', () => abrirNC(null));
   bindBotoesNCTubo(document);
   atualizarEstadosSecoes();
-  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico). Nos temas cadastráveis, você escolhe um cadastrado na lista ou cadastra um novo — nada entra sozinho.')) { novoTurnoDraft(); refresh(); window.scrollTo(0, 0); } });
+  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico).')) { novoTurnoDraft(); refresh(); window.scrollTo(0, 0); } });
 }
 function refresh() { persistDraft(); renderMontar(); }
 function salvarReport() {
@@ -3171,6 +3184,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v67</b> — Simples e funcional: a escolha do já cadastrado fica na própria caixa de texto de cada item (Shift Leader, projeto, matéria-prima, inspetor, instrumento, checklist e recebimento); escolher preenche os campos ligados e digitar algo novo cadastra. Sem blocos separados diferenciando cadastrado de novo.</li>' +
     '<li><b>29/12/2026 · v66</b> — Correção urgente: a tela Montar report voltou a abrir (a v65 ficava em branco); dados salvos preservados e erro numa aba não apaga as outras.</li>' +
     '<li><b>29/12/2026 · v65</b> — Em todos os temas, escolher cadastrado ou cadastrar novo: listas visíveis de Shift Leader, projeto/cliente/dimensões, matérias-primas, inspetores e instrumentos já salvos; novo report sem preenchimento automático forçado.</li>' +
     '<li><b>29/12/2026 · v64</b> — Novo report pré-preenchido com o último report salvo: projeto, cliente, dimensões, Shift Leader e matérias-primas (gerais e as do posto, com troca de lote preservada), tudo editável e com sugestões do que já foi usado.</li>' +
