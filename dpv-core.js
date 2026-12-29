@@ -928,6 +928,119 @@
     return { projetos: lista, projeto: unicos('projeto'), cliente: unicos('cliente'), dimensoes: unicos('dimensoes') };
   }
 
+  /* v64: novo report pré-preenchido com o último report salvo — projeto,
+     cliente, dimensões, Shift Leader e matérias-primas (gerais e as do
+     posto), tudo editável na tela. Nada é travado: é só o ponto de partida
+     para não redigitar o que continua igual de um turno para o outro. */
+  function reportsPorRecencia(reports) {
+    return (reports || []).filter(Boolean).map((r, i) => ({ r, i,
+      salvo: Date.parse(r && r.salvoEm) || 0 }))
+      .sort((a, b) => (b.salvo - a.salvo) || (a.i - b.i)).map(x => x.r);
+  }
+  function shiftLeaderSuggestions(shiftLeaders, reports) {
+    const mapa = new Map();
+    const juntar = nome => { const n = txt(nome);
+      if (n && !mapa.has(chaveTexto(n))) mapa.set(chaveTexto(n), n); };
+    (shiftLeaders || []).forEach(juntar);
+    expandirPostos(reports || []).forEach(r => juntar(r.shiftLeader));
+    return [...mapa.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }
+  function ultimoPreenchimentoNovoReport(reports, opcoes) {
+    const o = opcoes || {};
+    const ordenados = reportsPorRecencia(reports).map(r => normalizarReportTurno(r));
+    const resultado = { projeto: '', cliente: '', dimensoes: '',
+      shiftLeader: '', materiasPrimas: [] };
+    /* Projeto/cliente/dimensões: trio do report salvo mais recente que tem
+       projeto; campo faltando completa do cadastro do mesmo projeto ou de
+       report anterior do mesmo projeto — sem misturar cliente de outra obra. */
+    const comProjeto = ordenados.find(r => txt(r.projeto));
+    if (comProjeto) {
+      resultado.projeto = txt(comProjeto.projeto);
+      resultado.cliente = txt(comProjeto.cliente);
+      resultado.dimensoes = txt(comProjeto.dimensoes);
+      const fontes = [].concat(o.projetos || [], ordenados)
+        .filter(x => x && chaveTexto(x.projeto) === chaveTexto(resultado.projeto));
+      fontes.forEach(x => {
+        if (!resultado.cliente) resultado.cliente = txt(x.cliente);
+        if (!resultado.dimensoes) resultado.dimensoes = txt(x.dimensoes);
+      });
+    } else {
+      const comCliente = ordenados.find(r => txt(r.cliente) || txt(r.dimensoes));
+      if (comCliente) { resultado.cliente = txt(comCliente.cliente);
+        resultado.dimensoes = txt(comCliente.dimensoes); }
+      else { const cad = (o.projetos || []).filter(x => x && txt(x.projeto));
+        if (cad.length) { const ultimo = cad[cad.length - 1];
+          resultado.projeto = txt(ultimo.projeto);
+          resultado.cliente = txt(ultimo.cliente);
+          resultado.dimensoes = txt(ultimo.dimensoes); } }
+    }
+    const mesmoPosto = p => o.postoId && p.postoId === o.postoId &&
+      (!o.plantaId || p.plantaId === o.plantaId) &&
+      (!o.areaId || p.areaId === o.areaId);
+    /* Shift Leader: do report salvo mais recente; dentro dele, o do posto
+       atual se houver. Sem nenhum, o último nome já usado. */
+    for (const r of ordenados) {
+      const postos = expandirPostos([r]);
+      const achado = postos.find(p => mesmoPosto(p) && txt(p.shiftLeader)) ||
+        postos.find(p => txt(p.shiftLeader));
+      if (achado) { resultado.shiftLeader = txt(achado.shiftLeader); break; }
+    }
+    if (!resultado.shiftLeader) {
+      const nomes = (o.shiftLeaders || []).map(txt).filter(Boolean);
+      if (nomes.length) resultado.shiftLeader = nomes[nomes.length - 1];
+    }
+    /* Matérias-primas: do report salvo mais recente com MP aproveitável —
+       as gerais (de qualquer posto) e as específicas do posto atual.
+       Específica de outro posto não vem junto. Produto repetido entre
+       postos entra uma vez, preferindo a versão do posto atual. Clone
+       normalizado: lote/fabricante/data-hora e troca de lote preservados. */
+    for (const r of ordenados) {
+      const postos = expandirPostos([r])
+        .sort((a, b) => (mesmoPosto(b) ? 1 : 0) - (mesmoPosto(a) ? 1 : 0));
+      const vistas = new Set(), lista = [];
+      postos.forEach(p => (p.materiasPrimas || []).forEach(m0 => {
+        const m = normalizarMateriaPrima(cloneJson(m0) || {});
+        if (!txt(m.tipo)) return;
+        if (m.escopo === 'posto' && !mesmoPosto(p)) return;
+        const chave = chaveTexto(m.tipo) + '|' + (m.escopo === 'posto' ? 'posto' : 'geral');
+        if (vistas.has(chave)) return;
+        vistas.add(chave); lista.push(m);
+      }));
+      if (lista.length) { resultado.materiasPrimas = lista; break; }
+    }
+    if (!resultado.materiasPrimas.length && Array.isArray(o.materiasPrimas))
+      resultado.materiasPrimas = o.materiasPrimas
+        .map(m => normalizarMateriaPrima(cloneJson(m) || {}))
+        .filter(m => txt(m.tipo));
+    return resultado;
+  }
+  /* v64: matéria-prima pré-preenchida continua editável campo a campo,
+     sem perder a linha do tempo: lote/fabricante editados são os atuais
+     (última entrada); data e hora editada é a de início (primeira). */
+  function atualizarMateriaPrimaEditada(m0, campo, valor) {
+    const m = normalizarMateriaPrima(cloneJson(m0) || {});
+    const v = txt(valor);
+    if (campo === 'tipo') m.tipo = v;
+    else if (campo === 'obs') m.obs = v;
+    else if (campo === 'escopo') m.escopo = v === 'posto' ? 'posto' : 'geral';
+    else if (campo === 'lote' || campo === 'fabricante') {
+      m[campo] = v;
+      if (!m.historicoLotes.length)
+        m.historicoLotes = [entradaLote({ lote: m.lote, fabricante: m.fabricante,
+          dataHora: m.dataHoraInicio, hora: m.horaInicio })];
+      else m.historicoLotes[m.historicoLotes.length - 1][campo] = v;
+    } else if (campo === 'dataHoraInicio') {
+      m.dataHoraInicio = dataHoraValida(v) ? v.slice(0, 16) : '';
+      m.horaInicio = m.dataHoraInicio ? m.dataHoraInicio.slice(11, 16) : '';
+      if (!m.historicoLotes.length)
+        m.historicoLotes = [entradaLote({ lote: m.lote, fabricante: m.fabricante,
+          dataHora: m.dataHoraInicio, hora: m.horaInicio })];
+      else { m.historicoLotes[0].dataHora = m.dataHoraInicio;
+        m.historicoLotes[0].hora = m.horaInicio; }
+    }
+    return normalizarMateriaPrima(m);
+  }
+
   function reportText(r, whatsapp) {
     if (ehReportTurno(r) && r.postos.length > 1)
       return consolidatedText(r, whatsapp);
@@ -2672,5 +2785,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });

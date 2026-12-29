@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v63 · 29/12/2026';
+const APP_VERSION = 'v64 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -64,6 +64,8 @@ function normalizarDb(d) {
   if (d.estrutura) C.migrarEstrutura(d.estrutura);
   /* projetos já usados em reports antigos entram nas sugestões sem cadastro prévio */
   d.projetos = C.projectSuggestions(d.projetos || [], d.reports).projetos;
+  /* v64: Shift Leaders já usados em reports antigos entram nas sugestões */
+  d.shiftLeaders = C.shiftLeaderSuggestions(d.shiftLeaders || [], d.reports);
   return d;
 }
 function load() {
@@ -262,13 +264,22 @@ function novoDraft() {
     ? C.resolverUltimoContexto(db.estrutura, db.ultimoContexto)
     : { areaId: 'revestimento', plantaId: 'rev-06', postoId: 'saida-de-fabrica' };
   const uidPosto = uid();
+  /* v64: novo report pré-preenchido com o último report salvo — projeto,
+     cliente, dimensões, Shift Leader e matérias-primas (gerais e as do
+     posto, com troca de lote preservada). Tudo editável na tela. */
+  const pre = db ? C.ultimoPreenchimentoNovoReport(db.reports || [],
+    { projetos: db.projetos || [], shiftLeaders: db.shiftLeaders || [],
+      materiasPrimas: db.materiasPrimas || [],
+      areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId })
+    : { projeto: '', cliente: '', dimensoes: '', shiftLeader: '', materiasPrimas: [] };
   return { id: uidPosto, uidPosto, areaId: ctx.areaId, plantaId: ctx.plantaId, postoId: ctx.postoId,
     data: iso, turno: '', turnoInicio: '07:00', turnoFim: '19:00', verificador: (db && db.verificador) || (sessionUser ? sessionUser.nome : ''),
-    projeto: '', cliente: '', dimensoes: '', shiftLeader: '', resumo: '', impactos: '',
+    projeto: pre.projeto, cliente: pre.cliente, dimensoes: pre.dimensoes,
+    shiftLeader: pre.shiftLeader, resumo: '', impactos: '',
     ocorrencias: '', paradas: '', seguranca: '', pendencias: '',
     registroUIM: { status: '', observacao: '' },
     tubos: [], recebimentos: [], parametros: [],
-    materiasPrimas: [], inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
+    materiasPrimas: pre.materiasPrimas, inspetores: [], instrumentos: [], fotos: [], secoesConcluidas: {}, salvoEm: null, sync: 'pendente' };
 }
 /* v38: o rascunho é o report do TURNO; `draft` é o posto ativo dele.
    Comuns (data/horário/verificador/projeto) vivem no turno e são espelhados
@@ -302,6 +313,28 @@ function adotarRascunho(rascunho) {
   turnoDraft.ativo = Math.min(Math.max(0, turnoDraft.ativo || 0), turnoDraft.postos.length - 1);
   turnoDraft.geralTurno = C.normalizarGeralTurno(turnoDraft.geralTurno);
   draft = turnoDraft.postos[turnoDraft.ativo];
+  /* v64: rascunho ainda em branco (criado antes do pré-preenchimento, sem
+     lançamentos e sem ser a edição de um report salvo) completa os campos
+     vazios com o último report salvo. Rascunho com lançamento não é tocado. */
+  const editandoSalvo = db && (db.reports || []).some(r => r.id === turnoDraft.id);
+  const rascunhoVirgem = turnoDraft.postos.every(p =>
+    !(p.tubos || []).length && !(p.recebimentos || []).length &&
+    !(p.fotos || []).length && !String(p.resumo || '').trim() &&
+    !(p.parametros || []).some(c => String(c.valor || '').trim()));
+  if (db && !editandoSalvo && rascunhoVirgem &&
+      (!draft.projeto || !draft.cliente || !draft.dimensoes ||
+       !draft.shiftLeader || !(draft.materiasPrimas || []).length)) {
+    const pre = C.ultimoPreenchimentoNovoReport(db.reports || [],
+      { projetos: db.projetos || [], shiftLeaders: db.shiftLeaders || [],
+        materiasPrimas: db.materiasPrimas || [],
+        areaId: draft.areaId, plantaId: draft.plantaId, postoId: draft.postoId });
+    if (!draft.projeto) draft.projeto = pre.projeto;
+    if (!draft.cliente) draft.cliente = pre.cliente;
+    if (!draft.dimensoes) draft.dimensoes = pre.dimensoes;
+    if (!draft.shiftLeader) draft.shiftLeader = pre.shiftLeader;
+    if (!(draft.materiasPrimas || []).length) draft.materiasPrimas = pre.materiasPrimas;
+    sincronizarComuns();
+  }
   ultimoRascunhoSalvoEm = turnoDraft.rascunhoSalvoEm || null;
   return turnoDraft;
 }
@@ -364,6 +397,7 @@ function adicionarPostoTurno(duplicar) {
     novo = novoDraft();
     novo.areaId = draft.areaId; novo.plantaId = draft.plantaId;
     novo.shiftLeader = draft.shiftLeader || '';
+    novo.materiasPrimas = []; /* outro posto do mesmo turno: MP como antes, sem pré-preencher */
     const pl = planta();
     const usados = new Set(turnoDraft.postos.map(p => p.postoId));
     const livre = pl && (pl.postos || []).find(x => !usados.has(x.id));
@@ -1096,14 +1130,14 @@ function renderMontar() {
   '<label>Início do turno<input type="time" id="f-ti" value="' + esc(draft.turnoInicio) + '"></label>' +
   '<label>Fim do turno<input type="time" id="f-tf" value="' + esc(draft.turnoFim) + '"></label>' +
   '<label>Shift Leader / responsável da planta<input id="f-sl" list="sl-list" value="' + esc(draft.shiftLeader) + '" placeholder="Nome"><datalist id="sl-list">' +
-    db.shiftLeaders.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
+    C.shiftLeaderSuggestions(db.shiftLeaders || [], db.reports || []).map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
   '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Preencha direto">' + datalist('projeto-list', sug.projeto) + '</label>' +
   '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Preencha direto">' + datalist('cliente-list', sug.cliente) + '</label>' +
   '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Ex.: 24&quot; x 12,7 mm">' + datalist('dimensoes-list', sug.dimensoes) + '</label>' +
-  '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. Projeto, cliente e dimensões não precisam de cadastro antes: preencha aqui e, ao salvar o report, ficam cadastrados automaticamente para sugerir nos próximos.</p>') : '') +
+  '</div><p class="hint">Data, horário, verificador e projeto são do turno e valem para todos os postos verificados. <b>Novo report já vem pré-preenchido</b> com projeto, cliente, dimensões, Shift Leader e matérias-primas do último report salvo — confira e edite se mudar. Ao digitar, aparecem sugestões do que já foi usado; ao salvar, projeto/cliente/dimensões ficam cadastrados automaticamente para os próximos.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
-  '<p class="hint">Informe produto, lote, fabricante e data e hora. Se o lote trocar durante o turno, use “Trocar lote” no item. Só marque “Só neste posto” quando a matéria-prima for específica dele.</p>' +
+  '<p class="hint">No novo report, as matérias-primas do último report salvo já vêm preenchidas (gerais e as deste posto, com a troca de lote preservada) — confira, edite os campos do item ou remova se não valer mais. Se o lote trocar durante o turno, use “Trocar lote”. Só marque “Só neste posto” quando a matéria-prima for específica dele.</p>' +
   '<div id="mp-list">' + chipsMP() + '</div><div class="grid">' +
   '<label>Produto<input id="mp-tipo" list="mp-list2" placeholder="Ex.: FBE (Primer)"><datalist id="mp-list2">' +
     C.MP_REV06.map(nm => '<option value="' + esc(nm) + '">').join('') + '</datalist></label>' +
@@ -1230,12 +1264,25 @@ function campo(k, label) {
     (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') + '</label>';
 }
 function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.materiaPrimaSaida(m0, (posto() || {}).nome);
-  return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.produto) + '</b>' +
+  const n = C.normalizarMateriaPrima(m0);
+  const campoMp = (campo, rotulo, valor, tipo) =>
+    '<label>' + rotulo + '<input data-mp-edit="' + campo + '" data-mp-idx="' + i + '"' +
+    (tipo ? ' type="' + tipo + '"' : '') + ' value="' + esc(valor || '') + '"></label>';
+  return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.produto || 'Matéria-prima') + '</b>' +
     (m.especificaPosto ? '<span class="hint">' + esc(m.posto || 'Só neste posto') + '</span>' : '') +
     '<button type="button" class="mp-del" data-delmp="' + i + '" aria-label="Remover matéria-prima">×</button></div>' +
-    '<p class="mp-tempo">' + esc([m.lote ? 'Lote ' + m.lote : 'lote não informado',
-      m.fabricante, m.dataHora].filter(Boolean).join(' · ')) +
-      (m.trocas || []).map(t => '<br>' + esc(t)).join('') + '</p>' +
+    '<div class="grid">' +
+    campoMp('tipo', 'Produto', n.tipo) +
+    campoMp('lote', 'Lote atual', n.lote) +
+    campoMp('fabricante', 'Fabricante', n.fabricante) +
+    campoMp('dataHoraInicio', 'Data e hora de início', n.dataHoraInicio, 'datetime-local') +
+    '<label>Onde usa<select data-mp-edit="escopo" data-mp-idx="' + i + '">' +
+    '<option value="geral"' + (n.escopo === 'posto' ? '' : ' selected') + '>Geral</option>' +
+    '<option value="posto"' + (n.escopo === 'posto' ? ' selected' : '') + '>Só neste posto</option></select></label>' +
+    campoMp('obs', 'Observação', n.obs) +
+    '</div>' +
+    ((m.trocas || []).length
+      ? '<p class="mp-tempo">' + m.trocas.map(t => esc(t)).join('<br>') + '</p>' : '') +
     '<div class="grid mp-troca"><label>Novo lote<input data-mp-novo-lote="' + i + '" placeholder="Lote que entra"></label>' +
     '<label>Data e hora da troca<input type="datetime-local" data-mp-troca-datahora="' + i + '"></label></div>' +
     '<div class="row"><button type="button" class="ghost" data-trocar-lote="' + i + '">Trocar lote</button></div></div>'; }).join('') ||
@@ -1611,6 +1658,15 @@ function bindMontar() {
          : 'Algo relevante sobre o registro';
      }
    }));
+  document.querySelectorAll('[data-mp-edit]').forEach(inp => inp.addEventListener(
+    inp.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const i = +inp.dataset.mpIdx;
+      if (!draft.materiasPrimas[i]) return;
+      tocarSecao('materiaPrima');
+      draft.materiasPrimas[i] =
+        C.atualizarMateriaPrimaEditada(draft.materiasPrimas[i], inp.dataset.mpEdit, inp.value);
+      if (inp.dataset.mpEdit === 'escopo') refresh(); else persistDraft();
+    }));
   on('#mp-add', 'click', () => { const tipo = $('#mp-tipo').value.trim(); if (!tipo) return toast('Informe o tipo/produto.');
     tocarSecao('materiaPrima'); draft.materiasPrimas.push(C.normalizarMateriaPrima({ tipo, lote: $('#mp-lote').value.trim(),
       dataHoraInicio: $('#mp-datahora').value, fabricante: $('#mp-fab').value.trim(),
@@ -1888,7 +1944,7 @@ function bindMontar() {
   on('#nc-nova', 'click', () => abrirNC(null));
   bindBotoesNCTubo(document);
   atualizarEstadosSecoes();
-  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico).')) { novoTurnoDraft(); refresh(); } });
+  on('#btn-novo', 'click', () => { if (confirm('Começar um report de turno novo? O rascunho atual (todos os postos) é descartado (reports salvos ficam no Histórico). O novo já vem pré-preenchido com projeto, cliente, dimensões, Shift Leader e matérias-primas do último report salvo.')) { novoTurnoDraft(); refresh(); window.scrollTo(0, 0); } });
 }
 function refresh() { persistDraft(); renderMontar(); }
 function salvarReport() {
@@ -3011,6 +3067,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v64</b> — Novo report pré-preenchido com o último report salvo: projeto, cliente, dimensões, Shift Leader e matérias-primas (gerais e as do posto, com troca de lote preservada), tudo editável e com sugestões do que já foi usado.</li>' +
     '<li><b>29/12/2026 · v63</b> — Matriz opção B: ícone de status pequeno ao lado do valor, na mesma linha, sem empilhar; item Não aplicável continua com traço cinza (—).</li>' +
     '<li><b>29/12/2026 · v62</b> — Matriz mais legível: item Não aplicável com traço cinza (—) em vez de espaço vazio, cabeçalhos como FBE+AE e CHANF cabendo na coluna sem sobrepor e valores das inspeções maiores embaixo do ícone.</li>' +
     '<li><b>29/12/2026 · v61</b> — Valores das inspeções no relatório, sem mudar o padrão: valor lançado embaixo do ícone na matriz (unidade na legenda; nas 12 medições, média na célula e menor/maior/média na tabela de medições calculadas), valores no detalhe dos tubos de linha mesclada e todos os valores com unidade na linha de cada tubo no e-mail/WhatsApp.</li>' +
