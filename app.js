@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v67 · 29/12/2026';
+const APP_VERSION = 'v68 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -932,8 +932,8 @@ function checklistCard() {
   return '<div class="checklist-editor"><h3>Adicionar Inspeções / Check List</h3>' +
     '<label>1. Escolha o posto / atividade<select id="check-posto">' +
     (opcoes || '<option value="">— cadastre um posto primeiro —</option>') + '</select></label>' +
-    '<label>Checklist de outro posto<input id="check-salvo" list="check-salvo-list" autocomplete="off" placeholder="Escolha na lista ou escreva abaixo">' +
-    datalistHtml('check-salvo-list', dadosSalvos().checklists.map(c => c.rotulo)) + '</label>' +
+    '<label>Checklist de outro posto' +
+    caixaEscolhaHtml('id="check-salvo" placeholder="Toque para escolher ou escreva abaixo"', dadosSalvos().checklists.map(c => c.rotulo)) + '</label>' +
     '<p class="hint">O posto atual já vem selecionado; troque se as inspeções forem para outro posto. ' +
     'Depois escreva uma inspeção por linha, no modelo <b>Item;Unidade;Mínimo;Máximo</b> ' +
     '(unidade e faixa opcionais), ou importe um arquivo Excel (.xlsx) ou CSV com essas colunas. ' +
@@ -1079,15 +1079,89 @@ function removerPlantaUI(areaId, plantaId) {
   toast(info.rotulo + ' removido: ' + nomePlanta + '. Reports antigos preservados.');
 }
 
-/* v67: simples e funcional — a escolha do já cadastrado fica na própria
-   caixa de texto do item (datalist/autocomplete). Escolheu um salvo, os
-   campos ligados preenchem; digitou algo novo, cadastra ao adicionar/
-   salvar. Sem blocos separados diferenciando cadastrado de novo. */
+/* v68: simples e funcional — a escolha do já cadastrado fica na própria
+   caixa de texto do item, com dropdown próprio tocável (o datalist nativo
+   não abre no iPhone). Ao focar/digitar aparecem os cadastrados; escolheu
+   um salvo, os campos ligados preenchem; digitou algo novo, cadastra ao
+   adicionar/salvar. Sem blocos separados diferenciando cadastrado de novo. */
 function dadosSalvos() { return C.opcoesDadosSalvos(db || {}); }
-function datalistHtml(id, valores) {
-  return '<datalist id="' + id + '">' +
-    [...new Set((valores || []).filter(Boolean))].map(v =>
-      '<option value="' + esc(v) + '">').join('') + '</datalist>';
+function caixaEscolhaHtml(attrs, valores) {
+  const opcoes = [...new Set((valores || []).filter(Boolean).map(v => String(v)))];
+  return '<span class="caixa-escolha"><input ' + attrs +
+    ' data-caixa-escolha autocomplete="off" aria-autocomplete="list" aria-expanded="false">' +
+    '<span class="caixa-opcoes" role="listbox" hidden>' +
+    opcoes.map(v => '<button type="button" class="caixa-opcao" role="option" data-valor="' +
+      esc(v) + '">' + esc(v) + '</button>').join('') +
+    '<span class="caixa-vazia" hidden>Nenhum cadastrado com esse texto — continue digitando para cadastrar um novo.</span>' +
+    '</span></span>';
+}
+const normBuscaCaixa = v => String(v || '').normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+function fecharCaixasEscolha(exceto) {
+  document.querySelectorAll('.caixa-opcoes').forEach(menu => {
+    if (menu === exceto) return;
+    menu.hidden = true;
+    const inp = menu.parentElement && menu.parentElement.querySelector('[data-caixa-escolha]');
+    if (inp) inp.setAttribute('aria-expanded', 'false');
+  });
+}
+function mostrarCaixaEscolha(inp, mostrarTodas) {
+  if (!inp || inp.disabled) return;
+  const wrap = inp.closest('.caixa-escolha');
+  const menu = wrap && wrap.querySelector('.caixa-opcoes');
+  if (!menu) return;
+  const busca = mostrarTodas ? '' : normBuscaCaixa(inp.value);
+  let visiveis = 0;
+  menu.querySelectorAll('.caixa-opcao').forEach(b => {
+    const mostra = !busca || normBuscaCaixa(b.dataset.valor).includes(busca);
+    b.hidden = !mostra;
+    if (mostra) visiveis++;
+  });
+  const vazia = menu.querySelector('.caixa-vazia');
+  if (vazia) vazia.hidden = visiveis > 0;
+  fecharCaixasEscolha(menu);
+  menu.hidden = false;
+  inp.setAttribute('aria-expanded', 'true');
+}
+let caixaDocumentoLigado = false;
+function bindCaixasEscolha(raiz) {
+  (raiz || document).querySelectorAll('[data-caixa-escolha]').forEach(inp => {
+    const wrap = inp.closest('.caixa-escolha');
+    const menu = wrap && wrap.querySelector('.caixa-opcoes');
+    if (!menu) return;
+    inp.addEventListener('focus', () => mostrarCaixaEscolha(inp, true));
+    inp.addEventListener('click', () => mostrarCaixaEscolha(inp, true));
+    inp.addEventListener('input', () => mostrarCaixaEscolha(inp, false));
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Escape') fecharCaixasEscolha();
+      if (e.key === 'ArrowDown') {
+        e.preventDefault(); mostrarCaixaEscolha(inp, false);
+        const primeira = menu.querySelector('.caixa-opcao:not([hidden])');
+        if (primeira) primeira.focus();
+      }
+    });
+    inp.addEventListener('blur', () => setTimeout(() => {
+      if (!wrap.contains(document.activeElement)) fecharCaixasEscolha();
+    }, 180));
+    menu.querySelectorAll('.caixa-opcao').forEach(b => {
+      /* pointerdown sem tirar o foco: no iPhone o toque escolhe sem fechar antes */
+      b.addEventListener('pointerdown', e => e.preventDefault());
+      b.addEventListener('click', () => {
+        inp.value = b.dataset.valor || '';
+        fecharCaixasEscolha();
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        if (document.contains(inp)) inp.focus({ preventScroll: true });
+        fecharCaixasEscolha();
+      });
+    });
+  });
+  if (!caixaDocumentoLigado) {
+    caixaDocumentoLigado = true;
+    document.addEventListener('pointerdown', e => {
+      if (!e.target.closest || !e.target.closest('.caixa-escolha')) fecharCaixasEscolha();
+    });
+  }
 }
 /* Opções da caixa com valor único (rótulo completo do item salvo);
    rótulo repetido ganha sufixo só para não confundir a escolha. */
@@ -1108,7 +1182,6 @@ function renderMontar() {
   const sug = C.projectSuggestions(db.projetos || [], db.reports || []);
   const salvos = dadosSalvos();
   mpSalvaSelecionada = null;
-  const datalist = datalistHtml;
   let n = 0; const num = () => ++n;
   const ocultas = C.SECOES.filter(x => !x.essencial && vis[x.id] === false);
   const barraOcultas = ocultas.length
@@ -1142,26 +1215,23 @@ function renderMontar() {
   '<label>Início do turno<input type="time" id="f-ti" value="' + esc(draft.turnoInicio) + '"></label>' +
   '<label>Fim do turno<input type="time" id="f-tf" value="' + esc(draft.turnoFim) + '"></label></div>' +
   '<div class="grid">' +
-  '<label>Shift Leader / responsável da planta<input id="f-sl" list="sl-list" autocomplete="off" value="' + esc(draft.shiftLeader) + '" placeholder="Escolha ou digite">' +
-    datalist('sl-list', salvos.shiftLeaders) + '</label>' +
-  '<label>Projeto<input id="f-projeto" list="projeto-list" autocomplete="off" value="' + esc(draft.projeto) + '" placeholder="Escolha ou digite">' +
-    datalist('projeto-list', salvos.projetos.map(x => x.projeto).concat(sug.projeto)) + '</label>' +
-  '<label>Cliente<input id="f-cliente" list="cliente-list" autocomplete="off" value="' + esc(draft.cliente) + '" placeholder="Escolha ou digite">' +
-    datalist('cliente-list', salvos.clientes.concat(sug.cliente)) + '</label>' +
-  '<label>Dimensões nominais<input id="f-dimensoes" list="dimensoes-list" autocomplete="off" value="' + esc(draft.dimensoes) + '" placeholder="Escolha ou digite — ex.: 24&quot; x 12,7 mm">' +
-    datalist('dimensoes-list', salvos.dimensoes.concat(sug.dimensoes)) + '</label>' +
+  '<label>Shift Leader / responsável da planta' +
+    caixaEscolhaHtml('id="f-sl" value="' + esc(draft.shiftLeader) + '" placeholder="Toque para escolher ou digite"', salvos.shiftLeaders) + '</label>' +
+  '<label>Projeto' +
+    caixaEscolhaHtml('id="f-projeto" value="' + esc(draft.projeto) + '" placeholder="Toque para escolher ou digite"', salvos.projetos.map(x => x.projeto).concat(sug.projeto)) + '</label>' +
+  '<label>Cliente' +
+    caixaEscolhaHtml('id="f-cliente" value="' + esc(draft.cliente) + '" placeholder="Toque para escolher ou digite"', salvos.clientes.concat(sug.cliente)) + '</label>' +
+  '<label>Dimensões nominais' +
+    caixaEscolhaHtml('id="f-dimensoes" value="' + esc(draft.dimensoes) + '" placeholder="Toque para escolher ou digite — ex.: 24&quot; x 12,7 mm"', salvos.dimensoes.concat(sug.dimensoes)) + '</label>' +
   '</div><p class="hint">Toque num campo para escolher um já cadastrado ou digite um novo. Data, horário, verificador e projeto valem para todos os postos do turno.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
   '<div id="mp-list">' + chipsMP() + '</div>' +
   '<div class="grid">' +
-  '<label>Produto<input id="mp-tipo" list="mp-list2" autocomplete="off" placeholder="Escolha ou digite">' +
-    datalist('mp-list2', opcoesCaixa(salvos.materiasPrimas).map(o => o.valor)
-      .concat(C.MP_REV06)) + '</label>' +
-  '<label>Lote<input id="mp-lote" list="mp-lote-list" autocomplete="off">' +
-    datalist('mp-lote-list', salvos.materiasPrimas.map(m => m.lote)) + '</label>' +
-  '<label>Fabricante<input id="mp-fab" list="mp-fab-list" autocomplete="off">' +
-    datalist('mp-fab-list', salvos.materiasPrimas.map(m => m.fabricante)) + '</label>' +
+  '<label>Produto' +
+    caixaEscolhaHtml('id="mp-tipo" placeholder="Toque para escolher ou digite"', opcoesCaixa(salvos.materiasPrimas).map(o => o.valor).concat(C.MP_REV06)) + '</label>' +
+  '<label>Lote' + caixaEscolhaHtml('id="mp-lote" placeholder="Toque para escolher ou digite"', salvos.materiasPrimas.map(m => m.lote)) + '</label>' +
+  '<label>Fabricante' + caixaEscolhaHtml('id="mp-fab" placeholder="Toque para escolher ou digite"', salvos.materiasPrimas.map(m => m.fabricante)) + '</label>' +
   '<label>Data e hora<input type="datetime-local" id="mp-datahora"></label>' +
   '<label>Onde usa<select id="mp-escopo"><option value="geral">Geral</option><option value="posto">Só neste posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
@@ -1171,19 +1241,17 @@ function renderMontar() {
   (vis.inspetores ? secaoCard('inspetores', num(), 'Inspetores do posto',
   '<div id="insp-list">' + chipsInsp() + '</div>' +
   '<div class="grid">' +
-  '<label>Nome<input id="insp-nome" list="insp-nome-list" autocomplete="off" placeholder="Escolha ou digite">' +
-    datalist('insp-nome-list', opcoesCaixa(salvos.inspetores).map(o => o.valor)) + '</label>' +
-  '<label>Matrícula<input id="insp-mat" list="insp-mat-list" autocomplete="off">' +
-    datalist('insp-mat-list', salvos.inspetores.map(i => i.matricula)) + '</label></div>' +
+  '<label>Nome' +
+    caixaEscolhaHtml('id="insp-nome" placeholder="Toque para escolher ou digite"', opcoesCaixa(salvos.inspetores).map(o => o.valor)) + '</label>' +
+  '<label>Matrícula' + caixaEscolhaHtml('id="insp-mat" placeholder="Toque para escolher ou digite"', salvos.inspetores.map(i => i.matricula)) + '</label></div>' +
   '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>') : '') +
 
   (vis.instrumentos ? secaoCard('instrumentos', num(), 'Instrumentos do posto',
   '<div id="inst-list">' + chipsInst() + '</div>' +
   '<div class="grid">' +
-  '<label>Nome<input id="inst-nome" list="inst-nome-list" autocomplete="off" placeholder="Escolha ou digite">' +
-    datalist('inst-nome-list', opcoesCaixa(salvos.instrumentos).map(o => o.valor)) + '</label>' +
-  '<label>Código<input id="inst-cod" list="inst-cod-list" autocomplete="off">' +
-    datalist('inst-cod-list', salvos.instrumentos.map(i => i.codigo)) + '</label>' +
+  '<label>Nome' +
+    caixaEscolhaHtml('id="inst-nome" placeholder="Toque para escolher ou digite"', opcoesCaixa(salvos.instrumentos).map(o => o.valor)) + '</label>' +
+  '<label>Código' + caixaEscolhaHtml('id="inst-cod" placeholder="Toque para escolher ou digite"', salvos.instrumentos.map(i => i.codigo)) + '</label>' +
   '<label>Validade da calibração<input type="date" id="inst-cal"></label>' +
   '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
   '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div>') : '') +
@@ -1464,11 +1532,10 @@ function tubosCard(s) {
   '<p class="hint">Checklist do posto: ' + (itens.length ? itens.map(i => esc(i.nome)).join(' · ') : 'vazio — adicione inspeções no botão do passo 1') + '</p>' +
   '<div class="tubo-numero"><label>Prefixo<input id="t-prefixo" placeholder="Ex.: 26 4" value="' + esc(db.prefixoTubo || '') + '"' + dis + '></label>' +
   '<label>Número do tubo<input id="t-numero" placeholder="Ex.: 18276"' + dis + '></label></div>' +
-  '<datalist id="situacoes-outro-sugestoes">' +
-    sugestoesSituacaoOutro().map(x => '<option value="' + esc(x) + '"></option>').join('') + '</datalist>' +
   '<div class="grid">' +
   '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES_OPCOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
-  '<label id="t-situacao-outro-wrap" hidden>Outra situação (obrigatório)<input id="t-situacao-outro" list="situacoes-outro-sugestoes" placeholder="Escreva a situação do tubo" autocomplete="off"' + dis + '></label>' +
+  '<label id="t-situacao-outro-wrap" hidden>Outra situação (obrigatório)' +
+  caixaEscolhaHtml('id="t-situacao-outro" placeholder="Toque para escolher ou escreva a situação do tubo"' + dis, sugestoesSituacaoOutro()) + '</label>' +
   '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
   '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i, { disabled: bloqueado })).join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos"' + dis + '>Marcar todos conforme</button>' +
@@ -1491,9 +1558,11 @@ function tubosCard(s) {
         '>' + x + '</option>').join('') + '</select></label>' +
     '<label data-edit-situacao-outro-wrap="' + i + '"' +
       ((C.ehSituacaoPersonalizada(t.situacao) || t.situacao === 'Outro') ? '' : ' hidden') +
-      '>Outra situação (obrigatório)<input data-edit-situacao-outro="' + i +
-      '" list="situacoes-outro-sugestoes" placeholder="Escreva a situação do tubo" autocomplete="off" value="' +
-      esc(C.ehSituacaoPersonalizada(t.situacao) ? t.situacao : '') + '"' + dis + '></label>' +
+      '>Outra situação (obrigatório)' +
+      caixaEscolhaHtml('data-edit-situacao-outro="' + i +
+        '" placeholder="Toque para escolher ou escreva a situação do tubo" value="' +
+        esc(C.ehSituacaoPersonalizada(t.situacao) ? t.situacao : '') + '"' + dis,
+        sugestoesSituacaoOutro()) + '</label>' +
     '<label data-edit-motivo-wrap="' + i + '"' + (['Reprovado','Sucateado'].includes(t.situacao) ? '' : ' hidden') +
       '>Motivo / disposição (obrigatório)<input data-edit-motivo="' + i + '" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
     '<div class="tube-edit-check">' + checklist.map((c, ci) => itemChecklistHtml(c, i + ':' + ci, {
@@ -1527,10 +1596,10 @@ function parametrosCard(s) {
 function recebimentoCard() {
   const salvos = dadosSalvos();
   return '' +
-  '<div class="grid"><label>Produto / insumo<input id="r-produto" list="r-produto-list" autocomplete="off" placeholder="Escolha ou digite">' +
-  datalistHtml('r-produto-list', salvos.recebimentoProdutos) + '</label>' +
-  '<label>Fornecedor<input id="r-forn" list="r-forn-list" autocomplete="off" placeholder="Escolha ou digite">' +
-  datalistHtml('r-forn-list', salvos.recebimentoFornecedores) + '</label>' +
+  '<div class="grid"><label>Produto / insumo' +
+  caixaEscolhaHtml('id="r-produto" placeholder="Toque para escolher ou digite"', salvos.recebimentoProdutos) + '</label>' +
+  '<label>Fornecedor' +
+  caixaEscolhaHtml('id="r-forn" placeholder="Toque para escolher ou digite"', salvos.recebimentoFornecedores) + '</label>' +
   '<label>Lote<input id="r-lote"></label><label>Quantidade<input id="r-qtd"></label>' +
   '<label>Certificado / documentos<input id="r-cert" placeholder="Nº do certificado"></label>' +
   '<label>Resultado<select id="r-resultado"><option>Liberado</option><option>Pendente</option><option>Bloqueado</option></select></label>' +
@@ -1549,6 +1618,7 @@ function bindBotoesNCTubo(raiz) {
   }));
 }
 function bindMontar() {
+  bindCaixasEscolha(document);
   const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, fn); };
   /* minimizar/expandir sem re-renderizar: preserva o que está sendo digitado */
   document.querySelectorAll('[data-min-secao]').forEach(b => b.addEventListener('click', () => {
@@ -1689,7 +1759,7 @@ function bindMontar() {
     if (achado.dimensoes) { draft.dimensoes = achado.dimensoes; const d = $('#f-dimensoes'); if (d) d.value = achado.dimensoes; }
     persistDraft();
   });
-  /* v67: escolher na própria caixa preenche os campos ligados. */
+  /* v68: escolher no dropdown da própria caixa preenche os campos ligados. */
   on('#mp-tipo', 'change', e => {
     const salvos = dadosSalvos();
     const achada = opcoesCaixa(salvos.materiasPrimas)
@@ -3184,6 +3254,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v68</b> — Correção no iPhone: a lista de já cadastrados agora é um dropdown próprio tocável na caixa de texto (o datalist nativo não abria); ao focar/digitar aparecem as opções, escolher preenche os campos ligados e digitar algo novo cadastra.</li>' +
     '<li><b>29/12/2026 · v67</b> — Simples e funcional: a escolha do já cadastrado fica na própria caixa de texto de cada item (Shift Leader, projeto, matéria-prima, inspetor, instrumento, checklist e recebimento); escolher preenche os campos ligados e digitar algo novo cadastra. Sem blocos separados diferenciando cadastrado de novo.</li>' +
     '<li><b>29/12/2026 · v66</b> — Correção urgente: a tela Montar report voltou a abrir (a v65 ficava em branco); dados salvos preservados e erro numa aba não apaga as outras.</li>' +
     '<li><b>29/12/2026 · v65</b> — Em todos os temas, escolher cadastrado ou cadastrar novo: listas visíveis de Shift Leader, projeto/cliente/dimensões, matérias-primas, inspetores e instrumentos já salvos; novo report sem preenchimento automático forçado.</li>' +

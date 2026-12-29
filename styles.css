@@ -409,3 +409,14 @@ input[type="datetime-local"],input[type="date"],input[type="time"]{box-sizing:bo
 .previa-saida ul{margin:0;padding-left:18px}
 .previa-texto-exato{max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
 
+
+/* v68: dropdown próprio tocável na caixa de texto (substitui datalist no iPhone) */
+.caixa-escolha{position:relative;display:block}
+.caixa-escolha>input{padding-right:44px}
+.caixa-escolha::after{content:'▾';position:absolute;right:15px;top:50%;transform:translateY(-42%);color:var(--teal);font-size:18px;font-weight:800;pointer-events:none}
+.caixa-opcoes{position:absolute;left:0;right:0;top:calc(100% + 5px);z-index:60;max-height:264px;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#fff;border:1.5px solid #8fa6ba;border-radius:12px;box-shadow:0 14px 34px rgba(0,51,102,.22);padding:5px}
+.caixa-opcoes[hidden]{display:none!important}
+.caixa-opcao{display:flex;align-items:center;width:100%;min-height:52px;padding:11px 12px;border:0;border-radius:9px;background:#fff;color:var(--txt);font:inherit;font-size:16px;font-weight:600;line-height:1.3;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.caixa-opcao+.caixa-opcao{border-top:1px solid #edf2f6}
+.caixa-opcao:active,.caixa-opcao:focus-visible{background:#eef6f6;outline:3px solid #ff9900;outline-offset:-3px}
+.caixa-vazia{display:block;padding:12px;color:var(--cinza);font-size:14px;font-weight:600;line-height:1.4}
