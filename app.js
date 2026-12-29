@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v81 · 29/12/2026';
+const APP_VERSION = 'v82 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -770,6 +770,23 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
                         : iconeHtml(c.status))) +
                   '</td>').join('')) +
             '</tr>').join('')).join('') +
+        '</tbody></table>';
+    }
+    /* v82: sem inspeções cadastradas não há matriz, mas os tubos
+       verificados aparecem em lista por situação (liberados inclusive). */
+    else if (v.grupos && v.grupos.length) {
+      corpo += '<div class="flash-detalhe-titulo">TUBOS VERIFICADOS</div>' +
+        '<table class="flash-tabela flash-tubos-lista"><thead><tr><th>Tubo</th>' +
+        '<th>Situação</th><th>Motivo / disposição</th></tr></thead><tbody>' +
+        v.grupos.map(g => '<tr class="flash-grupo"><td colspan="3" ' +
+          'style="border-left-color:' + TOM_CSS[g.cor] + ';color:' + TOM_CSS[g.cor] + '">' +
+          esc(g.rotulo) + ' (' + g.tubos.length + ')</td></tr>' +
+          g.tubos.map(t => '<tr><td class="flash-tubo">' +
+            (t.selo ? '<span class="flash-selo-situacao" style="background:' +
+              (TOM_CSS[t.seloCor] || TOM_CSS.outra) + '">' + esc(t.selo) + '</span> ' : '') +
+            esc(t.numero) + '</td>' +
+            '<td><b style="color:' + TOM_CSS[g.cor] + '">' + esc(t.situacao) + '</b></td>' +
+            '<td>' + esc(t.motivo || '—') + '</td></tr>').join('')).join('') +
         '</tbody></table>';
     }
     if (v.tipo === 'parametros') {
@@ -3407,6 +3424,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v82</b> — Posto sem inspeções cadastradas (ex.: COFI) não tem matriz, mas os tubos verificados aparecem no relatório/PDF em lista por situação — liberados inclusive — com motivo/disposição quando houver.</li>' +
     '<li><b>29/12/2026 · v81</b> — Tubo repetido identificado e avisado ao lançar, com a situação anterior; a lista marca “repetido” e a mesma situação pede confirmação. Pendente que depois foi Retrabalhado ou Liberado baixa das pendências do Geral, do relatório/PDF, do e-mail/WhatsApp e da Consulta, com aviso no Geral — histórico dos lançamentos preservado; se voltar a Pendente, a pendência reabre.</li>' +
     '<li><b>29/12/2026 · v80</b> — Cor do Retrabalhado unificada no teal do selo: grupo e detalhe da tabela do relatório, prévia, PDF e Consulta e Análise na mesma cor, sem cair no vermelho.</li>' +
     '<li><b>29/12/2026 · v79</b> — Nomenclatura da situação do tubo: “Retrabalhado” em todas as telas e saídas (antes “Tubo retrabalhado”). Reports, rascunho, lixeira, vínculos de foto e demais itens salvos com o nome antigo migram automaticamente ao abrir, sem apagar nem duplicar nada.</li>' +

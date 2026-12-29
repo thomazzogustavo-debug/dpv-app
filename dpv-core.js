@@ -2175,6 +2175,10 @@
       materiaPrima: vis('materiaPrima') ? materiasPrimasSaida(r) : [],
       verificacoes: vis('tubos') ? {
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
+        /* v82: posto sem inspeções cadastradas (ex.: COFI) ou com todos os
+           itens Não aplicável não tem matriz — mas os tubos verificados
+           (liberados inclusive) aparecem em lista por situação. */
+        semItensChecklist: !itens.length && tubos.length > 0,
         parametros: aplicarCalculosChecklist(parametros).filter(c => !ehNaoAplicavel(c))
           .map(c => ({ nome: nomeItemAtual(c.nome), nomeComUnidade: nomeInspecaoComUnidade(c),
           valor: valorExibicao(c), valorSemUnidade: valorSemUnidade(c),

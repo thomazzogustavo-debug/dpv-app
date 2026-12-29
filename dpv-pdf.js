@@ -516,6 +516,25 @@
               subrotulo: i.unidade ? '(' + i.unidade + ')' : '' }))),
             linhasMatriz, { headerCor: CORES.teal, headerSize: 8.2 });
         }
+        /* v82: sem inspeções cadastradas não há matriz, mas os tubos
+           verificados aparecem em lista por situação (liberados inclusive). */
+        else if (v.grupos && v.grupos.length) {
+          ensure(70);
+          texto('TUBOS VERIFICADOS', MX, y + 2, 'bold', 11.5, CORES.navy);
+          y += 22;
+          const linhasLista = [];
+          v.grupos.forEach(g => {
+            linhasLista.push({ grupo: g.rotulo + ' (' + g.tubos.length + ')', cor: g.cor });
+            g.tubos.forEach(t => linhasLista.push({ celulas: [
+              { texto:t.numero, bold:true, selo:t.selo, seloCor:t.seloCor },
+              { texto:t.situacao, bold:true, color: tomCor(g.cor) },
+              t.motivo || '—' ] }));
+          });
+          tabela([
+            { rotulo:'Tubo', w:150 }, { rotulo:'Situação', w:140 },
+            { rotulo:'Motivo / disposição', w:CW - 290 }
+          ], linhasLista, { headerCor: CORES.teal });
+        }
         if (v.tipo === 'parametros' && v.parametros && v.parametros.length) {
           tabela([
             { rotulo:'Parâmetro', w:280 }, { rotulo:'Valor', w:110 },
