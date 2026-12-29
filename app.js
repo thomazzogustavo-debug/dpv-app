@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v73 · 29/12/2026';
+const APP_VERSION = 'v74 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -1525,7 +1525,7 @@ function tubosCard(s) {
   '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES_OPCOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
   '<label id="t-situacao-outro-wrap" hidden>Outra situação (obrigatório)' +
   campoRecentesHtml('id="t-situacao-outro" placeholder="Ou escreva a situação do tubo"' + dis, sugestoesSituacaoOutro()) + '</label>' +
-  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
+  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que está pendente/reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
   '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i, { disabled: bloqueado })).join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos"' + dis + '>Marcar todos conforme</button>' +
   '<button class="ghost" id="nc-nova"' + dis + '>+ Nova não conformidade</button>' +
@@ -1552,8 +1552,8 @@ function tubosCard(s) {
         '" placeholder="Ou escreva a situação do tubo" value="' +
         esc(C.ehSituacaoPersonalizada(t.situacao) ? t.situacao : '') + '"' + dis,
         sugestoesSituacaoOutro()) + '</label>' +
-    '<label data-edit-motivo-wrap="' + i + '"' + (['Reprovado','Sucateado'].includes(t.situacao) ? '' : ' hidden') +
-      '>Motivo / disposição (obrigatório)<input data-edit-motivo="' + i + '" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
+    '<label data-edit-motivo-wrap="' + i + '"' + (C.situacaoExigeMotivo(t.situacao) ? '' : ' hidden') +
+      '>Motivo / disposição (obrigatório)<input data-edit-motivo="' + i + '" placeholder="Por que está pendente/reprovado/sucateado e qual a disposição" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
     '<div class="tube-edit-check">' + checklist.map((c, ci) => itemChecklistHtml(c, i + ':' + ci, {
       disabled: bloqueado, valor: c.valor, status: c.status, medicoes: c.medicoes,
       valAttr: 'data-edit-val', unidadeAttr: 'data-edit-unidade', segAttr: 'data-edit-seg',
@@ -1933,7 +1933,12 @@ function bindMontar() {
     if (chip) { chip.textContent = t.situacao;
       chip.className = 'sit ' + classeSituacaoTubo(t.situacao); }
     const wrap = document.querySelector('[data-edit-motivo-wrap="' + i + '"]');
-    if (wrap) wrap.hidden = !['Reprovado','Sucateado'].includes(sel.value);
+    if (wrap) wrap.hidden = !C.situacaoExigeMotivo(t.situacao);
+    if (!C.situacaoExigeMotivo(t.situacao)) {
+      t.motivo = '';
+      const motivoInp = document.querySelector('[data-edit-motivo="' + i + '"]');
+      if (motivoInp) motivoInp.value = '';
+    }
     persistDraft(); atualizarEstadosSecoes();
   }));
   document.querySelectorAll('[data-edit-situacao-outro]').forEach(inp => {
@@ -1990,7 +1995,7 @@ function bindMontar() {
   }));
   on('#t-prefixo', 'input', e => { if (tubosBloqueados()) return; db.prefixoTubo = e.target.value; save(); });
   on('#t-situacao', 'change', e => {
-    $('#t-motivo-wrap').hidden = !['Reprovado','Sucateado'].includes(e.target.value);
+    $('#t-motivo-wrap').hidden = !C.situacaoExigeMotivo(e.target.value);
     const outroWrap = $('#t-situacao-outro-wrap');
     if (outroWrap) outroWrap.hidden = e.target.value !== 'Outro';
     if (e.target.value === 'Outro' && $('#t-situacao-outro')) $('#t-situacao-outro').focus();
@@ -2005,7 +2010,7 @@ function bindMontar() {
     if (!$('#t-numero').value.trim()) return toast('Informe o número do tubo.');
     if (!situacaoResolvida.ok) return toast(situacaoResolvida.erro);
     const situacao = situacaoResolvida.situacao;
-    if (['Reprovado','Sucateado'].includes(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
+    if (C.situacaoExigeMotivo(situacao) && !motivo.trim()) return toast('Motivo/disposição é obrigatório para ' + situacao + '.');
     lembrarSituacaoOutro(situacao);
     const s = posto();
     /* v72: garante a unidade digitada no checklist do posto mesmo se o
@@ -2014,7 +2019,8 @@ function bindMontar() {
       const inp = document.querySelector('[data-unidade="' + i + '"]');
       if (inp) salvarUnidadeInspecao(it.nome, inp.value, i);
     });
-    tocarSecao('tubos'); draft.tubos.push({ numero, situacao, motivo: motivo.trim(),
+    tocarSecao('tubos'); draft.tubos.push({ numero, situacao,
+      motivo: C.situacaoExigeMotivo(situacao) ? motivo.trim() : '',
       checklist: C.aplicarCalculosChecklist(s.itens.map((it, i) => {
         const qtd = C.qtdMedicoesItem(it);
         return { nome: C.nomeItemAtual(it.nome),
@@ -3255,6 +3261,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v74</b> — Tubo Pendente pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe, nas pendências, no e-mail/WhatsApp e no CSV.</li>' +
     '<li><b>29/12/2026 · v73</b> — Unidade de medida no cabeçalho da matriz de verificações, entre parênteses e em duas linhas (item / unidade): FBE (mm), FBE+AE (mm), LUM (lux), na prévia e no PDF. A célula continua só com o número, sem unidade na frente dele.</li>' +
     '<li><b>29/12/2026 · v72</b> — Unidade de medida editada numa inspeção fica salva no checklist daquele posto: vale para o próximo tubo, parâmetros e próximos reports, sem mexer em outro posto nem em reports antigos. Nas tabelas de verificações/valores, a unidade vai entre parênteses após o nome da inspeção.</li>' +
     '<li><b>29/12/2026 · v71</b> — Chips dos recentes otimizados para a tela do celular: quebram para a linha de baixo, um embaixo do outro quando necessário, sem rolagem lateral da página.</li>' +
