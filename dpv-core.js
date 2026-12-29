@@ -530,9 +530,10 @@
   const SITUACOES = ['Liberado', 'Pendente', 'Reprovado', 'Sucateado', 'Não acompanhado', 'Corte de Compressão', 'Tubo retrabalhado'];
   /* v50: opção Outro na tela; o texto livre é a situação gravada/exibida. */
   const SITUACOES_OPCOES = SITUACOES.concat(['Outro']);
-  /* v74: situações que exigem motivo/disposição do tubo. Pendente entra
-     junto de Reprovado/Sucateado — sem o porquê, a pendência não se explica. */
-  const SITUACOES_EXIGEM_MOTIVO = ['Pendente', 'Reprovado', 'Sucateado'];
+  /* v74/v77: situações que exigem motivo/disposição do tubo. Pendente e
+     Não acompanhado entram junto de Reprovado/Sucateado — sem o porquê,
+     a pendência/liberação não acompanhada não se explica. */
+  const SITUACOES_EXIGEM_MOTIVO = ['Pendente', 'Não acompanhado', 'Reprovado', 'Sucateado'];
   const situacaoExigeMotivo = situacao =>
     SITUACOES_EXIGEM_MOTIVO.includes(String(situacao || '').trim());
   const ehSituacaoPersonalizada = situacao => !!String(situacao || '').trim() &&

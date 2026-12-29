@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v76 · 29/12/2026';
+const APP_VERSION = 'v77 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -1119,6 +1119,33 @@ function campoRecentesHtml(attrs, valores) {
   return '<span class="campo-recentes">' + chips + '<input ' + attrs +
     ' data-campo-recentes autocomplete="off"></span>';
 }
+
+/* v77: preset pronto do motivo do tubo Não acompanhado — chip tocável
+   acima do campo, um toque preenche e o texto continua editável. */
+const PRESET_MOTIVO_NAO_ACOMPANHADO = 'Ausência momentânea do posto';
+function presetMotivoHtml(attr, visivel, dis) {
+  return '<span class="recentes-chips" ' + attr + (visivel ? '' : ' hidden') +
+    ' role="group" aria-label="Motivo pronto">' +
+    '<button type="button" class="recente-chip" data-preset-motivo="' +
+    esc(PRESET_MOTIVO_NAO_ACOMPANHADO) + '" aria-pressed="false"' + (dis || '') + '>' +
+    esc(PRESET_MOTIVO_NAO_ACOMPANHADO) + '</button></span>';
+}
+function bindPresetMotivo() {
+  document.querySelectorAll('[data-preset-motivo]').forEach(chip => {
+    chip.addEventListener('pointerdown', e => e.preventDefault());
+    chip.addEventListener('click', e => {
+      e.preventDefault();
+      if (chip.disabled) return;
+      const wrap = chip.closest('label');
+      const inp = wrap && wrap.querySelector('input');
+      if (!inp || inp.disabled) return;
+      inp.value = chip.dataset.presetMotivo || '';
+      chip.classList.add('on'); chip.setAttribute('aria-pressed', 'true');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      if (document.activeElement === inp) inp.blur();
+    });
+  });
+}
 function marcarChipRecente(wrap) {
   if (!wrap) return;
   const inp = wrap.querySelector('[data-campo-recentes]');
@@ -1525,7 +1552,9 @@ function tubosCard(s) {
   '<label>Situação<select id="t-situacao"' + dis + '>' + C.SITUACOES_OPCOES.map(x => '<option>' + x + '</option>').join('') + '</select></label>' +
   '<label id="t-situacao-outro-wrap" hidden>Outra situação (obrigatório)' +
   campoRecentesHtml('id="t-situacao-outro" placeholder="Ou escreva a situação do tubo"' + dis, sugestoesSituacaoOutro()) + '</label>' +
-  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)<input id="t-motivo" placeholder="Por que está pendente/reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
+  '<label id="t-motivo-wrap" hidden>Motivo / disposição (obrigatório)' +
+  presetMotivoHtml('id="t-motivo-presets"', false, dis) +
+  '<input id="t-motivo" placeholder="Por que está pendente/não acompanhado/reprovado/sucateado e qual a disposição"' + dis + '></label></div>' +
   '<div id="t-check">' + itens.map((it, i) => itemChecklistHtml(it, i, { disabled: bloqueado })).join('') + '</div>' +
   '<div class="row"><button class="ghost" id="t-todos"' + dis + '>Marcar todos conforme</button>' +
   '<button class="ghost" id="nc-nova"' + dis + '>+ Nova não conformidade</button>' +
@@ -1553,7 +1582,9 @@ function tubosCard(s) {
         esc(C.ehSituacaoPersonalizada(t.situacao) ? t.situacao : '') + '"' + dis,
         sugestoesSituacaoOutro()) + '</label>' +
     '<label data-edit-motivo-wrap="' + i + '"' + (C.situacaoExigeMotivo(t.situacao) ? '' : ' hidden') +
-      '>Motivo / disposição (obrigatório)<input data-edit-motivo="' + i + '" placeholder="Por que está pendente/reprovado/sucateado e qual a disposição" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
+      '>Motivo / disposição (obrigatório)' +
+      presetMotivoHtml('data-edit-motivo-presets="' + i + '"', t.situacao === 'Não acompanhado', dis) +
+      '<input data-edit-motivo="' + i + '" placeholder="Por que está pendente/não acompanhado/reprovado/sucateado e qual a disposição" value="' + esc(t.motivo || '') + '"' + dis + '></label></div>' +
     '<div class="tube-edit-check">' + checklist.map((c, ci) => itemChecklistHtml(c, i + ':' + ci, {
       disabled: bloqueado, valor: c.valor, status: c.status, medicoes: c.medicoes,
       valAttr: 'data-edit-val', unidadeAttr: 'data-edit-unidade', segAttr: 'data-edit-seg',
@@ -1608,6 +1639,7 @@ function bindBotoesNCTubo(raiz) {
 }
 function bindMontar() {
   bindChipsRecentes(document);
+  bindPresetMotivo();
   const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, fn); };
   /* minimizar/expandir sem re-renderizar: preserva o que está sendo digitado */
   document.querySelectorAll('[data-min-secao]').forEach(b => b.addEventListener('click', () => {
@@ -1934,6 +1966,8 @@ function bindMontar() {
       chip.className = 'sit ' + classeSituacaoTubo(t.situacao); }
     const wrap = document.querySelector('[data-edit-motivo-wrap="' + i + '"]');
     if (wrap) wrap.hidden = !C.situacaoExigeMotivo(t.situacao);
+    const presets = document.querySelector('[data-edit-motivo-presets="' + i + '"]');
+    if (presets) presets.hidden = t.situacao !== 'Não acompanhado';
     if (!C.situacaoExigeMotivo(t.situacao)) {
       t.motivo = '';
       const motivoInp = document.querySelector('[data-edit-motivo="' + i + '"]');
@@ -1996,6 +2030,8 @@ function bindMontar() {
   on('#t-prefixo', 'input', e => { if (tubosBloqueados()) return; db.prefixoTubo = e.target.value; save(); });
   on('#t-situacao', 'change', e => {
     $('#t-motivo-wrap').hidden = !C.situacaoExigeMotivo(e.target.value);
+    const presets = $('#t-motivo-presets');
+    if (presets) presets.hidden = e.target.value !== 'Não acompanhado';
     const outroWrap = $('#t-situacao-outro-wrap');
     if (outroWrap) outroWrap.hidden = e.target.value !== 'Outro';
     if (e.target.value === 'Outro' && $('#t-situacao-outro')) $('#t-situacao-outro').focus();
@@ -3261,6 +3297,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v77</b> — Tubo Não acompanhado também pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Pendente/Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe do relatório/PDF, no e-mail/WhatsApp e no CSV. Chip pronto “Ausência momentânea do posto” preenche o motivo com um toque, editável.</li>' +
     '<li><b>29/12/2026 · v76</b> — Corpo do e-mail/WhatsApp enxuto: cada tubo sai só com número, situação e motivo/disposição (Pendente e demais situações), sem os valores das inspeções dos tubos liberados. Os valores completos continuam no relatório/PDF, na matriz e no detalhe.</li>' +
     '<li><b>29/12/2026 · v75</b> — Impactos removido das telas e saídas: ocorrências e paradas já abrangem o efeito na produção. Reports antigos continuam legíveis, sem o campo sair no Geral, PDF, e-mail, WhatsApp ou CSV.</li>' +
     '<li><b>29/12/2026 · v74</b> — Tubo Pendente pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe, nas pendências, no e-mail/WhatsApp e no CSV.</li>' +
