@@ -177,7 +177,9 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .flash-matriz th:first-child{text-align:left;padding-left:9px}
 .flash-matriz td{border-right:1px solid #dbe4ee}
 .flash-tubo{font-weight:800;white-space:nowrap}
-.flash-cel-icone{text-align:center}
+.flash-cel-icone{text-align:center;vertical-align:top}
+.flash-cel-valor{display:block;font-size:11px;font-weight:700;color:#16202a;margin-top:2px;overflow-wrap:anywhere}
+.flash-nota-teal{color:#006b6b;font-weight:700}
 .flash-grupo td{background:#eef3f8!important;font-weight:800;border-left:6px solid #006633;padding:8px 12px}
 .flash-mesclado{font-weight:800}
 .flash-selo-situacao{display:inline-block;color:#fff;font-size:10px;font-weight:800;letter-spacing:.4px;border-radius:99px;padding:1px 7px;vertical-align:middle}

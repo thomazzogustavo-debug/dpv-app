@@ -277,6 +277,60 @@
     const resumo = resumoMedicoes(c);
     return resumo ? resumo.texto : String(c.valor || '').trim();
   }
+  /* v61: valor da inspeção com unidade, p/ relatório/PDF/e-mail/WhatsApp.
+     Nas 12 medições o resumo já traz menor/maior/média com a unidade em
+     cada número; valor digitado já com a unidade não duplica a unidade. */
+  function valorComUnidade(c) {
+    if (!c || ehNaoAplicavel(c)) return '';
+    const resumo = resumoMedicoes(c);
+    if (resumo) return resumo.texto;
+    const valor = String(c.valor || '').trim();
+    if (!valor) return '';
+    const unidade = String(c.unidade || '').trim();
+    if (!unidade || valor.toLowerCase().endsWith(unidade.toLowerCase())) return valor;
+    return valor + ' ' + unidade;
+  }
+  /* v61: valor curto da célula da matriz (a unidade vai na legenda, ao lado
+     do nome do item). Nas 12 medições a célula mostra a média; menor/maior/
+     média completos ficam na tabela de medições calculadas e no detalhe. */
+  function valorMatriz(c) {
+    if (!c || ehNaoAplicavel(c)) return '';
+    const resumo = resumoMedicoes(c);
+    if (resumo) return 'méd. ' + resumo.mediaFmt;
+    let valor = String(c.valor || '').trim();
+    const unidade = String(c.unidade || '').trim();
+    if (unidade && valor.toLowerCase().endsWith(' ' + unidade.toLowerCase()))
+      valor = valor.slice(0, valor.length - unidade.length - 1).trim();
+    return valor;
+  }
+  /* v61: valores lançados num checklist, em texto corrido p/ detalhe e
+     saídas de texto: "Luminosidade: 800 lux; FBE Tail: 45 mm". Item sem
+     valor ou Não aplicável fica fora; status só quando não é conforme. */
+  function valoresChecklistTexto(lista) {
+    return aplicarCalculosChecklist(lista || [])
+      .filter(c => !ehNaoAplicavel(c) && valorComUnidade(c))
+      .map(c => nomeItemAtual(c.nome) + ': ' + valorComUnidade(c) +
+        (c.status && c.status !== 'conforme' ? ' (' + labelStatus(c.status) + ')' : ''))
+      .join('; ');
+  }
+  /* v61: todas as linhas de valor das inspeções do posto (tubos ou
+     parâmetros), p/ modelo do relatório e conferência nas saídas. */
+  function linhasValoresInspecoes(r) {
+    const linhas = [];
+    const coletar = (origem, lista) => aplicarCalculosChecklist(lista || []).forEach(c => {
+      if (ehNaoAplicavel(c) || !valorComUnidade(c)) return;
+      const validacao = validarFaixa(c);
+      linhas.push({ origem, nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
+        valorComUnidade: valorComUnidade(c), valorMatriz: valorMatriz(c),
+        unidade: String(c.unidade || '').trim(), status: c.status || '',
+        statusLabel: c.status ? labelStatus(c.status) : '',
+        faixa: textoFaixa(c), foraFaixa: !!(validacao && validacao.fora),
+        alertaFaixa: validacao && validacao.fora ? validacao.alerta : '' });
+    });
+    if (ehParametros(r)) coletar('Parâmetros do posto', parametrosDe(r));
+    else (r && r.tubos || []).forEach(t => coletar('Tubo ' + String(t.numero || ''), t.checklist));
+    return linhas;
+  }
   function linhasMedicoesCalculadas(r) {
     const linhas = [];
     const coletar = (origem, lista) => aplicarCalculosChecklist(lista || []).forEach(c => {
@@ -818,13 +872,20 @@
     return s;
   }
   function tubeLine(t) {
-    const nok = aplicarCalculosChecklist(t.checklist || [])
-      .filter(c => (c.status && c.status !== 'conforme' && c.status !== 'nao_aplicavel') || alertaFaixaTexto(c))
+    /* v61: a linha do tubo no e-mail/WhatsApp leva TODOS os valores das
+       inspeções (com unidade; 12 medições com menor/maior/média), não só
+       os não conformes. Item conforme sem valor e Não aplicável ficam fora. */
+    const itens = aplicarCalculosChecklist(t.checklist || [])
+      .filter(c => !ehNaoAplicavel(c) && (valorComUnidade(c) ||
+        (c.status && c.status !== 'conforme') || alertaFaixaTexto(c)))
       .map(c => nomeItemAtual(c.nome) + ': ' +
-        (c.status && c.status !== 'conforme' ? labelStatus(c.status) : 'fora da faixa (sugere Não conforme)') +
-        (valorExibicao(c) ? ' (' + valorExibicao(c) + (!resumoMedicoes(c) && c.unidade ? ' ' + c.unidade : '') + ')' : '') +
+        (valorComUnidade(c) ? valorComUnidade(c) +
+          (c.status && c.status !== 'conforme' ? ' (' + labelStatus(c.status) + ')' : '')
+          : (c.status && c.status !== 'conforme' ? labelStatus(c.status)
+            : 'fora da faixa (sugere Não conforme)')) +
+        (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
         (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''));
-    return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (nok.length ? ' — ' + nok.join('; ') : '');
+    return t.numero + ' — ' + (t.situacao || '') + (t.motivo ? ' — Motivo/disposição: ' + t.motivo : '') + (itens.length ? ' — ' + itens.join('; ') : '');
   }
   /* Prefixo do tubo (ex.: "26 4"): número completo sem duplicar se já vier completo. */
   function numeroCompleto(prefixo, numero) {
@@ -899,7 +960,7 @@
     if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length) {
       L.push('', b + 'Parâmetros do posto' + b);
       aplicarCalculosChecklist(parametrosDe(r)).filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).forEach(c => L.push('- ' + nomeItemAtual(c.nome) +
-        (valorExibicao(c) ? ': ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+        (valorComUnidade(c) ? ': ' + valorComUnidade(c) : '') +
         (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
         (c.status ? ' — ' + labelStatus(c.status) : '') +
         (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''))); }
@@ -908,14 +969,9 @@
         .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
           if (lista.length) { L.push(b + sit + ' (' + lista.length + '):' + b); lista.forEach(t => L.push('- ' + tubeLine(t))); } }); }
     if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
-    if (sectionVisible(r, 'tubos') && linhasMedicoesCalculadas(r).length) {
-      L.push('', b + 'Medições calculadas' + b);
-      linhasMedicoesCalculadas(r).forEach(l => L.push('- ' + l.origem + ' — ' + l.nome + ': ' +
-        l.valor + (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
-        (l.faixa ? ' (' + l.faixa + ')' : '') +
-        (l.status ? ' — ' + l.statusLabel : '') +
-        (l.alertaFaixa ? ' — ' + l.alertaFaixa : '')));
-    }
+    /* v61: sem seção separada de medições calculadas no texto — os valores
+       (incl. menor/maior/média das 12 medições, orvalho e Delta T) já vão
+       na linha de cada tubo/parâmetro, sem duplicar a mensagem. */
     if (sectionVisible(r, 'resumo')) { sec('Impactos', r.impactos); sec('Ocorrências', r.ocorrencias);
     sec('Paradas', r.paradas); sec('Segurança', r.seguranca); sec('Pendências (passagem de turno)', r.pendencias); }
     if (sectionVisible(r, 'uim')) {
@@ -1357,7 +1413,7 @@
       if (sectionVisible(r, 'tubos') && ehParametros(r) && parametrosVisiveis(r).length)
         linha('Parâmetros do posto', aplicarCalculosChecklist(parametrosDe(r))
           .filter(c => paramPreenchido(c) && !ehNaoAplicavel(c)).map(c => nomeItemAtual(c.nome) +
-          (valorExibicao(c) ? ': ' + valorExibicao(c) + (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') : '') +
+          (valorComUnidade(c) ? ': ' + valorComUnidade(c) : '') +
           (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') +
           (c.status ? ' — ' + labelStatus(c.status) : '') +
           (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : '')).join('\n'));
@@ -1369,13 +1425,8 @@
       if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length)
         linha('Recebimentos', r.recebimentos.map(x => x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') +
           (x.lote ? ' | Lote ' + x.lote : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : '')).join('\n'));
-      if (sectionVisible(r, 'tubos') && linhasMedicoesCalculadas(r).length)
-        linha('Medições calculadas', linhasMedicoesCalculadas(r).map(l =>
-          l.origem + ' — ' + l.nome + ': ' + l.valor +
-          (!l.valor.includes(l.unidade) && l.unidade ? ' ' + l.unidade : '') +
-          (l.faixa ? ' (' + l.faixa + ')' : '') +
-          (l.status ? ' — ' + l.statusLabel : '') +
-          (l.alertaFaixa ? ' — ' + l.alertaFaixa : '')).join('\n'));
+      /* v61: valores já vão na linha de cada tubo/parâmetro (tubeLine),
+         sem seção duplicada de medições calculadas no e-mail. */
       if (sectionVisible(r, 'resumo')) { linha('Impactos', r.impactos); linha('Ocorrências', r.ocorrencias);
         linha('Paradas', r.paradas); linha('Segurança', r.seguranca); linha('Pendências (passagem de turno)', r.pendencias); }
       if (sectionVisible(r, 'uim')) {
@@ -1532,7 +1583,13 @@
       return ehNaoAplicavel(c);
     }));
     const usadas = new Set();
-    const itens = itensVisiveis.map(nome => ({ nome, abrev: abrevItem(nome, usadas) }));
+    /* v61: unidade do item p/ legenda da matriz (célula leva só o valor). */
+    const itens = itensVisiveis.map(nome => {
+      const unidades = [...new Set(tubosCalc.flatMap(t => (t.checklist || [])
+        .filter(c => txt(c.nome) === nome && !ehNaoAplicavel(c))
+        .map(c => txt(c.unidade)).filter(Boolean)))];
+      return { nome, abrev: abrevItem(nome, usadas), unidade: unidades.join(' / ') };
+    });
     const grupos = ORDEM_GRUPOS.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))]
       .filter(x => !ORDEM_GRUPOS.includes(x)))
       .map(sit => {
@@ -1547,8 +1604,11 @@
               : String(sit).toUpperCase()) : '',
           celulas: itens.map(it => {
             const c = (t.checklist || []).find(x => txt(x.nome) === it.nome) || {};
-            return ehNaoAplicavel(c) ? { status: '', valor: '', unidade: '' }
-              : { status: c.status || '', valor: valorExibicao(c), unidade: txt(c.unidade),
+            return ehNaoAplicavel(c)
+              ? { status: '', valor: '', valorMatriz: '', valorCompleto: '', unidade: '' }
+              : { status: c.status || '', valor: valorExibicao(c),
+                  valorMatriz: valorMatriz(c), valorCompleto: valorComUnidade(c),
+                  unidade: txt(c.unidade),
                   faixa: textoFaixa(c), foraFaixa: !!alertaFaixaTexto(c),
                   alertaFaixa: alertaFaixaTexto(c) };
           })
@@ -1556,29 +1616,38 @@
       }).filter(Boolean);
     const detalhe = [];
     tubosCalc.forEach(t => {
+      /* v61: tubo de linha mesclada (Pendente/Não acompanhado/CP/Outro) não
+         mostra a matriz célula a célula — os valores dele vão no detalhe. */
+      const valoresTubo = valoresChecklistTexto(t.checklist);
+      const sufixoValores = valoresTubo
+        ? ' Valores das inspeções: ' + valoresTubo + '.' : '';
       if (t.situacao === 'Corte de Compressão' || ehSituacaoPersonalizada(t.situacao))
         detalhe.push({ tubo: txt(t.numero), item: '—', status: t.situacao,
-          disposicao: txt(t.motivo) || (t.situacao === 'Corte de Compressão'
+          disposicao: (txt(t.motivo) || (t.situacao === 'Corte de Compressão'
             ? 'Tubo destinado ao corte de compressão (CP).'
-            : 'Situação registrada pelo verificador.') });
+            : 'Situação registrada pelo verificador.')) + sufixoValores });
       const excecoes = (t.checklist || []).filter(c =>
         c.status === 'nao_conforme' || c.status === 'pendente' || alertaFaixaTexto(c));
       if (excecoes.length) excecoes.forEach(c => detalhe.push({
         tubo: txt(t.numero), item: txt(c.nome),
         status: c.status && c.status !== 'conforme' ? labelStatus(c.status)
           : 'Fora da faixa (sugere Não conforme)',
-        disposicao: [alertaFaixaTexto(c) || (valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) +
-          (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') +
+        disposicao: [alertaFaixaTexto(c) || (valorComUnidade(c) ? 'Valor encontrado: ' + valorComUnidade(c) +
           (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') : ''),
           txt(t.motivo)]
           .filter(Boolean).join(' — ') || '—'
       }));
-      else if (t.situacao && t.situacao !== 'Liberado' &&
+      if (excecoes.length && sitMescladaMatriz(t.situacao) && valoresTubo &&
+          t.situacao !== 'Corte de Compressão' && !ehSituacaoPersonalizada(t.situacao))
+        detalhe.push({ tubo: txt(t.numero), item: 'Valores das inspeções',
+          status: t.situacao, disposicao: valoresTubo + '.' });
+      else if (!excecoes.length && t.situacao && t.situacao !== 'Liberado' &&
         t.situacao !== 'Corte de Compressão' && !ehSituacaoPersonalizada(t.situacao)) detalhe.push({
         tubo: txt(t.numero), item: '—', status: t.situacao,
-        disposicao: txt(t.motivo) ||
+        disposicao: (txt(t.motivo) ||
           (t.situacao === 'Não acompanhado' ? 'Liberação não acompanhada, sem inspeção.'
-          : t.situacao === 'Pendente' ? 'Aguardando retorno ou definição.' : '—')
+          : t.situacao === 'Pendente' ? 'Aguardando retorno ou definição.' : '—')) +
+          (sitMescladaMatriz(t.situacao) ? sufixoValores : '')
       });
     });
     aplicarCalculosChecklist(parametros)
@@ -1586,8 +1655,7 @@
       .forEach(c => detalhe.push({ tubo: '—', item: txt(c.nome),
         status: c.status && c.status !== 'conforme' ? labelStatus(c.status)
           : 'Fora da faixa (sugere Não conforme)',
-        disposicao: [alertaFaixaTexto(c) || (valorExibicao(c) ? 'Valor encontrado: ' + valorExibicao(c) +
-          (!resumoMedicoes(c) && txt(c.unidade) ? ' ' + txt(c.unidade) : '') +
+        disposicao: [alertaFaixaTexto(c) || (valorComUnidade(c) ? 'Valor encontrado: ' + valorComUnidade(c) +
           (textoFaixa(c) ? ' (' + textoFaixa(c) + ')' : '') : '')]
           .filter(Boolean).join(' — ') || '—' }));
     const contagem = lista => {
@@ -1647,6 +1715,7 @@
         posto: txt(r.posto), tipo: tipoPosto(r), itens, grupos, detalhe,
         parametros: aplicarCalculosChecklist(parametros).filter(c => !ehNaoAplicavel(c))
           .map(c => ({ nome: nomeItemAtual(c.nome), valor: valorExibicao(c),
+          valorCompleto: valorComUnidade(c), valorMatriz: valorMatriz(c),
           unidade: txt(c.unidade), status: c.status || '',
           statusLabel: c.status ? labelStatus(c.status) : '',
           faixa: textoFaixa(c), foraFaixa: !!alertaFaixaTexto(c),
@@ -1665,6 +1734,7 @@
               contagem(recs.map(x => x.resultado || 'Sem resultado')) + '.'
             : 'Nenhum tubo ou recebimento registrado neste report.',
         medicoesCalculadas: linhasMedicoesCalculadas(r),
+        valoresInspecoes: linhasValoresInspecoes(r),
         recebimentos: recs.map(x => ({
           produto: txt(x.produto), fornecedor: txt(x.fornecedor), lote: txt(x.lote),
           quantidade: txt(x.quantidade), certificado: txt(x.certificado),
@@ -2598,5 +2668,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });

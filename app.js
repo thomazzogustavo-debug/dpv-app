@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v60 · 28/12/2026';
+const APP_VERSION = 'v61 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -692,7 +692,9 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
       corpo += '<div class="flash-legenda"><div class="flash-legenda-icones">' +
         iconeHtml('conforme') + '<b>Conforme</b>' + iconeHtml('nao_conforme') + '<b>Não conforme</b>' +
         iconeHtml('pendente') + '<b>Pendente</b></div>' +
-        '<p>' + v.itens.map(i => esc(i.abrev) + ' = ' + esc(i.nome)).join(' · ') + '</p>' +
+        '<p>' + v.itens.map(i => esc(i.abrev) + ' = ' + esc(i.nome) +
+          (i.unidade ? ' (' + esc(i.unidade) + ')' : '')).join(' · ') + '</p>' +
+        '<p class="flash-nota-teal">Valor lançado aparece embaixo do ícone, na unidade da legenda.</p>' +
         '<p class="flash-nota-marrom">PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.</p>' +
         '<p class="flash-nota-cinza">NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.</p></div>' +
         '<table class="flash-tabela flash-matriz"><thead><tr><th>TUBO</th>' +
@@ -708,7 +710,10 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
             (t.mesclado
               ? '<td colspan="' + v.itens.length + '" class="flash-mesclado" style="color:' +
                 TOM_CSS[g.cor] + '">' + esc(t.mesclado) + '</td>'
-              : t.celulas.map(c => '<td class="flash-cel-icone">' + iconeHtml(c.status) + '</td>').join('')) +
+              : t.celulas.map(c => '<td class="flash-cel-icone">' + iconeHtml(c.status) +
+                  (c.valorMatriz ? '<span class="flash-cel-valor" title="' +
+                    esc(c.valorCompleto || c.valorMatriz) + '">' + esc(c.valorMatriz) + '</span>' : '') +
+                  '</td>').join('')) +
             '</tr>').join('')).join('') +
         '</tbody></table>';
     }
@@ -2999,6 +3004,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v61</b> — Valores das inspeções no relatório, sem mudar o padrão: valor lançado embaixo do ícone na matriz (unidade na legenda; nas 12 medições, média na célula e menor/maior/média na tabela de medições calculadas), valores no detalhe dos tubos de linha mesclada e todos os valores com unidade na linha de cada tubo no e-mail/WhatsApp.</li>' +
     '<li><b>28/12/2026 · v58</b> — PDF leve removido de todas as telas (Finalizar report, Histórico e Consulta, turno e individual): fica só o PDF, sempre completo com fotos.</li>' +
     '<li><b>28/12/2026 · v57</b> — Corte de Compressão (CP) e situação Outro iguais às outras na matriz: selo maiúsculo colorido na frente do tubo, linha mesclada no padrão Pendente/Não acompanhado e presença no detalhe.</li>' +
     '<li><b>28/12/2026 · v56</b> — Matéria-prima sem coluna Troca: tabela Produto, Lote, Fabricante e Data e hora; se o lote trocar, entra uma linha nova logo abaixo do produto com a data/hora e o novo lote, só quando houver troca.</li>' +

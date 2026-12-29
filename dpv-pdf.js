@@ -201,7 +201,12 @@
         }
         const celulas = linha.celulas.map((cel, ci) => {
           const c = colunas[ci];
-          if (cel && typeof cel === 'object' && cel.icone) return { icone: cel.icone };
+          /* v61: célula da matriz = ícone de status + valor da inspeção
+             embaixo (unidade na legenda). Valor sem status também entra. */
+          if (cel && typeof cel === 'object' && (cel.icone || cel.valorMatriz))
+            return { icone: cel.icone || '', valorMatriz: cel.valorMatriz || '',
+              linhasValor: cel.valorMatriz
+                ? wrap(cel.valorMatriz, 'bold', 7.5, Math.max(18, c.w - 4)) : [] };
           if (cel && typeof cel === 'object' && cel.mesclado) return { mesclado: cel.mesclado };
           const ehObj = cel && typeof cel === 'object';
           const textoCel = ehObj ? cel.texto : cel;
@@ -213,7 +218,9 @@
         });
         const mesclado = celulas.find(c => c.mesclado);
         const nLinhas = Math.max(1, ...celulas.map(c => c.linhas ? c.linhas.length : 1));
-        const h = Math.max(20, nLinhas * 12 + 9);
+        const hValor = Math.max(0, ...celulas.map(c => c.linhasValor && c.linhasValor.length
+          ? (c.icone ? 24 : 8) + c.linhasValor.length * 9.5 : 0));
+        const h = Math.max(20, nLinhas * 12 + 9, hValor);
         if (y + h > BOTTOM) { novaPagina(false); desenhaHeader(); }
         if (zebra % 2 === 1) op({ t:'rect', x:MX, y, w:CW, h, fill:CORES.zebra });
         zebra++;
@@ -221,8 +228,9 @@
         colunas.forEach((c, ci) => {
           if (!mesclado || ci <= 1) op({ t:'line', x, y, x2:x, y2:y + h, color:'#dbe4ee', w:.5 });
           const cel = celulas[ci];
-          if (cel.icone) {
-            const cx = x + c.w / 2, cy = y + h / 2;
+          if (cel.icone || cel.valorMatriz) {
+            const cx = x + c.w / 2;
+            const cy = cel.valorMatriz ? y + 11 : y + h / 2;
             if (cel.icone === 'conforme') {
               op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.verdeEscuro });
               op({ t:'path', pts:[[cx-3.6,cy+.4],[cx-1.2,cy+2.8],[cx+3.8,cy-2.8]],
@@ -234,10 +242,15 @@
             } else if (cel.icone === 'pendente') {
               op({ t:'circle', x:cx, y:cy, r:7, fill:CORES.laranja });
               texto('!', cx - measure('!', 'bold', 10) / 2, cy - 5, 'bold', 10, CORES.branco);
-            } else {
+            } else if (cel.icone) {
               op({ t:'circle', x:cx, y:cy, r:7, fill:'#e2e8f0' });
               texto('—', cx - measure('—', 'bold', 9) / 2, cy - 4.5, 'bold', 9, CORES.cinzaAzul);
             }
+            (cel.linhasValor || []).forEach((lv, li) => {
+              const twv = measure(lv, 'bold', 7.5);
+              texto(lv, x + (c.w - twv) / 2,
+                y + (cel.icone ? 21 : 6) + li * 9.5, 'bold', 7.5, CORES.preto);
+            });
           } else if (cel.mesclado) {
             texto(cel.mesclado, x + 7, y + (h - 12) / 2 + 1, 'bold', 9.5,
               linha.corMesclado || CORES.marrom);
@@ -397,9 +410,10 @@
           CORES.teal, v.itens.length ? 150 : 30);
         paragrafo(v.linha, { font:'bold', after:8 });
         if (v.itens.length) {
-          const legenda = v.itens.map(i => i.abrev + ' = ' + i.nome).join(' · ');
+          const legenda = v.itens.map(i => i.abrev + ' = ' + i.nome +
+            (i.unidade ? ' (' + i.unidade + ')' : '')).join(' · ');
           const linhasLeg = wrap(legenda, 'regular', 9, CW - 24);
-          const hLeg = 34 + linhasLeg.length * 12 + 30;
+          const hLeg = 34 + linhasLeg.length * 12 + 43;
           ensure(hLeg + 30);
           op({ t:'rect', x:MX, y, w:CW, h:hLeg, fill:CORES.fundo, stroke:CORES.borda, sw:.7 });
           let lx = MX + 14;
@@ -421,10 +435,12 @@
           });
           let ly = y + 32;
           linhasLeg.forEach(l => { texto(l, MX + 14, ly, 'regular', 9, CORES.cinza); ly += 12; });
+          texto('Valor lançado aparece embaixo do ícone, na unidade da legenda.',
+            MX + 14, ly + 2, 'bold', 9, CORES.teal);
           texto('PENDENTE = aguardando retorno ou definição; descrição completa no detalhe.',
-            MX + 14, ly + 2, 'bold', 9, CORES.marrom);
+            MX + 14, ly + 15, 'bold', 9, CORES.marrom);
           texto('NÃO ACOMPANHADO = liberação não acompanhada, sem inspeção.',
-            MX + 14, ly + 15, 'bold', 9, CORES.cinzaAzul);
+            MX + 14, ly + 28, 'bold', 9, CORES.cinzaAzul);
           y += hLeg + 10;
           const wTubo = 122, wItem = (CW - wTubo) / v.itens.length;
           const linhasMatriz = [];
@@ -434,7 +450,9 @@
               corMesclado: tomCor(g.cor),
               celulas: [{ texto:t.numero, bold:true, selo:t.selo, seloCor:t.seloCor }].concat(t.mesclado
                 ? [{ mesclado:t.mesclado }].concat(v.itens.slice(1).map(() => ''))
-                : t.celulas.map(c => c.status && c.status !== 'nao_aplicavel' ? { icone: c.status } : ''))
+                : t.celulas.map(c => (c.status && c.status !== 'nao_aplicavel') || c.valorMatriz
+                    ? { icone: c.status && c.status !== 'nao_aplicavel' ? c.status : '',
+                        valorMatriz: c.valorMatriz || '' } : ''))
             }));
           });
           tabela([{ rotulo:'TUBO', w:wTubo }].concat(
