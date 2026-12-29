@@ -420,3 +420,8 @@ input[type="datetime-local"],input[type="date"],input[type="time"]{box-sizing:bo
 .caixa-opcao+.caixa-opcao{border-top:1px solid #edf2f6}
 .caixa-opcao:active,.caixa-opcao:focus-visible{background:#eef6f6;outline:3px solid #ff9900;outline-offset:-3px}
 .caixa-vazia{display:block;padding:12px;color:var(--cinza);font-size:14px;font-weight:600;line-height:1.4}
+
+/* v69: lista acima do campo quando o teclado cobre a parte de baixo */
+.caixa-escolha{z-index:1}
+.caixa-opcoes{z-index:1000;overscroll-behavior:contain}
+.caixa-opcoes-acima{top:auto;bottom:calc(100% + 5px);box-shadow:0 -14px 34px rgba(0,51,102,.22)}

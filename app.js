@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v68 · 29/12/2026';
+const APP_VERSION = 'v69 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -1101,11 +1101,61 @@ function fecharCaixasEscolha(exceto) {
   document.querySelectorAll('.caixa-opcoes').forEach(menu => {
     if (menu === exceto) return;
     menu.hidden = true;
+    menu.classList.remove('caixa-opcoes-acima');
+    menu.style.maxHeight = '';
     const inp = menu.parentElement && menu.parentElement.querySelector('[data-caixa-escolha]');
     if (inp) inp.setAttribute('aria-expanded', 'false');
   });
 }
-function mostrarCaixaEscolha(inp, mostrarTodas) {
+/* v69: no iPhone o teclado cobre a lista que abre para baixo. A posição é
+   calculada pela área realmente visível (visualViewport): se embaixo não
+   cabe e em cima cabe melhor, a lista abre acima do campo; a altura é
+   limitada ao espaço visível e, se o campo estiver fora da área útil, a
+   página rola para trazê-lo para perto do topo antes de abrir. */
+function areaVisivelCaixa() {
+  const vv = window.visualViewport;
+  if (vv && vv.height) return { topo: vv.offsetTop || 0, fundo: (vv.offsetTop || 0) + vv.height };
+  return { topo: 0, fundo: window.innerHeight || document.documentElement.clientHeight || 0 };
+}
+function posicionarCaixaEscolha(inp, rolar) {
+  if (!inp || !document.contains(inp)) return;
+  const wrap = inp.closest('.caixa-escolha');
+  const menu = wrap && wrap.querySelector('.caixa-opcoes');
+  if (!menu || menu.hidden) return;
+  const vis = areaVisivelCaixa();
+  let rect = inp.getBoundingClientRect();
+  const margem = 10, desejada = 264;
+  let abaixo = vis.fundo - rect.bottom - margem;
+  let acima = rect.top - vis.topo - margem;
+  if (rolar && (rect.top < vis.topo + margem || rect.bottom > vis.fundo - margem ||
+      (abaixo < 150 && acima < 150))) {
+    /* traz o campo para logo abaixo do cabeçalho/abas fixos (se visíveis) */
+    let topoUtil = vis.topo + margem;
+    document.querySelectorAll('header, nav').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > vis.topo && r.top < vis.fundo) topoUtil = Math.max(topoUtil, Math.min(r.bottom + margem, vis.topo + 280));
+    });
+    const delta = rect.top - topoUtil;
+    if (Math.abs(delta) > 4) {
+      window.scrollBy(0, delta);
+      rect = inp.getBoundingClientRect();
+      abaixo = vis.fundo - rect.bottom - margem;
+      acima = rect.top - vis.topo - margem;
+    }
+  }
+  const abrirAcima = abaixo < Math.min(desejada, 210) && acima > abaixo;
+  menu.classList.toggle('caixa-opcoes-acima', abrirAcima);
+  const espaco = Math.max(abrirAcima ? acima : abaixo, 96);
+  menu.style.maxHeight = Math.min(desejada, espaco) + 'px';
+}
+function agendarPosicaoCaixa(inp, rolar) {
+  const posicionar = () => posicionarCaixaEscolha(inp, rolar);
+  if (window.requestAnimationFrame) window.requestAnimationFrame(posicionar);
+  /* o teclado do iPhone anima e só depois encolhe a área visível */
+  setTimeout(posicionar, 90);
+  if (rolar) setTimeout(posicionar, 320);
+}
+function mostrarCaixaEscolha(inp, mostrarTodas, rolar) {
   if (!inp || inp.disabled) return;
   const wrap = inp.closest('.caixa-escolha');
   const menu = wrap && wrap.querySelector('.caixa-opcoes');
@@ -1122,6 +1172,8 @@ function mostrarCaixaEscolha(inp, mostrarTodas) {
   fecharCaixasEscolha(menu);
   menu.hidden = false;
   inp.setAttribute('aria-expanded', 'true');
+  posicionarCaixaEscolha(inp, !!rolar);
+  agendarPosicaoCaixa(inp, !!rolar);
 }
 let caixaDocumentoLigado = false;
 function bindCaixasEscolha(raiz) {
@@ -1129,8 +1181,8 @@ function bindCaixasEscolha(raiz) {
     const wrap = inp.closest('.caixa-escolha');
     const menu = wrap && wrap.querySelector('.caixa-opcoes');
     if (!menu) return;
-    inp.addEventListener('focus', () => mostrarCaixaEscolha(inp, true));
-    inp.addEventListener('click', () => mostrarCaixaEscolha(inp, true));
+    inp.addEventListener('focus', () => mostrarCaixaEscolha(inp, true, true));
+    inp.addEventListener('click', () => mostrarCaixaEscolha(inp, true, true));
     inp.addEventListener('input', () => mostrarCaixaEscolha(inp, false));
     inp.addEventListener('keydown', e => {
       if (e.key === 'Escape') fecharCaixasEscolha();
@@ -1161,6 +1213,20 @@ function bindCaixasEscolha(raiz) {
     document.addEventListener('pointerdown', e => {
       if (!e.target.closest || !e.target.closest('.caixa-escolha')) fecharCaixasEscolha();
     });
+    /* teclado abriu/fechou ou girou a tela: reposiciona a lista aberta
+       dentro da área visível, sem rolar a página de novo */
+    const reposicionarAberta = () => {
+      const aberta = document.querySelector('.caixa-opcoes:not([hidden])');
+      const inp = aberta && aberta.parentElement &&
+        aberta.parentElement.querySelector('[data-caixa-escolha]');
+      if (inp) agendarPosicaoCaixa(inp, false);
+    };
+    if (window.visualViewport) {
+      visualViewport.addEventListener('resize', reposicionarAberta);
+      visualViewport.addEventListener('scroll', reposicionarAberta);
+    }
+    window.addEventListener('resize', reposicionarAberta);
+    window.addEventListener('orientationchange', reposicionarAberta);
   }
 }
 /* Opções da caixa com valor único (rótulo completo do item salvo);
@@ -3254,6 +3320,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v69</b> — Correção no iPhone: a lista de já cadastrados não fica mais atrás do teclado — ela abre acima do campo quando embaixo não cabe, com altura limitada à área visível, e a página rola para trazer o campo para a área útil.</li>' +
     '<li><b>29/12/2026 · v68</b> — Correção no iPhone: a lista de já cadastrados agora é um dropdown próprio tocável na caixa de texto (o datalist nativo não abria); ao focar/digitar aparecem as opções, escolher preenche os campos ligados e digitar algo novo cadastra.</li>' +
     '<li><b>29/12/2026 · v67</b> — Simples e funcional: a escolha do já cadastrado fica na própria caixa de texto de cada item (Shift Leader, projeto, matéria-prima, inspetor, instrumento, checklist e recebimento); escolher preenche os campos ligados e digitar algo novo cadastra. Sem blocos separados diferenciando cadastrado de novo.</li>' +
     '<li><b>29/12/2026 · v66</b> — Correção urgente: a tela Montar report voltou a abrir (a v65 ficava em branco); dados salvos preservados e erro numa aba não apaga as outras.</li>' +
