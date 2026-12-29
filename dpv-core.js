@@ -527,7 +527,16 @@
         rotuloPlanta: ROTULOS_PLANTA.cofi, plantaManual: true, plantas: [] }
     ];
   }
-  const SITUACOES = ['Liberado', 'Pendente', 'Reprovado', 'Sucateado', 'Não acompanhado', 'Corte de Compressão', 'Tubo retrabalhado'];
+  const SITUACOES = ['Liberado', 'Pendente', 'Reprovado', 'Sucateado', 'Não acompanhado', 'Corte de Compressão', 'Retrabalhado'];
+  /* v79: nomenclatura atual é só "Retrabalhado" (antes "Tubo retrabalhado").
+     Todo item salvo com o nome antigo migra na leitura — tubo, vínculo de
+     foto, NC, sugestões e saídas — sem apagar nem duplicar nada. */
+  const nomeSituacaoAtual = situacao => {
+    const v = String(situacao || '').trim().replace(/\s+/g, ' ');
+    return v.toLocaleLowerCase('pt-BR') === 'tubo retrabalhado' ? 'Retrabalhado' : v;
+  };
+  const textoComSituacaoAtual = texto =>
+    txt(texto).replace(/tubo retrabalhado/gi, 'Retrabalhado');
   /* v50: opção Outro na tela; o texto livre é a situação gravada/exibida. */
   const SITUACOES_OPCOES = SITUACOES.concat(['Outro']);
   /* v74/v77: situações que exigem motivo/disposição do tubo. Pendente e
@@ -535,16 +544,16 @@
      a pendência/liberação não acompanhada não se explica. */
   const SITUACOES_EXIGEM_MOTIVO = ['Pendente', 'Não acompanhado', 'Reprovado', 'Sucateado'];
   const situacaoExigeMotivo = situacao =>
-    SITUACOES_EXIGEM_MOTIVO.includes(String(situacao || '').trim());
-  const ehSituacaoPersonalizada = situacao => !!String(situacao || '').trim() &&
-    !SITUACOES.includes(String(situacao).trim()) && String(situacao).trim() !== 'Outro';
+    SITUACOES_EXIGEM_MOTIVO.includes(nomeSituacaoAtual(situacao));
+  const ehSituacaoPersonalizada = situacao => !!nomeSituacaoAtual(situacao) &&
+    !SITUACOES.includes(nomeSituacaoAtual(situacao)) && nomeSituacaoAtual(situacao) !== 'Outro';
   /* v78: evidência vinculada — a foto aponta p/ inspeção, tubo e/ou
      situação (pendência antes × correção depois, retrabalhado etc.).
      O vínculo é texto legível gravado na foto; legenda continua livre. */
   const VINCULOS_FOTO_GERAIS = ['Geral do posto', 'Pendência — antes',
-    'Correção da pendência — depois', 'Tubo retrabalhado', 'Ocorrência',
+    'Correção da pendência — depois', 'Retrabalhado', 'Ocorrência',
     'Não conformidade', 'Parada', 'Segurança'];
-  const fotoVinculo = f => txt(f && (f.vinculo || f.associacao));
+  const fotoVinculo = f => textoComSituacaoAtual(f && (f.vinculo || f.associacao));
   function legendaFoto(f, i) {
     const vinculo = fotoVinculo(f), legenda = txt(f && f.legenda);
     const partes = ['Foto ' + (i + 1)];
@@ -567,7 +576,7 @@
     const o = { src: (f && (f.src || f.dataUrl)) || '',
       legenda: txt(f && f.legenda), vinculo: fotoVinculo(f) };
     if (f && f.fotoId) o.fotoId = String(f.fotoId);
-    if (f && f.associacao) o.associacao = txt(f.associacao);
+    if (f && f.associacao) o.associacao = textoComSituacaoAtual(f.associacao);
     return o;
   }
   /* Opções de vínculo a partir do que já foi lançado neste posto:
@@ -585,7 +594,7 @@
       nomesItens.push(nomeItemAtual(c && c.nome))));
     [...new Set(nomesItens.filter(Boolean))].forEach(n => add('Inspeção: ' + n));
     (r.tubos || []).forEach(t => {
-      const numero = txt(t.numero), sit = txt(t.situacao);
+      const numero = txt(t.numero), sit = nomeSituacaoAtual(t.situacao);
       if (!numero) return;
       add('Tubo ' + numero + (sit ? ' — ' + sit : ''));
       (t.checklist || []).forEach(c => {
@@ -602,18 +611,18 @@
     return out;
   }
   function resolverSituacaoTubo(selecionada, textoLivre) {
-    const sel = String(selecionada || '').trim(), livre = String(textoLivre || '').trim().replace(/\s+/g, ' ');
+    const sel = nomeSituacaoAtual(selecionada), livre = String(textoLivre || '').trim().replace(/\s+/g, ' ');
     if (sel !== 'Outro') return { ok: !!sel, situacao: sel, personalizada: ehSituacaoPersonalizada(sel),
       erro: sel ? '' : 'Selecione a situação do tubo.' };
     if (!livre) return { ok: false, situacao: 'Outro', personalizada: true,
       erro: 'Escreva a outra situação do tubo.' };
-    const padrao = SITUACOES.find(x => x.toLocaleLowerCase('pt-BR') === livre.toLocaleLowerCase('pt-BR'));
+    const padrao = SITUACOES.find(x => x.toLocaleLowerCase('pt-BR') === nomeSituacaoAtual(livre).toLocaleLowerCase('pt-BR'));
     return { ok: true, situacao: padrao || livre, personalizada: !padrao, erro: '' };
   }
   function registrarSituacaoPersonalizada(lista, situacao) {
     const out = [], vistos = new Set();
     (Array.isArray(lista) ? lista : []).concat([situacao]).forEach(x => {
-      const v = String(x || '').trim().replace(/\s+/g, ' '), k = v.toLocaleLowerCase('pt-BR');
+      const v = nomeSituacaoAtual(x), k = v.toLocaleLowerCase('pt-BR');
       if (ehSituacaoPersonalizada(v) && !vistos.has(k)) { vistos.add(k); out.push(v); }
     });
     return out.sort((a,b)=>a.localeCompare(b,'pt-BR'));
@@ -872,10 +881,10 @@
         if (!tubos.length) faltando.push('adicionar ao menos um tubo');
         tubos.forEach((t, i) => { if (!txt(t.numero)) faltando.push('tubo ' + (i + 1) + ': informar o número');
           if (situacaoExigeMotivo(t.situacao) && !txt(t.motivo))
-            faltando.push('tubo ' + (txt(t.numero) || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório');
+            faltando.push('tubo ' + (txt(t.numero) || i + 1) + ' (' + nomeSituacaoAtual(t.situacao) + '): motivo/disposição é obrigatório');
           if (!txt(t.situacao) || txt(t.situacao) === 'Outro')
             faltando.push('tubo ' + (txt(t.numero) || i + 1) + ': escrever a outra situação'); });
-        const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
+        const por = {}; tubos.forEach(t => { const sit = nomeSituacaoAtual(t.situacao) || 'Sem situação'; por[sit] = (por[sit] || 0) + 1; });
         resumo = tubos.length ? plural(tubos.length, 'tubo', 'tubos') + ' · ' +
           Object.entries(por).map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ') : '';
       }
@@ -922,7 +931,7 @@
     (sectionVisible(r, 'tubos') && !ehParametros(r) ? (r.tubos || []) : []).forEach((t, i) => {
       if (!String(t.numero || '').trim()) erros.push('Tubo ' + (i + 1) + ': informe o número.');
       if (situacaoExigeMotivo(t.situacao) && !String(t.motivo || '').trim())
-        erros.push('Tubo ' + (t.numero || i + 1) + ' (' + t.situacao + '): motivo/disposição é obrigatório.');
+        erros.push('Tubo ' + (t.numero || i + 1) + ' (' + nomeSituacaoAtual(t.situacao) + '): motivo/disposição é obrigatório.');
       if (!String(t.situacao || '').trim() || String(t.situacao).trim() === 'Outro')
         erros.push('Tubo ' + (t.numero || i + 1) + ': escreva a outra situação.');
     });
@@ -948,7 +957,7 @@
         s.porParametro[k] = (s.porParametro[k] || 0) + 1;
         if (c.status === 'nao_conforme') s.parametrosNaoConformes++;
         if (c.status === 'pendente') s.pendencias++; });
-      else (r.tubos || []).forEach(t => { s.tubos++; s.porSituacao[t.situacao || 'Sem situação'] = (s.porSituacao[t.situacao || 'Sem situação'] || 0) + 1; if (t.situacao === 'Pendente') s.pendencias++; });
+      else (r.tubos || []).forEach(t => { s.tubos++; const sit = nomeSituacaoAtual(t.situacao) || 'Sem situação'; s.porSituacao[sit] = (s.porSituacao[sit] || 0) + 1; if (t.situacao === 'Pendente') s.pendencias++; });
       s.recebimentos += (r.recebimentos || []).length;
       (sectionVisible(r, 'materiaPrima') ? (r.materiasPrimas || []) : []).forEach(m0 => {
         const m = normalizarMateriaPrima(m0); s.materiasPrimas++;
@@ -964,7 +973,7 @@
        número, situação e motivo/disposição (Pendente e demais situações
        com motivo). Os valores das inspeções (FBE, luminosidade etc.)
        ficam no relatório/PDF (matriz e detalhe), sem poluir a mensagem. */
-    return t.numero + ' — ' + (t.situacao || '') +
+    return t.numero + ' — ' + nomeSituacaoAtual(t.situacao) +
       (txt(t.motivo) ? ' — Motivo/disposição: ' + txt(t.motivo) : '');
   }
   /* Prefixo do tubo (ex.: "26 4"): número completo sem duplicar se já vier completo. */
@@ -1267,8 +1276,8 @@
         (c.status ? ' — ' + labelStatus(c.status) : '') +
         (alertaFaixaTexto(c) ? ' — ' + alertaFaixaTexto(c) : ''))); }
     if (sectionVisible(r, 'tubos') && !ehParametros(r) && (r.tubos || []).length) { L.push('', b + 'Tubos (' + r.tubos.length + ')' + b);
-      SITUACOES.concat([...new Set(r.tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
-        .forEach(sit => { const lista = r.tubos.filter(t => (t.situacao || 'Sem situação') === sit);
+      SITUACOES.concat([...new Set(r.tubos.map(t => nomeSituacaoAtual(t.situacao) || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
+        .forEach(sit => { const lista = r.tubos.filter(t => (nomeSituacaoAtual(t.situacao) || 'Sem situação') === sit);
           if (lista.length) { L.push(b + sit + ' (' + lista.length + '):' + b); lista.forEach(t => L.push('- ' + tubeLine(t))); } }); }
     if (sectionVisible(r, 'tubos') && (r.recebimentos || []).length) { L.push('', b + 'Recebimentos' + b); r.recebimentos.forEach(x => L.push('- ' + x.produto + (x.fornecedor ? ' | ' + x.fornecedor : '') + (x.lote ? ' | Lote ' + x.lote : '') + (x.quantidade ? ' | Qtd. ' + x.quantidade : '') + ' — ' + (x.resultado || '') + (x.motivo ? ' — Motivo: ' + x.motivo : ''))); }
     /* v76: sem valores de inspeção dos tubos no texto do e-mail/WhatsApp
@@ -1314,7 +1323,7 @@
       const fotosCsv = (r.fotos || []).map((f, i) => legendaFoto(f, i)).join(' | ');
       if (ehParametros(r)) parametrosDe(r).filter(paramPreenchido).forEach(c =>
         rows.push(base.concat(['', '', '', nomeItemAtual(c.nome), valorExibicao(c), c.unidade || '', c.status ? labelStatus(c.status) : '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1, espessuras, orvalhos, deltas, alertas, rastreabilidade, trocasCsv, fotosCsv])));
-      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, t.situacao, t.motivo, '', '', '', '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1,
+      else (r.tubos || []).forEach(t => rows.push(base.concat([t.numero, nomeSituacaoAtual(t.situacao), t.motivo, '', '', '', '', r.turnoId || r.id || '', (r.postoIndice || 0) + 1,
         calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehEspessura12(l.nome)).map(l => l.nome + ': ' + l.valor).join(' | '),
         calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehPontoOrvalho(l.nome)).map(l => l.valor + (l.unidade ? ' ' + l.unidade : '')).join(' | '),
         calculadas.filter(l => l.origem === 'Tubo ' + txt(t.numero) && ehDeltaT(l.nome)).map(l => l.valor + (l.unidade ? ' ' + l.unidade : '') + (l.faixa ? ' (' + l.faixa + ')' : '')).join(' | '),
@@ -1450,7 +1459,7 @@
       status: raw.status === 'fechada' ? 'fechada' : 'aberta',
       origemReportId: raw.origemReportId || raw.origem_client_id || '',
       turnoId: raw.turnoId || '', postoReportId: raw.postoReportId || '',
-      situacaoTubo: txt(raw.situacaoTubo), resultadoItem: txt(raw.resultadoItem)
+      situacaoTubo: nomeSituacaoAtual(raw.situacaoTubo), resultadoItem: txt(raw.resultadoItem)
     });
     if (nc.classificacao !== 'nao_resolvida_nc') nc.responsavel = '';
     nc.quantidade = ncQuantidade(nc);
@@ -1524,7 +1533,7 @@
       disposicao: txt(tubo.motivo), acao_imediata: '', responsavel: '',
       shiftLeader: r.shiftLeader || '', origemReportId: r.id || '',
       turnoId: r.turnoId || '', postoReportId: r.postoReportId || r.id || '',
-      situacaoTubo: txt(tubo.situacao)
+      situacaoTubo: nomeSituacaoAtual(tubo.situacao)
     });
   }
   function validateNC(nc0) {
@@ -1642,7 +1651,7 @@
     const params = ehParametros(r) ? parametrosVisiveis(r) : [];
     if (params.length) { const porP = {}; params.forEach(c => { const k = c.status ? labelStatus(c.status).toLowerCase() : 'com valor'; porP[k] = (porP[k] || 0) + 1; });
       partes.push(plural(params.length, 'parâmetro verificado', 'parâmetros verificados') + ': ' + Object.entries(porP).map(([k, v]) => v + ' ' + k).join(', ')); }
-    if (tubos.length) { const por = {}; tubos.forEach(t => por[t.situacao || 'Sem situação'] = (por[t.situacao || 'Sem situação'] || 0) + 1);
+    if (tubos.length) { const por = {}; tubos.forEach(t => { const sit = nomeSituacaoAtual(t.situacao) || 'Sem situação'; por[sit] = (por[sit] || 0) + 1; });
       partes.push(plural(tubos.length, 'tubo verificado', 'tubos verificados') + ': ' +
         Object.entries(por).map(([k, v]) => v + ' ' + (k === 'Corte de Compressão' ? 'CP' : k.toLowerCase())).join(', ')); }
     if (recs.length) { const por = {}; recs.forEach(x => por[x.resultado || 'Sem resultado'] = (por[x.resultado || 'Sem resultado'] || 0) + 1);
@@ -1652,8 +1661,9 @@
   }
   function tubosPorSituacao(r) {
     const tubos = (r && r.tubos) || [], grupos = [];
-    SITUACOES.concat([...new Set(tubos.map(t => t.situacao || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
-      .forEach(sit => { const lista = tubos.filter(t => (t.situacao || 'Sem situação') === sit);
+    SITUACOES.concat([...new Set(tubos.map(t => nomeSituacaoAtual(t.situacao) || 'Sem situação'))].filter(x => !SITUACOES.includes(x)))
+      .forEach(sit => { const lista = tubos.filter(t => (nomeSituacaoAtual(t.situacao) || 'Sem situação') === sit)
+          .map(t => Object.assign({}, t, { situacao: nomeSituacaoAtual(t.situacao) }));
         if (lista.length) grupos.push({ situacao: sit, tubos: lista }); });
     return grupos;
   }
@@ -1850,9 +1860,9 @@
     'Reprovado': ['REPROVADOS', 'vermelho'], 'Sucateado': ['SUCATEADOS', 'preto'],
     'Corte de Compressão': ['CORTE DE COMPRESSÃO', 'roxo'],
     'Não acompanhado': ['NÃO ACOMPANHADOS', 'cinza'],
-    'Tubo retrabalhado': ['TUBOS RETRABALHADOS', 'teal']
+    'Retrabalhado': ['RETRABALHADOS', 'teal']
   };
-  const ORDEM_GRUPOS = ['Liberado','Pendente','Reprovado','Sucateado','Corte de Compressão','Não acompanhado','Tubo retrabalhado'];
+  const ORDEM_GRUPOS = ['Liberado','Pendente','Reprovado','Sucateado','Corte de Compressão','Não acompanhado','Retrabalhado'];
   /* v57: CP e Outro (personalizada) iguais às outras situações na matriz:
      selo maiúsculo colorido na frente do tubo, linha mesclada no padrão
      Pendente/Não acompanhado e presença no detalhe. */
@@ -1864,7 +1874,7 @@
   const sitPlural = (sit, n) => {
     const mapa = { 'Liberado': 'liberado', 'Pendente': 'pendente', 'Reprovado': 'reprovado',
       'Sucateado': 'sucateado', 'Não acompanhado': 'não acompanhado',
-      'Corte de Compressão': 'CP', 'Tubo retrabalhado': 'retrabalhado' };
+      'Corte de Compressão': 'CP', 'Retrabalhado': 'retrabalhado' };
     let s = mapa[sit] || String(sit || 'sem situação').toLowerCase();
     if (n > 1 && !s.startsWith('em ')) s = s.replace(/o$/, 'os').replace(/e$/, 'es');
     return s;
@@ -1888,7 +1898,8 @@
     campo('Horário da verificação:', r.horarioVerificacao ||
       ([r.verificacaoInicio, r.verificacaoFim].filter(Boolean).join('–')));
     const parametros = vis('tubos') && ehParametros(r) ? parametrosDe(r) : [];
-    const tubos = vis('tubos') && !ehParametros(r) ? (r.tubos || []) : [];
+    const tubos = vis('tubos') && !ehParametros(r)
+      ? (r.tubos || []).map(t => Object.assign({}, t, { situacao: nomeSituacaoAtual(t.situacao) })) : [];
     const recs = vis('tubos') ? (r.recebimentos || []) : [];
     const pendentesTubos = tubos.filter(t => t.situacao === 'Pendente');
     const comOcorrencia = vis('resumo') && !ehSemRegistro(r.ocorrencias);
@@ -2064,7 +2075,7 @@
             : 'Nenhum parâmetro lançado neste report.')
           : tubos.length
           ? plural(tubos.length, 'tubo registrado', 'tubos registrados') + ': ' +
-            contagem(tubos.map(t => t.situacao || 'Sem situação')) + '.'
+            contagem(tubos.map(t => nomeSituacaoAtual(t.situacao) || 'Sem situação')) + '.'
           : recs.length
             ? plural(recs.length, 'recebimento registrado', 'recebimentos registrados') + ': ' +
               contagem(recs.map(x => x.resultado || 'Sem resultado')) + '.'
@@ -2707,6 +2718,8 @@
     p.fotos = p.fotos.map(normalizarFoto).filter(f => f.src || f.fotoId);
     p.parametros = aplicarCalculosChecklist(p.parametros);
     p.tubos = p.tubos.map(t => Object.assign({}, t, {
+      /* v79: situação salva com o nome antigo migra p/ "Retrabalhado" */
+      situacao: nomeSituacaoAtual(t && t.situacao),
       checklist: aplicarCalculosChecklist(t && t.checklist) }));
     p.secoesConcluidas = p.secoesConcluidas || {};
     /* v52: campos removidos não voltam ao salvar/sair; report antigo abre
@@ -2889,7 +2902,7 @@
     const partes = ['Turno com ' + plural(postos.length, 'posto verificado', 'postos verificados') +
       (postos.length ? ' (' + postos.map(rotuloPostoSaida).join('; ') + ')' : '')];
     if (tubos.length) partes.push(plural(tubos.length, 'tubo', 'tubos') + ': ' +
-      contagemSit(tubos.map(t => t.situacao || 'Sem situação')));
+      contagemSit(tubos.map(t => nomeSituacaoAtual(t.situacao) || 'Sem situação')));
     if (params.length) partes.push(plural(params.length, 'parâmetro', 'parâmetros') + ': ' +
       contagemSit(params.map(c => c.status ? labelStatus(c.status) : 'Com valor')));
     if (recs.length) partes.push(plural(recs.length, 'recebimento', 'recebimentos') + ': ' +
@@ -3022,5 +3035,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, SITUACOES_EXIGEM_MOTIVO, situacaoExigeMotivo, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, VINCULOS_FOTO_GERAIS, fotoVinculo, legendaFoto, normalizarFoto, vinculosFotoDisponiveis, fotoEhGeral, agruparFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, nomeSituacaoAtual, textoComSituacaoAtual, SITUACOES_EXIGEM_MOTIVO, situacaoExigeMotivo, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, VINCULOS_FOTO_GERAIS, fotoVinculo, legendaFoto, normalizarFoto, vinculosFotoDisponiveis, fotoEhGeral, agruparFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });

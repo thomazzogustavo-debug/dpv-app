@@ -1,11 +1,12 @@
 'use strict';
-const APP_VERSION = 'v78 · 29/12/2026';
+const APP_VERSION = 'v79 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
   'Não acompanhado': 's-nao-acompanhado', 'Corte de Compressão': 's-corte-compressao',
-  'Tubo retrabalhado': 's-tubo-retrabalhado' };
-const classeSituacaoTubo = situacao => CLASSE_SITUACAO_TUBO[situacao] || 's-outra';
+  'Retrabalhado': 's-retrabalhado' };
+const classeSituacaoTubo = situacao =>
+  CLASSE_SITUACAO_TUBO[C.nomeSituacaoAtual(situacao)] || 's-outra';
 const sugestoesSituacaoOutro = () => C.situacoesPersonalizadasSugestoes(
   (db && db.situacoesPersonalizadas) || [],
   [].concat((db && db.reports) || [], turnoDraft ? [turnoDraft] : []));
@@ -2806,13 +2807,13 @@ function renderHistorico() {
 const CORES_CONSULTA = {
   Liberado: '#006633', Pendente: '#8a5a00', Reprovado: '#c1270b', Sucateado: '#333333',
   'Não acompanhado': '#52677a', 'Corte de Compressão': '#660066', CP: '#660066',
-  'Tubo retrabalhado': '#006b6b', Conforme: '#006633', 'Não conforme': '#c1270b',
+  'Retrabalhado': '#006b6b', Conforme: '#006633', 'Não conforme': '#c1270b',
   'Não aplicável': '#52677a', Registrado: '#000099', 'Não registrado': '#8a5a00',
   'Não aplicável ': '#52677a'
 };
 const PALETA_CONSULTA = ['#0b3d66', '#006b6b', '#cc0066', '#009900', '#660066', '#003366', '#3399cc'];
 function corConsulta(rotulo, tipo, indice) {
-  const k = String(rotulo || '').trim();
+  const k = C.nomeSituacaoAtual(rotulo);
   if (tipo === 'situacao') return CORES_CONSULTA[k] || '#7b341e'; /* Outro/personalizada */
   if (tipo === 'parametro') {
     const l = k.toLowerCase();
@@ -3334,14 +3335,15 @@ function renderSobre() {
     '<li><b>28/12/2026 · v42</b> — Delta T automático (temperatura do tubo/superfície menos o Ponto de Orvalho, mínimo 3 °C) e validação de faixa mínimo/máximo em todas as inspeções de todos os postos: fora da faixa acende alerta e sugere Não conforme, sem decidir nem travar.</li>' +
     '<li><b>28/12/2026 · v43</b> — Botão “Salvar faixas” em Cadastros → Faixas de aceitação, com confirmação clara do que foi salvo; o salvamento automático ao sair do campo continua.</li>' +
     '<li><b>28/12/2026 · v44</b> — Tubo já lançado abre ao toque para corrigir número, situação e checklist; depois de concluir a seção, a edição fica bloqueada até desfazer a conclusão. Rascunho visível com botão Salvar rascunho e status salvo/autosave.</li>' +
-    '<li><b>28/12/2026 · v45</b> — Selos de situação do tubo legíveis em todas as situações: Liberado, Pendente, Reprovado, Sucateado, Não acompanhado, Corte de Compressão e Tubo retrabalhado, cada um com cor própria e contraste alto.</li>' +
+    '<li><b>28/12/2026 · v45</b> — Selos de situação do tubo legíveis em todas as situações: Liberado, Pendente, Reprovado, Sucateado, Não acompanhado, Corte de Compressão e Retrabalhado, cada um com cor própria e contraste alto.</li>' +
     '<li><b>28/12/2026 · v48</b> — Matéria-prima com hora de início do lote e troca de lote com hora durante o turno: linha do tempo do lote inicial ao atual, com rastreabilidade no relatório/PDF, e-mail, WhatsApp, CSV e Consulta.</li>' +
     '<li><b>28/12/2026 · v49</b> — Matéria-prima com data e hora (dd/mm/aaaa HH:MM) no início do lote e na troca de lote, em todas as saídas; dados antigos só com hora continuam legíveis.</li>' +
     '<li><b>28/12/2026 · v50</b> — Situação do tubo com opção Outro: texto livre obrigatório, selo próprio legível, sugestões reutilizáveis e exibição no relatório/PDF, e-mail, WhatsApp, Consulta e CSV.</li>' +
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
-    '<li><b>29/12/2026 · v78</b> — Evidências vinculadas: cada foto escolhe a que se refere — inspeção do checklist, tubo com a situação (inclusive tubo + inspeção pendente/não conforme) ou situação geral, com o par Pendência (antes) × Correção da pendência (depois) e Tubo retrabalhado. Vínculo e legenda saem juntos na legenda da foto; o relatório/PDF separa evidências vinculadas (rastreabilidade) das gerais do posto, e o vínculo também vai no e-mail/WhatsApp e no CSV; fotos antigas continuam valendo.</li>' +
+    '<li><b>29/12/2026 · v79</b> — Nomenclatura da situação do tubo: “Retrabalhado” em todas as telas e saídas (antes “Tubo retrabalhado”). Reports, rascunho, lixeira, vínculos de foto e demais itens salvos com o nome antigo migram automaticamente ao abrir, sem apagar nem duplicar nada.</li>' +
+    '<li><b>29/12/2026 · v78</b> — Evidências vinculadas: cada foto escolhe a que se refere — inspeção do checklist, tubo com a situação (inclusive tubo + inspeção pendente/não conforme) ou situação geral, com o par Pendência (antes) × Correção da pendência (depois) e Retrabalhado. Vínculo e legenda saem juntos na legenda da foto; o relatório/PDF separa evidências vinculadas (rastreabilidade) das gerais do posto, e o vínculo também vai no e-mail/WhatsApp e no CSV; fotos antigas continuam valendo.</li>' +
     '<li><b>29/12/2026 · v77</b> — Tubo Não acompanhado também pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Pendente/Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe do relatório/PDF, no e-mail/WhatsApp e no CSV. Chip pronto “Ausência momentânea do posto” preenche o motivo com um toque, editável.</li>' +
     '<li><b>29/12/2026 · v76</b> — Corpo do e-mail/WhatsApp enxuto: cada tubo sai só com número, situação e motivo/disposição (Pendente e demais situações), sem os valores das inspeções dos tubos liberados. Os valores completos continuam no relatório/PDF, na matriz e no detalhe.</li>' +
     '<li><b>29/12/2026 · v75</b> — Impactos removido das telas e saídas: ocorrências e paradas já abrangem o efeito na produção. Reports antigos continuam legíveis, sem o campo sair no Geral, PDF, e-mail, WhatsApp ou CSV.</li>' +
