@@ -410,11 +410,18 @@ input[type="datetime-local"],input[type="date"],input[type="time"]{box-sizing:bo
 .previa-texto-exato{max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
 
 
-/* v70: chips dos recentes acima do campo — toque preenche sem teclado */
-.campo-recentes{display:block}
-.recentes-chips{display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 1px 8px;margin-top:2px}
-.recentes-chips::-webkit-scrollbar{display:none}
-.recente-chip{flex:0 0 auto;max-width:320px;min-height:44px;padding:9px 14px;border:1.5px solid #8fa6ba;border-radius:999px;background:#eef6f6;color:var(--azul2);font:inherit;font-size:15px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+/* v71: chips dos recentes dentro da tela — quebram para a linha de baixo
+   (um embaixo do outro quando necessário), sem rolagem lateral da página */
+html,body{max-width:100%;overflow-x:hidden;overflow-x:clip}
+main,.card,label,.grid,.grid>*{min-width:0;max-width:100%}
+input,select,textarea{max-width:100%;min-width:0}
+.chip{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.chip button{flex:0 0 auto}
+#mp-list,#insp-list,#inst-list{display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%}
+#mp-list .chip,#insp-list .chip,#inst-list .chip{margin:0}
+.campo-recentes{display:block;width:100%;max-width:100%;min-width:0}
+.recentes-chips{display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:100%;min-width:0;overflow:visible;padding:2px 0 8px;margin-top:2px}
+.recente-chip{flex:0 1 auto;max-width:100%;min-width:0;min-height:44px;padding:9px 14px;border:1.5px solid #8fa6ba;border-radius:999px;background:#eef6f6;color:var(--azul2);font:inherit;font-size:15px;font-weight:700;line-height:1.25;text-align:left;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;cursor:pointer}
 .recente-chip:active,.recente-chip:focus-visible{outline:3px solid #ff9900;outline-offset:1px}
 .recente-chip.on{background:var(--teal);border-color:var(--teal);color:#fff}
 .recente-chip:disabled{opacity:.45;cursor:default}

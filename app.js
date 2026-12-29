@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v70 · 29/12/2026';
+const APP_VERSION = 'v71 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -1079,7 +1079,8 @@ function removerPlantaUI(areaId, plantaId) {
   toast(info.rotulo + ' removido: ' + nomePlanta + '. Reports antigos preservados.');
 }
 
-/* v70: chips dos recentes acima do campo — um toque preenche o item e os
+/* v71: chips dos recentes quebram dentro da tela, sem overflow lateral.
+   v70: chips dos recentes acima do campo — um toque preenche o item e os
    campos ligados, sem abrir teclado nem lista. Se não for nenhum dos
    recentes, digita um novo no campo e cadastra ao adicionar/salvar.
    Vale para todos os temas, plantas e postos, sem blocos separados. */
@@ -3220,6 +3221,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v71</b> — Chips dos recentes otimizados para a tela do celular: quebram para a linha de baixo, um embaixo do outro quando necessário, sem rolagem lateral da página.</li>' +
     '<li><b>29/12/2026 · v70</b> — Chips dos recentes acima do campo em todos os temas: um toque preenche o item e os campos ligados, sem abrir teclado nem lista; se não for nenhum dos recentes, digita um novo no campo.</li>' +
     '<li><b>29/12/2026 · v69</b> — Correção no iPhone: a lista de já cadastrados não fica mais atrás do teclado — ela abre acima do campo quando embaixo não cabe, com altura limitada à área visível, e a página rola para trazer o campo para a área útil.</li>' +
     '<li><b>29/12/2026 · v68</b> — Correção no iPhone: a lista de já cadastrados agora é um dropdown próprio tocável na caixa de texto (o datalist nativo não abria); ao focar/digitar aparecem as opções, escolher preenche os campos ligados e digitar algo novo cadastra.</li>' +
