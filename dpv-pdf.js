@@ -313,6 +313,42 @@
     let numeroSecao = 1;
     const secaoNumerada = (titulo, cor, extra) =>
       secao(String(numeroSecao++), titulo, cor, extra);
+    /* v78: evidências separadas — vinculadas (rastreabilidade: vínculo =
+       motivo da foto) × gerais do posto; legenda quebra em linhas. */
+    function gradeFotos(lista, reservaFinal) {
+      const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
+      for (let i = 0; i < lista.length; i += 2) {
+        const par = [lista[i], lista[i + 1]].filter(Boolean);
+        const legendas = par.map(f => wrap(f.legenda, 'bold', 9.5, wFoto - 4).slice(0, 3));
+        const hLeg = Math.max(...legendas.map(l => l.length)) * 12 + 12;
+        ensure(hFoto + hLeg + (i + 2 >= lista.length ? (reservaFinal || 0) : 0));
+        par.forEach((foto, k) => {
+          const x = MX + k * (wFoto + gap);
+          op({ t:'image', x, y, w:wFoto, h:hFoto, src:foto.src });
+          op({ t:'rect', x, y, w:wFoto, h:hFoto, stroke:CORES.borda, sw:.7 });
+          legendas[k].forEach((linha, li) =>
+            texto(linha, x + Math.max(0, (wFoto - measure(linha, 'bold', 9.5)) / 2),
+              y + hFoto + 7 + li * 12, 'bold', 9.5, CORES.preto));
+        });
+        y += hFoto + hLeg;
+      }
+    }
+    function fotosAgrupadas(m, reservaFinal) {
+      const vinculadas = m.fotosVinculadas ||
+        (m.fotos || []).filter(f => f.vinculo && f.vinculo !== 'Geral do posto');
+      const gerais = m.fotosGerais ||
+        (m.fotos || []).filter(f => !f.vinculo || f.vinculo === 'Geral do posto');
+      const subtitulo = titulo => { ensure(230); y += 4;
+        texto(titulo, MX, y, 'bold', 10.5, CORES.teal); y += 18; };
+      if (vinculadas.length) {
+        subtitulo('VINCULADAS — RASTREABILIDADE (INSPEÇÃO / TUBO / SITUAÇÃO)');
+        gradeFotos(vinculadas, gerais.length ? 0 : reservaFinal);
+      }
+      if (gerais.length) {
+        subtitulo('GERAIS DO POSTO');
+        gradeFotos(gerais, reservaFinal);
+      }
+    }
     models.forEach((m, indiceModelo) => {
       modelo = m;
       /* v54: bloco detalhado do posto segue no mesmo documento, logo depois
@@ -386,20 +422,7 @@
         }
         if (m.fotos.length) {
           secao(String(nSec++), 'FOTOS DE EVIDÊNCIA', CORES.magenta, 215);
-          const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
-          for (let i = 0; i < m.fotos.length; i += 2) {
-            ensure(hFoto + 30);
-            [0, 1].forEach(k => {
-              const foto = m.fotos[i + k]; if (!foto) return;
-              const x = MX + k * (wFoto + gap);
-              op({ t:'image', x, y, w:wFoto, h:hFoto, src:foto.src });
-              op({ t:'rect', x, y, w:wFoto, h:hFoto, stroke:CORES.borda, sw:.7 });
-              texto(foto.legenda,
-                x + Math.max(0, (wFoto - measure(foto.legenda, 'bold', 9.5)) / 2),
-                y + hFoto + 7, 'bold', 9.5, CORES.preto);
-            });
-            y += hFoto + 30;
-          }
+          fotosAgrupadas(m, 0);
         }
         return;
       }
@@ -614,22 +637,9 @@
         y += 8;
       }
       if (m.fotos.length) {
-        secaoNumerada('FOTOS', CORES.magenta, 215 + (m.assinatura && m.fotos.length <= 2 ? 80 : 0));
-        const gap = 12, wFoto = (CW - gap) / 2, hFoto = wFoto * 0.72;
-        for (let i = 0; i < m.fotos.length; i += 2) {
-          /* última linha reserva espaço p/ assinatura fechar na mesma página */
-          ensure(hFoto + 30 + (i + 2 >= m.fotos.length && m.assinatura ? 80 : 0));
-          [0, 1].forEach(k => {
-            const foto = m.fotos[i + k]; if (!foto) return;
-            const x = MX + k * (wFoto + gap);
-            op({ t:'image', x, y, w:wFoto, h:hFoto, src:foto.src });
-            op({ t:'rect', x, y, w:wFoto, h:hFoto, stroke:CORES.borda, sw:.7 });
-            const legenda = foto.legenda;
-            texto(legenda, x + Math.max(0, (wFoto - measure(legenda, 'bold', 9.5)) / 2),
-              y + hFoto + 7, 'bold', 9.5, CORES.preto);
-          });
-          y += hFoto + 30;
-        }
+        secaoNumerada('FOTOS DE EVIDÊNCIA', CORES.magenta,
+          215 + (m.assinatura && m.fotos.length <= 2 ? 80 : 0));
+        fotosAgrupadas(m, m.assinatura ? 80 : 0);
       }
       if (m.assinatura) {
         ensure(80);

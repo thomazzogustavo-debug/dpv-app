@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v77 · 29/12/2026';
+const APP_VERSION = 'v78 · 29/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -832,10 +832,18 @@ function relatorioHtml(r, completo, modeloPronto, contadorSecoes) {
     (m.uimStatus === 'registrado' ? 'i-conforme' : m.uimStatus === 'nao_aplicavel' ? 'i-nao_aplicavel' : 'i-pendente') + '">' +
     (m.uimStatus === 'registrado' ? '✓' : m.uimStatus === 'nao_aplicavel' ? '—' : '!') + '</span> ' +
     esc(m.uimDetalhe) + '</p>');
-  if (m.fotos.length) h += secaoFlash(proxSecao(), 'FOTOS', '#cc0066',
-    '<div class="flash-fotos">' + m.fotos.map(f =>
-      '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
-      esc(f.legenda) + '</figcaption></figure>').join('') + '</div>');
+  if (m.fotos.length) {
+    const grupoFotos = (titulo, lista) => lista && lista.length
+      ? '<div class="flash-detalhe-titulo">' + titulo + '</div>' +
+        '<div class="flash-fotos">' + lista.map(f =>
+          '<figure><img src="' + f.src + '" alt="' + esc(f.legenda) + '"><figcaption>' +
+          esc(f.legenda) + '</figcaption></figure>').join('') + '</div>' : '';
+    const vinculadas = m.fotosVinculadas || C.agruparFotos(m.fotos).vinculadas;
+    const gerais = m.fotosGerais || C.agruparFotos(m.fotos).gerais;
+    h += secaoFlash(proxSecao(), 'FOTOS DE EVIDÊNCIA', '#cc0066',
+      grupoFotos('VINCULADAS — RASTREABILIDADE (INSPEÇÃO / TUBO / SITUAÇÃO)', vinculadas) +
+      grupoFotos('GERAIS DO POSTO', gerais));
+  }
   else if (!completo && m.fotosTotal) h += '<p class="hint">' + m.fotosTotal +
     ' foto(s) entram no PDF.</p>';
   if (m.assinatura) h += '<div class="flash-assinatura"><b>' + esc(m.assinatura) +
@@ -1313,11 +1321,27 @@ function registroUIMCard() {
    Foto salva como {src, legenda}; fotos antigas (só texto) continuam valendo. */
 function fotoSrc(f) { return typeof f === 'string' ? f : ((f && (f.src || f.dataUrl)) || ''); }
 function fotoLegenda(f) { return (f && typeof f === 'object' && f.legenda) || ''; }
+/* v78: vínculo da evidência — inspeção, tubo e/ou situação, incluindo o
+   par Pendência (antes) × Correção da pendência (depois). */
+function fotoVinculo(f) { return C.fotoVinculo(f); }
+function opcoesVinculoFotoHtml(atual, extra) {
+  const st = posto();
+  const opcoes = C.vinculosFotoDisponiveis(draft, st ? st.itens : []);
+  (extra || []).forEach(v => { if (v && !opcoes.includes(v)) opcoes.unshift(v); });
+  if (atual && !opcoes.includes(atual)) opcoes.unshift(atual);
+  return opcoes.map(v => '<option value="' + esc(v) + '"' +
+    (v === atual ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
+}
+function fotoVinculoSelectHtml(attr, atual, extra) {
+  return '<label class="foto-vinculo-label">Vincular a<select class="foto-vinculo" ' +
+    attr + '>' + opcoesVinculoFotoHtml(atual, extra) + '</select></label>';
+}
 const ICONE_CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
 function fotosCard() {
   const total = draft.fotos.length, cheio = total >= 12;
-  return '<p class="hint">' + total + ' de 12 foto(s). As evidências entram no relatório/PDF, ' +
-    'com legenda “Foto N — …” quando você escrever uma.</p>' +
+  return '<p class="hint">' + total + ' de 12 foto(s). Vincule cada foto à inspeção, ' +
+    'ao tubo ou à situação (pendência antes × correção depois, retrabalhado…); ' +
+    'o vínculo e a legenda saem no relatório/PDF.</p>' +
     '<div class="foto-acoes">' +
     '<label class="foto-btn foto-coletar' + (cheio ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
     '<span>Coletar Evidências</span><input type="file" id="f-foto-evidencias" accept="image/*" multiple' +
@@ -1326,6 +1350,7 @@ function fotosCard() {
     '<div class="photos">' + draft.fotos.map((f, i) =>
       '<figure class="foto-item"><img src="' + fotoSrc(f) + '" alt="Foto ' + (i + 1) + '">' +
       '<figcaption>Foto ' + (i + 1) + '</figcaption>' +
+      fotoVinculoSelectHtml('data-foto-vinculo="' + i + '"', fotoVinculo(f)) +
       '<input class="foto-legenda" data-foto-legenda="' + i + '" placeholder="Legenda (opcional)" value="' +
       esc(fotoLegenda(f)) + '">' +
       '<button type="button" class="danger foto-remover" data-delfoto="' + i + '">remover</button></figure>').join('') +
@@ -1364,7 +1389,7 @@ function adicionarFotos(arquivos) {
   usar.forEach(f => {
     const img = new Image(), url = URL.createObjectURL(f);
     img.onload = () => {
-      draft.fotos.push({ src: comprimirFoto(img), legenda: '' });
+      draft.fotos.push({ src: comprimirFoto(img), legenda: '', vinculo: 'Geral do posto' });
       adicionadas++; URL.revokeObjectURL(url); fim();
     };
     img.onerror = () => { URL.revokeObjectURL(url); fim(); };
@@ -2083,9 +2108,15 @@ function bindMontar() {
   document.querySelectorAll('[data-foto-legenda]').forEach(inp =>
     inp.addEventListener('input', () => {
       const i = +inp.dataset.fotoLegenda, atual = draft.fotos[i];
-      draft.fotos[i] = { src: fotoSrc(atual), legenda: inp.value,
-        ...(atual && atual.fotoId ? { fotoId: atual.fotoId } : {}) };
+      draft.fotos[i] = { ...C.normalizarFoto(atual), legenda: inp.value };
       tocarSecao('fotos'); persistDraft();
+    }));
+  document.querySelectorAll('[data-foto-vinculo]').forEach(sel =>
+    sel.addEventListener('change', () => {
+      const i = +sel.dataset.fotoVinculo, atual = draft.fotos[i];
+      draft.fotos[i] = { ...C.normalizarFoto(atual), vinculo: sel.value };
+      tocarSecao('fotos'); persistDraft();
+      toast('Foto ' + (i + 1) + ' vinculada a: ' + sel.value);
     }));
   document.querySelectorAll('[data-delmp],[data-delinsp],[data-delinst],[data-deltubo],[data-delrec],[data-delfoto]')
     .forEach(b => b.addEventListener('click', () => {
@@ -2240,7 +2271,8 @@ async function imprimir(rs, escopo) {
       const copia = Object.assign({}, r);
       if (completo && (r.fotos || []).length)
         copia.fotos = await Promise.all(r.fotos.map(async f => ({
-          src: await fotoParaJpeg(fotoSrc(f)), legenda: fotoLegenda(f) })));
+          src: await fotoParaJpeg(fotoSrc(f)), legenda: fotoLegenda(f),
+          vinculo: fotoVinculo(f) })));
       preparados.push(copia);
     }
     const modelos = (escopo === 'turno' && turnoObj)
@@ -2389,7 +2421,8 @@ function renderNC() {
       '<button type="button" class="ghost" id="nc-tubo-adicionar">+ Adicionar tubo</button></div></div>' +
       /* fotos próprias */
       '<div class="card"><h2>Fotos de evidência</h2>' +
-      '<p class="hint">' + (ncDraft.fotos || []).length + ' de 12 foto(s) próprias desta NC, com legenda.</p>' +
+      '<p class="hint">' + (ncDraft.fotos || []).length + ' de 12 foto(s) próprias desta NC. ' +
+      'Vincule cada foto (pendência antes × correção depois, tubo, inspeção) e escreva a legenda.</p>' +
       '<div class="foto-acoes"><label class="foto-btn foto-coletar' +
       ((ncDraft.fotos || []).length >= 12 ? ' foto-desativado' : '') + '">' + ICONE_CAMERA +
       '<span>Coletar Evidências</span><input type="file" id="nc-foto-evidencias" accept="image/*" multiple' +
@@ -2397,6 +2430,8 @@ function renderNC() {
       '<div class="photos">' + (ncDraft.fotos || []).map((f, i) =>
         '<figure class="foto-item"><img src="' + fotoSrc(f) + '" alt="Foto ' + (i + 1) + '">' +
         '<figcaption>Foto ' + (i + 1) + '</figcaption>' +
+        fotoVinculoSelectHtml('data-nc-foto-vinculo="' + i + '"', fotoVinculo(f),
+          [ncDraft.item ? 'Inspeção: ' + ncDraft.item : '']) +
         '<input class="foto-legenda" data-nc-foto-legenda="' + i +
         '" placeholder="Legenda (opcional)" value="' + esc(fotoLegenda(f)) + '">' +
         '<button type="button" class="danger foto-remover" data-nc-foto-remover="' + i +
@@ -2545,9 +2580,17 @@ function bindNC() {
     i.addEventListener('input', () => {
       const f = ncDraft.fotos[+i.dataset.ncFotoLegenda];
       ncDraft.fotos[+i.dataset.ncFotoLegenda] =
-        { src: fotoSrc(f), legenda: i.value, associacao: (f && f.associacao) || ncDraft.item || '',
-          ...(f && f.fotoId ? { fotoId: f.fotoId } : {}) };
+        { ...C.normalizarFoto(f), legenda: i.value,
+          associacao: (f && f.associacao) || fotoVinculo(f) || ncDraft.item || '' };
       persistNcDraft();
+    }));
+  document.querySelectorAll('[data-nc-foto-vinculo]').forEach(sel =>
+    sel.addEventListener('change', () => {
+      const i = +sel.dataset.ncFotoVinculo, f = ncDraft.fotos[i];
+      ncDraft.fotos[i] = { ...C.normalizarFoto(f), vinculo: sel.value,
+        associacao: sel.value };
+      persistNcDraft();
+      toast('Foto ' + (i + 1) + ' vinculada a: ' + sel.value);
     }));
   document.querySelectorAll('[data-nc-foto-remover]').forEach(b => b.onclick = () => {
     ncDraft.fotos.splice(+b.dataset.ncFotoRemover, 1);
@@ -2594,6 +2637,7 @@ function adicionarFotosNC(arquivos) {
     const img = new Image(), url = URL.createObjectURL(f);
     img.onload = () => {
       ncDraft.fotos.push({ src: comprimirFoto(img), legenda: '',
+        vinculo: ncDraft.item ? 'Inspeção: ' + ncDraft.item : 'Não conformidade',
         associacao: ncDraft.item || '' });
       adicionadas++; URL.revokeObjectURL(url); fim();
     };
@@ -2611,7 +2655,7 @@ async function imprimirNC(nc0) {
     const copia = Object.assign({}, nc);
     copia.fotos = await Promise.all((nc.fotos || []).map(async f => ({
       src: await fotoParaJpeg(fotoSrc(f)), legenda: fotoLegenda(f),
-      associacao: (f && f.associacao) || '' })));
+      vinculo: fotoVinculo(f), associacao: (f && f.associacao) || '' })));
     const bytes = window.DPVPdf.buildPdf([C.ncModel(copia)]);
     const blob = new Blob([bytes], { type: 'application/pdf' });
     const nome = 'nao-conformidade-' + nc.numero + '.pdf';
@@ -2632,8 +2676,8 @@ async function imprimirNC(nc0) {
   } catch (e) {
     $('#printArea').innerHTML = '<h1>Não conformidade ' + esc(nc.numero) + '</h1><pre>' +
       esc(C.ncText(nc, false)) + '</pre>' + (nc.fotos || []).map((f, i) =>
-        '<figure><img src="' + fotoSrc(f) + '"><figcaption>Foto ' + (i + 1) +
-        (fotoLegenda(f) ? ' — ' + esc(fotoLegenda(f)) : '') + '</figcaption></figure>').join('') +
+        '<figure><img src="' + fotoSrc(f) + '"><figcaption>' +
+        esc(C.legendaFoto(f, i)) + '</figcaption></figure>').join('') +
       '<p>DPV — criado e desenvolvido por Gustavo Thomazzo Garcia · © Todos os direitos reservados.</p>';
     window.print();
   }
@@ -3297,6 +3341,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>29/12/2026 · v78</b> — Evidências vinculadas: cada foto escolhe a que se refere — inspeção do checklist, tubo com a situação (inclusive tubo + inspeção pendente/não conforme) ou situação geral, com o par Pendência (antes) × Correção da pendência (depois) e Tubo retrabalhado. Vínculo e legenda saem juntos na legenda da foto; o relatório/PDF separa evidências vinculadas (rastreabilidade) das gerais do posto, e o vínculo também vai no e-mail/WhatsApp e no CSV; fotos antigas continuam valendo.</li>' +
     '<li><b>29/12/2026 · v77</b> — Tubo Não acompanhado também pede motivo/disposição no lançamento e no editor do tubo já lançado, igual a Pendente/Reprovado/Sucateado: sem o porquê, não adiciona, não conclui a seção e não salva o report. O motivo sai no detalhe do relatório/PDF, no e-mail/WhatsApp e no CSV. Chip pronto “Ausência momentânea do posto” preenche o motivo com um toque, editável.</li>' +
     '<li><b>29/12/2026 · v76</b> — Corpo do e-mail/WhatsApp enxuto: cada tubo sai só com número, situação e motivo/disposição (Pendente e demais situações), sem os valores das inspeções dos tubos liberados. Os valores completos continuam no relatório/PDF, na matriz e no detalhe.</li>' +
     '<li><b>29/12/2026 · v75</b> — Impactos removido das telas e saídas: ocorrências e paradas já abrangem o efeito na produção. Reports antigos continuam legíveis, sem o campo sair no Geral, PDF, e-mail, WhatsApp ou CSV.</li>' +

@@ -245,6 +245,8 @@ button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .foto-item img{width:100%;height:118px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .foto-item figcaption{font-weight:800;font-size:13px;text-align:center;color:#0b3d66}
 .foto-legenda{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+.foto-vinculo-label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:800;color:#0b3d66;text-align:left}
+.foto-vinculo{width:100%;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:8px;font-size:14px;background:#fff;color:inherit}
 .foto-remover{align-self:center;padding:7px 16px}
 .chip.posto-tipo{display:inline-flex;align-items:center;gap:6px;margin:0 6px 8px 0}
 .chip.posto-tipo select{width:auto;padding:4px 6px;font-size:13px;border-radius:8px}
