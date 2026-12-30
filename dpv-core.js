@@ -1817,7 +1817,10 @@
     opts = opts || {};
     const lista = asReports(rs);
     const td = (v, style) => '<td style="border:1px solid #d7dee5;padding:6px 8px;' + (style || '') + '">' + escHtml(v || '').replace(/\n/g, '<br>') + '</td>';
-    const th = v => '<th style="border:1px solid #003366;background:#003366;color:#fff;padding:6px 8px;text-align:left">' + escHtml(v) + '</th>';
+    /* v85: cabeçalho azul escuro com texto branco também no Outlook, que
+       ignorava o color:#fff — bgcolor + background-color + <font color>
+       + color:#ffffff !important reforçam o contraste em qualquer cliente. */
+    const th = v => '<th bgcolor="#003366" style="border:1px solid #003366;background-color:#003366;color:#ffffff !important;padding:6px 8px;text-align:left"><font color="#ffffff"><b>' + escHtml(v) + '</b></font></th>';
     const bloco = r => {
       const H = ['<div style="font-family:Arial,Helvetica,sans-serif;color:#16202a;font-size:14px;line-height:1.5">'];
       H.push('<p style="margin:0 0 8px"><b>DPV — Digitalização do Processo de Verificação</b></p>');

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v84 · 30/12/2026';
+const APP_VERSION = 'v85 · 30/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -3479,6 +3479,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>30/12/2026 · v85</b> — Cabeçalho azul escuro das tabelas do e-mail com letra branca reforçada para o Outlook (fundo azul, texto branco com contraste), em todas as tabelas do corpo do e-mail.</li>' +
     '<li><b>30/12/2026 · v84</b> — No desktop, o botão PDF baixa o arquivo direto, sem abrir a tela de compartilhar do Windows (que caía no Outlook sem permissão); o botão “Abrir PDF em outra aba” continua visível ao lado para conferir no navegador. No celular, o PDF continua compartilhando como antes.</li>' +
     '<li><b>29/12/2026 · v83</b> — No desktop, botão “Abrir PDF em outra aba” no Finalizar report, no Histórico e na não conformidade: o relatório abre no navegador para conferir, baixar e anexar no e-mail corporativo, sem depender da tela de compartilhar do Windows/Outlook. No celular, o botão PDF continua compartilhando como antes.</li>' +
     '<li><b>29/12/2026 · v82</b> — Em todos os setores e plantas, posto sem inspeções cadastradas (ex.: COFI) não tem matriz, mas os tubos verificados aparecem no relatório/PDF em lista por situação — liberados inclusive — com motivo/disposição quando houver.</li>' +
