@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v83 · 29/12/2026';
+const APP_VERSION = 'v84 · 30/12/2026';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -2346,11 +2346,21 @@ function fotoParaJpeg(src) {
     img.src = src;
   });
 }
-/* v83: no desktop, abrir o PDF em outra aba do navegador (conferir,
-   baixar e anexar no e-mail) sem passar pela tela de compartilhar do
-   Windows — que pode cair num Outlook sem permissão p/ a conta. A aba é
-   aberta já no clique (antes de gerar) p/ o navegador não bloquear popup;
-   no celular, o botão PDF normal continua compartilhando. */
+/* v83/v84: no desktop, o botão PDF baixa direto e "Abrir PDF em outra
+   aba" abre no navegador (conferir, baixar e anexar no e-mail) — nunca
+   navigator.share, cuja tela do Windows pode cair num Outlook sem
+   permissão p/ a conta. A aba é aberta já no clique (antes de gerar)
+   p/ o navegador não bloquear popup. Só no celular/tablet o botão PDF
+   normal continua compartilhando. */
+function ehDispositivoMovel() {
+  const ua = navigator.userAgent || '';
+  if (navigator.userAgentData &&
+      typeof navigator.userAgentData.mobile === 'boolean')
+    return navigator.userAgentData.mobile;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+  /* iPad moderno se apresenta como Mac, mas tem toque */
+  return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+}
 function abrirAbaPdf() {
   const janela = window.open('', '_blank');
   if (janela) {
@@ -2387,10 +2397,11 @@ function entregarPdf(blob, nome, titulo, janela) {
     a.href = url; a.download = nome;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast('PDF gerado: ' + nome);
+    toast('PDF baixado: ' + nome + ' — anexe no e-mail corporativo.');
     return true;
   };
-  if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+  if (ehDispositivoMovel() && navigator.canShare &&
+      navigator.canShare({ files: [arquivo] })) {
     return navigator.share({ files: [arquivo], title: titulo })
       .then(() => { toast('PDF pronto para compartilhar.'); return true; })
       .catch(e => (e && e.name === 'AbortError') ? true : baixar());
@@ -3468,6 +3479,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>30/12/2026 · v84</b> — No desktop, o botão PDF baixa o arquivo direto, sem abrir a tela de compartilhar do Windows (que caía no Outlook sem permissão); o botão “Abrir PDF em outra aba” continua visível ao lado para conferir no navegador. No celular, o PDF continua compartilhando como antes.</li>' +
     '<li><b>29/12/2026 · v83</b> — No desktop, botão “Abrir PDF em outra aba” no Finalizar report, no Histórico e na não conformidade: o relatório abre no navegador para conferir, baixar e anexar no e-mail corporativo, sem depender da tela de compartilhar do Windows/Outlook. No celular, o botão PDF continua compartilhando como antes.</li>' +
     '<li><b>29/12/2026 · v82</b> — Em todos os setores e plantas, posto sem inspeções cadastradas (ex.: COFI) não tem matriz, mas os tubos verificados aparecem no relatório/PDF em lista por situação — liberados inclusive — com motivo/disposição quando houver.</li>' +
     '<li><b>29/12/2026 · v81</b> — Tubo repetido identificado e avisado ao lançar, com a situação anterior; a lista marca “repetido” e a mesma situação pede confirmação. Pendente que depois foi Retrabalhado ou Liberado baixa das pendências do Geral, do relatório/PDF, do e-mail/WhatsApp e da Consulta, com aviso no Geral — histórico dos lançamentos preservado; se voltar a Pendente, a pendência reabre.</li>' +

@@ -108,7 +108,8 @@ button.preset-sem{align-self:flex-start;background:#eef6f6;border:1px solid #cfe
 
 /* Seção final: só ações, sem prévia do relatório/e-mail */
 .final-acoes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0 8px}
-.final-acoes button{min-height:52px;font-size:15px}
+.final-acoes button{min-height:52px;font-size:15px;width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.saida-bloco .row button{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .final-secundarias{margin-top:8px}
 button.btn-discreto{padding:8px 11px;font-size:13px;color:var(--cinza)}
 .consolidar-discreto{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:#fbfcfd}
