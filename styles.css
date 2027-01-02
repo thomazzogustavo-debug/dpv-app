@@ -433,3 +433,11 @@ input,select,textarea{max-width:100%;min-width:0}
 .recente-chip:active,.recente-chip:focus-visible{outline:3px solid #ff9900;outline-offset:1px}
 .recente-chip.on{background:var(--teal);border-color:var(--teal);color:#fff}
 .recente-chip:disabled{opacity:.45;cursor:default}
+
+/* v86: itens cadastrados editáveis/excluíveis em Cadastros */
+.cad-lista{display:flex;flex-direction:column;gap:8px;margin:8px 0 4px}
+.cad-linha{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:#fbfcfd}
+.cad-rotulo{flex:1 1 180px;min-width:0;overflow-wrap:anywhere;font-weight:600;line-height:1.35}
+button.cad-btn{min-height:48px;padding:10px 14px;flex:0 0 auto}
+.cad-edit{border:1.5px solid var(--teal);border-radius:12px;padding:12px;margin:10px 0;background:#eef6f6}
+.cad-edit h3{margin-top:0}

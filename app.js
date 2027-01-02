@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v85 · 30/12/2026';
+const APP_VERSION = 'v86 · 02/01/2027';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -68,6 +68,10 @@ function normalizarDb(d) {
   /* v65: tudo que já foi salvo (cadastros + reports antigos, inclusive o
      de ontem) entra nas listas de escolha — Shift Leader, projeto/cliente/
      dimensões, matérias-primas, inspetores e instrumentos. */
+  /* v86: excluídos/editados em Cadastros sobrevivem ao reabrir — o item
+     não renasce do report antigo nas listas de escolha. */
+  d.cadastrosExcluidos = C.normalizarCadastrosExcluidos(d.cadastrosExcluidos);
+  d.cadastrosEditados = C.normalizarCadastrosEditados(d.cadastrosEditados);
   const salvos = C.opcoesDadosSalvos(d);
   d.projetos = salvos.projetos.map(({projeto, cliente, dimensoes}) =>
     ({ projeto, cliente, dimensoes }));
@@ -86,12 +90,12 @@ function load() {
       if (d && d.estrutura) { normalizarDb(d); localStorage.setItem(dbKey(), JSON.stringify(d)); localStorage.removeItem(KEY); return d; } } catch (e) {}
   }
   return { estrutura: C.seedStructure(), reports: [], verificador: sessionUser ? sessionUser.nome : '',
-           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', situacoesPersonalizadas: [], rascunho: null };
+           inspetores: [], instrumentos: [], shiftLeaders: [], materiasPrimas: [], projetos: [], ncs: [], lixeira: [], ultimoContexto: null, ultimoBackupEm: null, secoesConfig: {}, secoesMinimizadas: {}, prefixoTubo: '', situacoesPersonalizadas: [], cadastrosExcluidos: {}, cadastrosEditados: {}, rascunho: null };
 }
 let db = null, draft = null, turnoDraft = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
     faixasSalvasMsg = '', tubosAbertos = new Set(), ultimoRascunhoSalvoEm = null,
-    mpSalvaSelecionada = null;
+    mpSalvaSelecionada = null, cadastroEditando = null;
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -1231,7 +1235,6 @@ function renderMontar() {
   sincronizarParametros();
   const a = area(), p = planta(), s = posto(), vis = visAtual();
   const el = $('#tab-montar');
-  const sug = C.projectSuggestions(db.projetos || [], db.reports || []);
   const salvos = dadosSalvos();
   mpSalvaSelecionada = null;
   let n = 0; const num = () => ++n;
@@ -1270,11 +1273,11 @@ function renderMontar() {
   '<label>Shift Leader / responsável da planta' +
     campoRecentesHtml('id="f-sl" value="' + esc(draft.shiftLeader) + '" placeholder="Ou digite um novo"', salvos.shiftLeaders) + '</label>' +
   '<label>Projeto' +
-    campoRecentesHtml('id="f-projeto" value="' + esc(draft.projeto) + '" placeholder="Ou digite um novo"', salvos.projetos.map(x => x.projeto).concat(sug.projeto)) + '</label>' +
+    campoRecentesHtml('id="f-projeto" value="' + esc(draft.projeto) + '" placeholder="Ou digite um novo"', salvos.projetos.map(x => x.projeto)) + '</label>' +
   '<label>Cliente' +
-    campoRecentesHtml('id="f-cliente" value="' + esc(draft.cliente) + '" placeholder="Ou digite um novo"', salvos.clientes.concat(sug.cliente)) + '</label>' +
+    campoRecentesHtml('id="f-cliente" value="' + esc(draft.cliente) + '" placeholder="Ou digite um novo"', salvos.clientes) + '</label>' +
   '<label>Dimensões nominais' +
-    campoRecentesHtml('id="f-dimensoes" value="' + esc(draft.dimensoes) + '" placeholder="Ou digite — ex.: 24&quot; x 12,7 mm"', salvos.dimensoes.concat(sug.dimensoes)) + '</label>' +
+    campoRecentesHtml('id="f-dimensoes" value="' + esc(draft.dimensoes) + '" placeholder="Ou digite — ex.: 24&quot; x 12,7 mm"', salvos.dimensoes) + '</label>' +
   '</div><p class="hint">Toque num recente acima do campo ou digite um novo. Data, horário, verificador e projeto valem para todos os postos do turno.</p>') : '') +
 
   (vis.materiaPrima ? secaoCard('materiaPrima', num(), 'Matéria-prima',
@@ -1847,8 +1850,7 @@ function bindMontar() {
    .forEach(([id, k]) => on(id, 'input', e => { draft[k] = e.target.value; persistDraft(); }));
   /* ao escolher um projeto já cadastrado, completa cliente/dimensões conhecidos */
   on('#f-projeto', 'change', e => {
-    const sug = C.projectSuggestions(db.projetos || [], db.reports || []).projetos;
-    const achado = sug.find(p => p.projeto && p.projeto.trim().toLowerCase() === e.target.value.trim().toLowerCase());
+    const achado = dadosSalvos().projetos.find(p => p.projeto && p.projeto.trim().toLowerCase() === e.target.value.trim().toLowerCase());
     if (!achado) return;
     if (achado.cliente) { draft.cliente = achado.cliente; const c = $('#f-cliente'); if (c) c.value = achado.cliente; }
     if (achado.dimensoes) { draft.dimensoes = achado.dimensoes; const d = $('#f-dimensoes'); if (d) d.value = achado.dimensoes; }
@@ -1936,6 +1938,7 @@ function bindMontar() {
         m.fabricante === nova.fabricante && m.escopo === nova.escopo; }))
       return toast('Essa matéria-prima já está neste posto.');
     tocarSecao('materiaPrima'); draft.materiasPrimas.push(nova); mpSalvaSelecionada = null;
+    C.reativarCadastro(db, 'materiasPrimas', nova);
     db.materiasPrimas = C.opcoesDadosSalvos(Object.assign({}, db,
       { materiasPrimas: [nova].concat(db.materiasPrimas || []) })).materiasPrimas;
     refresh(); toast('Matéria-prima adicionada.'); });
@@ -1954,13 +1957,15 @@ function bindMontar() {
         normCaixa(i.matricula) === normCaixa(insp.matricula)))
       return toast('Esse inspetor já está neste posto.');
     tocarSecao('inspetores'); draft.inspetores.push(insp);
+    C.reativarCadastro(db, 'inspetores', insp);
     db.inspetores = C.opcoesDadosSalvos(Object.assign({}, db, { inspetores: [insp].concat(db.inspetores || []) })).inspetores.map(({nome, matricula}) => ({ nome, matricula })); refresh(); toast('Inspetor adicionado.'); });
   on('#inst-add', 'click', () => { const nome = $('#inst-nome').value.trim(); if (!nome) return toast('Informe o instrumento.');
     const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
     if (draft.instrumentos.some(i => normCaixa(i.nome) === normCaixa(inst.nome) &&
         normCaixa(i.codigo) === normCaixa(inst.codigo)))
       return toast('Esse instrumento já está neste posto.');
-    tocarSecao('instrumentos'); draft.instrumentos.push(inst); db.instrumentos = C.opcoesDadosSalvos(Object.assign({}, db, { instrumentos: [inst].concat(db.instrumentos || []) })).instrumentos.map(({nome, codigo, calibracao, situacao}) => ({ nome, codigo, calibracao, situacao }));
+    tocarSecao('instrumentos'); draft.instrumentos.push(inst);
+    C.reativarCadastro(db, 'instrumentos', inst); db.instrumentos = C.opcoesDadosSalvos(Object.assign({}, db, { instrumentos: [inst].concat(db.instrumentos || []) })).instrumentos.map(({nome, codigo, calibracao, situacao}) => ({ nome, codigo, calibracao, situacao }));
     const avisoInst = C.statusCalibracao(inst, C.dataLocalISO());
     refresh(); if (avisoInst.texto) toast(avisoInst.texto); });
   document.querySelectorAll('[data-param-val]').forEach(inp => inp.addEventListener('input', () => {
@@ -2296,6 +2301,7 @@ function salvarReport() {
   turno.turno = ''; /* reports novos registram só o horário do turno */
   /* v65: ao salvar, tudo que foi usado fica cadastrado nas listas de
      escolha dos próximos reports (sem preencher o próximo sozinho). */
+  C.reativarCadastrosDoTurno(db, turno);
   const salvos = C.opcoesDadosSalvos(Object.assign({}, db,
     { reports: [turno].concat(db.reports || []) }));
   db.projetos = salvos.projetos.map(({projeto, cliente, dimensoes}) =>
@@ -3154,6 +3160,263 @@ function salvarFaixasDaTela(el) {
   renderCadastros();
   toast('Faixas salvas em ' + destino.posto.nome + '.');
 }
+
+/* v86: editar/excluir itens cadastrados em Cadastros — instrumentos,
+   inspetores, matérias-primas, projetos, Shift Leaders e itens do
+   checklist de cada posto. Excluir pede confirmação e tira o item das
+   listas/chips (o registro em cadastrosExcluidos impede ele renascer do
+   report antigo); editar grava a versão corrigida (cadastrosEditados
+   prevalece). Reports/NCs salvos nunca são alterados. */
+const ROTULOS_CADASTRO = { instrumentos: 'Instrumentos',
+  inspetores: 'Inspetores', materiasPrimas: 'Matérias-primas',
+  projetos: 'Projetos', shiftLeaders: 'Shift Leaders' };
+function rotuloCadastro(tipo, item) {
+  if (tipo === 'shiftLeaders') return String(item || '');
+  if (item && item.rotulo) return item.rotulo;
+  if (tipo === 'projetos')
+    return [item.projeto, item.cliente, item.dimensoes].filter(Boolean).join(' · ');
+  if (tipo === 'inspetores')
+    return item.nome + (item.matricula ? ' · matrícula ' + item.matricula : '');
+  if (tipo === 'instrumentos') {
+    const st = C.statusCalibracao(item, C.dataLocalISO());
+    return [item.nome, item.codigo,
+      item.calibracao ? 'calibração ' + C.dataBR(item.calibracao) : '',
+      item.situacao || 'Conforme'].filter(Boolean).join(' · ') +
+      (st.nivel === 'vencida' ? ' ⚠ vencida' : st.nivel === 'a_vencer' ? ' ⚠ vencendo' : '');
+  }
+  return String((item && (item.tipo || item.nome)) || '');
+}
+function campoCadastroHtml(campo, rotulo, valor, attrs) {
+  return '<label>' + esc(rotulo) + '<input id="cad-f-' + campo + '" value="' +
+    esc(valor || '') + '"' + (attrs || '') + '></label>';
+}
+function cadastroEditFormHtml() {
+  if (!cadastroEditando || cadastroEditando.tipo === 'checklist') return '';
+  const { tipo, antigo } = cadastroEditando;
+  let campos = '';
+  if (tipo === 'instrumentos') campos =
+    campoCadastroHtml('nome', 'Nome', antigo.nome) +
+    campoCadastroHtml('codigo', 'Código', antigo.codigo) +
+    campoCadastroHtml('calibracao', 'Validade da calibração', antigo.calibracao,
+      ' type="date"') +
+    '<label>Situação<select id="cad-f-situacao">' +
+    ['Conforme', 'Não Conforme'].map(o => '<option' +
+      ((antigo.situacao || 'Conforme') === o ? ' selected' : '') + '>' + o +
+      '</option>').join('') + '</select></label>';
+  else if (tipo === 'inspetores') campos =
+    campoCadastroHtml('nome', 'Nome', antigo.nome) +
+    campoCadastroHtml('matricula', 'Matrícula', antigo.matricula);
+  else if (tipo === 'materiasPrimas') campos =
+    campoCadastroHtml('tipo', 'Produto', antigo.tipo) +
+    campoCadastroHtml('lote', 'Lote', antigo.lote) +
+    campoCadastroHtml('fabricante', 'Fabricante', antigo.fabricante) +
+    campoCadastroHtml('dataHoraInicio', 'Data e hora de início do lote',
+      antigo.dataHoraInicio, ' type="datetime-local"') +
+    '<label>Onde usa<select id="cad-f-escopo">' +
+    '<option value="geral"' + (antigo.escopo !== 'posto' ? ' selected' : '') +
+    '>Geral</option><option value="posto"' +
+    (antigo.escopo === 'posto' ? ' selected' : '') +
+    '>Só neste posto</option></select></label>' +
+    campoCadastroHtml('obs', 'Observação', antigo.obs);
+  else if (tipo === 'projetos') campos =
+    campoCadastroHtml('projeto', 'Projeto', antigo.projeto) +
+    campoCadastroHtml('cliente', 'Cliente', antigo.cliente) +
+    campoCadastroHtml('dimensoes', 'Dimensões nominais', antigo.dimensoes);
+  else if (tipo === 'shiftLeaders') campos =
+    campoCadastroHtml('nome', 'Nome', antigo);
+  return '<div class="cad-edit" id="cad-edit-form"><h3>Editar — ' +
+    esc(rotuloCadastro(tipo, antigo)) + '</h3><div class="grid">' + campos +
+    '</div><div class="row"><button type="button" class="act" id="cad-edit-salvar">' +
+    'Salvar alteração</button>' +
+    '<button type="button" class="ghost" id="cad-edit-cancelar">Cancelar</button></div>' +
+    '<p class="hint">Vale para as listas de escolha dos próximos reports. ' +
+    'Reports já salvos continuam como foram lançados.</p></div>';
+}
+function bibliotecasCardHtml() {
+  const salvos = dadosSalvos();
+  const secao = tipo => {
+    const itens = salvos[tipo] || [];
+    return '<h3>' + ROTULOS_CADASTRO[tipo] + '</h3>' +
+      (cadastroEditando && cadastroEditando.tipo === tipo
+        ? cadastroEditFormHtml() : '') +
+      (itens.length ? '<div class="cad-lista">' + itens.map((item, i) =>
+        '<div class="cad-linha"><span class="cad-rotulo">' +
+        esc(rotuloCadastro(tipo, item)) + '</span>' +
+        '<button type="button" class="ghost cad-btn" data-cad-edit="' +
+        tipo + '|' + i + '">Editar</button>' +
+        '<button type="button" class="danger cad-btn" data-cad-del="' +
+        tipo + '|' + i + '">Excluir</button></div>').join('') + '</div>'
+        : '<p class="hint">Nenhum item cadastrado ainda.</p>') +
+      (tipo === 'instrumentos' ? avisoCalibracaoHtml(salvos.instrumentos) : '');
+  };
+  return '<div class="card"><h2>Itens cadastrados — editar / excluir</h2>' +
+    '<p class="hint">Corrija ou tire das listas o que foi cadastrado errado ' +
+    '(ex.: instrumento com código repetido). <b>Excluir</b> pede confirmação, ' +
+    'tira o item dos chips de escolha dos próximos reports e <b>não apaga nem ' +
+    'altera reports antigos</b>. Se usar o item de novo num report novo, ele ' +
+    'volta a ficar cadastrado.</p>' +
+    ['instrumentos', 'inspetores', 'materiasPrimas', 'projetos', 'shiftLeaders']
+      .map(secao).join('') + '</div>';
+}
+function checklistCadastrosCardHtml() {
+  const destino = postoFaixaSelecionado();
+  const opcoes = db.estrutura.map(a => {
+    const itens = a.plantas.flatMap(pl => pl.postos.map(st => {
+      const valor = [a.id, pl.id, st.id].map(encodeURIComponent).join('|');
+      const selecionado = destino && destino.area.id === a.id &&
+        destino.planta.id === pl.id && destino.posto.id === st.id;
+      return '<option value="' + valor + '"' + (selecionado ? ' selected' : '') +
+        '>' + esc(pl.nome + ' — ' + st.nome) + '</option>';
+    })).join('');
+    return itens ? '<optgroup label="' + esc(a.nome) + '">' + itens + '</optgroup>' : '';
+  }).join('');
+  const editando = cadastroEditando && cadastroEditando.tipo === 'checklist' &&
+    destino && cadastroEditando.areaId === destino.area.id &&
+    cadastroEditando.plantaId === destino.planta.id &&
+    cadastroEditando.postoId === destino.posto.id
+    ? cadastroEditando : null;
+  const itemEditando = editando ? destino.posto.itens[editando.indice] : null;
+  const linhas = destino && destino.posto.itens.length
+    ? '<div class="cad-lista">' + destino.posto.itens.map((it, i) =>
+        '<div class="cad-linha"><span class="cad-rotulo">' +
+        esc(C.nomeItemAtual(it.nome)) +
+        (it.unidade ? ' <span class="hint">(' + esc(it.unidade) + ')</span>' : '') +
+        (C.textoFaixa(it) ? ' <span class="hint">' + esc(C.textoFaixa(it)) + '</span>' : '') +
+        '</span>' +
+        '<button type="button" class="ghost cad-btn" data-check-cad-edit="' + i +
+        '">Editar</button>' +
+        '<button type="button" class="danger cad-btn" data-check-cad-del="' + i +
+        '">Excluir</button></div>').join('') + '</div>'
+    : '<p class="hint">Este posto ainda não tem inspeções cadastradas.</p>';
+  return '<div class="card"><h2>Inspeções / Check List — editar / excluir</h2>' +
+    '<p class="hint">Escolha o posto e corrija nome/unidade ou exclua a ' +
+    'inspeção cadastrada errada. Vale para os próximos lançamentos deste ' +
+    'posto; <b>reports antigos guardam a própria cópia e não mudam</b>. ' +
+    'Faixas de aceitação do item são preservadas ao editar.</p>' +
+    '<label>Posto / atividade<select id="check-cad-posto">' +
+    (opcoes || '<option value="">— cadastre um posto primeiro —</option>') +
+    '</select></label>' +
+    (itemEditando
+      ? '<div class="cad-edit" id="cad-edit-form"><h3>Editar inspeção — ' +
+        esc(C.nomeItemAtual(itemEditando.nome)) + '</h3><div class="grid">' +
+        campoCadastroHtml('nome', 'Nome da inspeção', C.nomeItemAtual(itemEditando.nome)) +
+        campoCadastroHtml('unidade', 'Unidade', itemEditando.unidade) +
+        '</div><div class="row"><button type="button" class="act" id="cad-edit-salvar">' +
+        'Salvar alteração</button>' +
+        '<button type="button" class="ghost" id="cad-edit-cancelar">Cancelar</button></div></div>'
+      : '') + linhas + '</div>';
+}
+function lerCadastroEditado() {
+  const { tipo, antigo } = cadastroEditando;
+  const v = campo => { const e = $('#cad-f-' + campo); return e ? e.value.trim() : ''; };
+  if (tipo === 'instrumentos') return { nome: v('nome'), codigo: v('codigo'),
+    calibracao: v('calibracao'), situacao: v('situacao') || 'Conforme' };
+  if (tipo === 'inspetores') return { nome: v('nome'), matricula: v('matricula') };
+  if (tipo === 'projetos') return { projeto: v('projeto'),
+    cliente: v('cliente'), dimensoes: v('dimensoes') };
+  if (tipo === 'shiftLeaders') return v('nome');
+  if (tipo === 'materiasPrimas') {
+    let m = JSON.parse(JSON.stringify(antigo || {}));
+    delete m.rotulo;
+    m = C.atualizarMateriaPrimaEditada(m, 'tipo', v('tipo'));
+    m = C.atualizarMateriaPrimaEditada(m, 'lote', v('lote'));
+    m = C.atualizarMateriaPrimaEditada(m, 'fabricante', v('fabricante'));
+    m = C.atualizarMateriaPrimaEditada(m, 'dataHoraInicio', v('dataHoraInicio'));
+    m = C.atualizarMateriaPrimaEditada(m, 'escopo', v('escopo'));
+    m = C.atualizarMateriaPrimaEditada(m, 'obs', v('obs'));
+    return m;
+  }
+  return null;
+}
+function bindCadastrosItens(el) {
+  const rolarForm = () => { const f = $('#cad-edit-form');
+    if (f && f.scrollIntoView) f.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  el.querySelectorAll('[data-cad-edit]').forEach(b => b.addEventListener('click', () => {
+    const [tipo, idx] = b.dataset.cadEdit.split('|');
+    const item = (dadosSalvos()[tipo] || [])[+idx];
+    if (item === undefined) return;
+    cadastroEditando = { tipo, antigo: JSON.parse(JSON.stringify(item)) };
+    renderCadastros(); rolarForm();
+  }));
+  el.querySelectorAll('[data-cad-del]').forEach(b => b.addEventListener('click', () => {
+    const [tipo, idx] = b.dataset.cadDel.split('|');
+    const item = (dadosSalvos()[tipo] || [])[+idx];
+    if (item === undefined) return;
+    const rotulo = rotuloCadastro(tipo, item);
+    if (!confirm('Excluir “' + rotulo + '” dos itens cadastrados?\n\n' +
+        'Ele sai das listas de escolha dos próximos reports. ' +
+        'Reports já salvos não são apagados nem alterados.')) return;
+    const r = C.excluirCadastro(db, tipo, item);
+    if (!r.ok) return toast(r.erro);
+    if (cadastroEditando && cadastroEditando.tipo === tipo) cadastroEditando = null;
+    save(); renderMontar(); renderCadastros();
+    toast('“' + rotulo + '” excluído dos cadastros. Reports antigos preservados.');
+  }));
+  const selCheck = $('#check-cad-posto');
+  if (selCheck) selCheck.onchange = e => {
+    const [areaId, plantaId, postoId] = e.target.value.split('|').map(decodeURIComponent);
+    faixaDestino = { areaId, plantaId, postoId };
+    if (cadastroEditando && cadastroEditando.tipo === 'checklist')
+      cadastroEditando = null;
+    renderCadastros();
+  };
+  el.querySelectorAll('[data-check-cad-edit]').forEach(b =>
+    b.addEventListener('click', () => {
+      const destino = postoFaixaSelecionado(); if (!destino) return;
+      cadastroEditando = { tipo: 'checklist', areaId: destino.area.id,
+        plantaId: destino.planta.id, postoId: destino.posto.id,
+        indice: +b.dataset.checkCadEdit };
+      renderCadastros(); rolarForm();
+    }));
+  el.querySelectorAll('[data-check-cad-del]').forEach(b =>
+    b.addEventListener('click', () => {
+      const destino = postoFaixaSelecionado(); if (!destino) return;
+      const indice = +b.dataset.checkCadDel;
+      const item = destino.posto.itens[indice]; if (!item) return;
+      const nome = C.nomeItemAtual(item.nome);
+      if (!confirm('Excluir a inspeção “' + nome + '” do checklist de ' +
+          destino.posto.nome + '?\n\nEla sai dos próximos lançamentos deste ' +
+          'posto. Reports já salvos não são apagados nem alterados.')) return;
+      const r = C.excluirItemChecklist(db.estrutura, destino.area.id,
+        destino.planta.id, destino.posto.id, indice);
+      if (!r.ok) return toast(r.erro);
+      if (cadastroEditando && cadastroEditando.tipo === 'checklist')
+        cadastroEditando = null;
+      tocarSecao('tubos'); save(); sincronizarParametros();
+      renderMontar(); renderCadastros();
+      toast('Inspeção “' + nome + '” excluída de ' + destino.posto.nome +
+        '. Reports antigos preservados.');
+    }));
+  const btnSalvar = $('#cad-edit-salvar');
+  if (btnSalvar) btnSalvar.onclick = () => {
+    if (!cadastroEditando) return;
+    if (cadastroEditando.tipo === 'checklist') {
+      const nome = ($('#cad-f-nome') || {}).value || '';
+      const unidade = ($('#cad-f-unidade') || {}).value || '';
+      const r = C.editarItemChecklist(db.estrutura, cadastroEditando.areaId,
+        cadastroEditando.plantaId, cadastroEditando.postoId,
+        cadastroEditando.indice, { nome: nome.trim(), unidade: unidade.trim() });
+      if (!r.ok) return toast(r.erro);
+      cadastroEditando = null;
+      tocarSecao('tubos'); save(); sincronizarParametros();
+      renderMontar(); renderCadastros();
+      toast('Inspeção atualizada em ' + r.posto.nome + '.');
+      return;
+    }
+    const tipo = cadastroEditando.tipo;
+    const r = C.editarCadastro(db, tipo, cadastroEditando.antigo,
+      lerCadastroEditado());
+    if (!r.ok) return toast(r.erro);
+    cadastroEditando = null;
+    save(); renderMontar(); renderCadastros();
+    toast(ROTULOS_CADASTRO[tipo].replace(/s$/, '') + ' atualizado: ' +
+      rotuloCadastro(tipo, r.item) + '.');
+  };
+  const btnCancelar = $('#cad-edit-cancelar');
+  if (btnCancelar) btnCancelar.onclick = () => {
+    cadastroEditando = null; renderCadastros();
+  };
+}
 /* ---------- Cadastros ---------- */
 function renderCadastros() {
   const el = $('#tab-cadastros');
@@ -3196,6 +3459,7 @@ function renderCadastros() {
         : '<p class="hint">sem ' + esc(C.rotuloPlanta(ar).toLowerCase()) +
           ' cadastrado ainda — use “+ Cadastrar Planta/Local” acima ou ao montar o report</p>')).join('') + '</div>' +
     faixasCardHtml() +
+    checklistCadastrosCardHtml() +
     '<div class="card"><h2>Estrutura oficial (compartilhar entre aparelhos)</h2>' +
     '<p class="hint">Exporte áreas, plantas/locais, postos, checklists, tipos e seções ' +
     'num arquivo JSON e importe nos outros aparelhos: todo mundo trabalha com a mesma ' +
@@ -3205,17 +3469,7 @@ function renderCadastros() {
     '<label class="ghost" style="padding:11px 14px;border-radius:10px;cursor:pointer">Importar estrutura' +
     '<input type="file" id="est-import" accept=".json,application/json" hidden></label></div>' +
     '<div id="est-preview">' + estruturaPreviewHtml() + '</div></div>' +
-    '<div class="card"><h2>Bibliotecas</h2><p><b>Inspetores:</b> ' +
-    (db.inspetores.map(i => esc(i.nome) + (i.matricula ? ' (' + esc(i.matricula) + ')' : '')).join(', ') || '—') + '</p>' +
-    '<p><b>Instrumentos:</b> ' + (db.instrumentos.map(i => { const st = C.statusCalibracao(i, C.dataLocalISO());
-      return esc(i.nome) + (i.codigo ? ' ' + esc(i.codigo) : '') +
-        (i.calibracao ? ' (validade ' + esc(C.dataBR(i.calibracao)) + ')' : '') +
-        (st.nivel === 'vencida' ? ' ⚠ vencida' : st.nivel === 'a_vencer' ? ' ⚠ vencendo' : ''); }).join(', ') || '—') + '</p>' +
-    avisoCalibracaoHtml(db.instrumentos) +
-    '<p><b>Shift Leaders:</b> ' + (db.shiftLeaders.map(esc).join(', ') || '—') + '</p>' +
-    '<p><b>Projetos (cadastro automático ao salvar report):</b><br>' +
-    (C.projectSuggestions(db.projetos || [], db.reports || []).projetos
-      .map(pr => '<span class="chip">' + esc([pr.projeto, pr.cliente, pr.dimensoes].filter(Boolean).join(' · ')) + '</span>').join('') || '—') + '</p></div>';
+    bibliotecasCardHtml();
   el.querySelectorAll('[data-add-planta-area]').forEach(b => b.addEventListener('click', () =>
     cadastrarPlantaUI(b.dataset.addPlantaArea)));
   el.querySelectorAll('[data-rename-planta]').forEach(b => b.addEventListener('click', () => {
@@ -3334,6 +3588,7 @@ function renderCadastros() {
   if (estCancelar) estCancelar.onclick = () => {
     pacoteEstruturaPendente = null; renderCadastros(); toast('Importação cancelada.');
   };
+  bindCadastrosItens(el);
 }
 function estruturaPreviewHtml() {
   if (!pacoteEstruturaPendente) return '';
@@ -3479,6 +3734,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>02/01/2027 · v86</b> — Cadastros com editar/excluir por item: instrumentos, inspetores, matérias-primas, projetos, Shift Leaders e itens do checklist de cada posto. Excluir pede confirmação, tira o item das listas/chips de escolha e não apaga nem altera reports antigos; editar corrige o cadastro sem o item antigo voltar como duplicado.</li>' +
     '<li><b>30/12/2026 · v85</b> — Cabeçalho azul escuro das tabelas do e-mail com letra branca reforçada para o Outlook (fundo azul, texto branco com contraste), em todas as tabelas do corpo do e-mail.</li>' +
     '<li><b>30/12/2026 · v84</b> — No desktop, o botão PDF baixa o arquivo direto, sem abrir a tela de compartilhar do Windows (que caía no Outlook sem permissão); o botão “Abrir PDF em outra aba” continua visível ao lado para conferir no navegador. No celular, o PDF continua compartilhando como antes.</li>' +
     '<li><b>29/12/2026 · v83</b> — No desktop, botão “Abrir PDF em outra aba” no Finalizar report, no Histórico e na não conformidade: o relatório abre no navegador para conferir, baixar e anexar no e-mail corporativo, sem depender da tela de compartilhar do Windows/Outlook. No celular, o botão PDF continua compartilhando como antes.</li>' +

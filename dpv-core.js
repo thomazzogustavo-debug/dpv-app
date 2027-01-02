@@ -1111,22 +1111,188 @@
     return resultado;
   }
 
+
+  /* v86: editar/excluir itens cadastrados (Cadastros). As listas de escolha
+     nascem de cadastros + reports antigos; sem um registro próprio, item
+     excluído/editado renasceria do report antigo ao reabrir. Por isso:
+     cadastrosExcluidos guarda as chaves tiradas das listas e
+     cadastrosEditados guarda a versão corrigida (prevalece sobre a do
+     report antigo). Reports/NCs salvos NÃO são tocados — continuam com o
+     que foi lançado na época. Usar o item de novo num report novo reativa
+     o cadastro (reativarCadastro). */
+  const TIPOS_CADASTRO = ['projetos', 'shiftLeaders', 'materiasPrimas',
+    'inspetores', 'instrumentos'];
+  function chaveCadastro(tipo, item) {
+    const x = item || {};
+    if (tipo === 'projetos') {
+      const projeto = txt(x.projeto);
+      return projeto ? 'p|' + chaveTexto(projeto)
+        : 'c|' + chaveTexto(x.cliente) + '|' + chaveTexto(x.dimensoes);
+    }
+    if (tipo === 'shiftLeaders')
+      return chaveTexto(typeof x === 'string' ? x : x.nome);
+    if (tipo === 'materiasPrimas') {
+      const m = normalizarMateriaPrima(cloneJson(x) || {});
+      return [txt(m.tipo), txt(m.lote), txt(m.fabricante), m.dataHoraInicio,
+        m.horaInicio, m.escopo === 'posto' ? 'posto' : 'geral', txt(m.obs),
+        JSON.stringify(m.historicoLotes || [])].map(chaveTexto).join('|');
+    }
+    if (tipo === 'inspetores')
+      return chaveTexto(x.nome) + '|' + chaveTexto(x.matricula);
+    if (tipo === 'instrumentos')
+      return chaveTexto(x.nome) + '|' + chaveTexto(x.codigo);
+    return '';
+  }
+  function limparCadastro(tipo, item) {
+    const x = item || {};
+    if (tipo === 'projetos') return { projeto: txt(x.projeto),
+      cliente: txt(x.cliente), dimensoes: txt(x.dimensoes) };
+    if (tipo === 'shiftLeaders')
+      return txt(typeof x === 'string' ? x : x.nome);
+    if (tipo === 'materiasPrimas') {
+      const m = normalizarMateriaPrima(cloneJson(x) || {});
+      m.tipo = txt(m.tipo); m.lote = txt(m.lote);
+      m.fabricante = txt(m.fabricante); m.obs = txt(m.obs);
+      m.escopo = m.escopo === 'posto' ? 'posto' : 'geral';
+      delete m.rotulo;
+      return m;
+    }
+    if (tipo === 'inspetores')
+      return { nome: txt(x.nome), matricula: txt(x.matricula) };
+    if (tipo === 'instrumentos') return { nome: txt(x.nome),
+      codigo: txt(x.codigo), calibracao: txt(x.calibracao),
+      situacao: txt(x.situacao) || 'Conforme' };
+    return null;
+  }
+  function erroCadastro(tipo, item) {
+    if (!TIPOS_CADASTRO.includes(tipo)) return 'Tipo de cadastro desconhecido.';
+    const x = limparCadastro(tipo, item);
+    if (tipo === 'projetos' && !x.projeto && !x.cliente && !x.dimensoes)
+      return 'Informe ao menos projeto, cliente ou dimensões.';
+    if (tipo === 'shiftLeaders' && !x) return 'Informe o nome do Shift Leader.';
+    if (tipo === 'materiasPrimas' && !x.tipo) return 'Informe o produto.';
+    if (tipo === 'inspetores' && !x.nome) return 'Informe o nome do inspetor.';
+    if (tipo === 'instrumentos' && !x.nome) return 'Informe o nome do instrumento.';
+    return '';
+  }
+  function normalizarCadastrosExcluidos(x) {
+    const out = {};
+    TIPOS_CADASTRO.forEach(t => {
+      out[t] = [...new Set((x && Array.isArray(x[t]) ? x[t] : [])
+        .map(v => String(v || '')).filter(Boolean))];
+    });
+    return out;
+  }
+  function normalizarCadastrosEditados(x) {
+    const out = {};
+    TIPOS_CADASTRO.forEach(t => {
+      const vistos = new Set();
+      out[t] = (x && Array.isArray(x[t]) ? x[t] : [])
+        .map(item => limparCadastro(t, item))
+        .filter(item => {
+          if (erroCadastro(t, item)) return false;
+          const chave = chaveCadastro(t, item);
+          if (vistos.has(chave)) return false;
+          vistos.add(chave); return true;
+        });
+    });
+    return out;
+  }
+  function garantirGestaoCadastros(db) {
+    db.cadastrosExcluidos = normalizarCadastrosExcluidos(db.cadastrosExcluidos);
+    db.cadastrosEditados = normalizarCadastrosEditados(db.cadastrosEditados);
+    return db;
+  }
+  /* Excluir = tirar das listas/chips de escolha. Reports antigos ficam
+     exatamente como foram salvos. */
+  function excluirCadastro(db, tipo, item) {
+    if (!db || erroCadastro(tipo, item) && !chaveCadastro(tipo, item))
+      return { ok: false, erro: 'Item não encontrado.' };
+    garantirGestaoCadastros(db);
+    const chave = chaveCadastro(tipo, item);
+    if (!db.cadastrosExcluidos[tipo].includes(chave))
+      db.cadastrosExcluidos[tipo].push(chave);
+    db.cadastrosEditados[tipo] = db.cadastrosEditados[tipo]
+      .filter(x => chaveCadastro(tipo, x) !== chave);
+    if (Array.isArray(db[tipo]))
+      db[tipo] = db[tipo].filter(x => chaveCadastro(tipo, x) !== chave);
+    return { ok: true, chave };
+  }
+  /* Editar = a versão corrigida prevalece nas listas; a antiga (inclusive
+     a que está em reports antigos) não volta como item separado. */
+  function editarCadastro(db, tipo, antigo, novo) {
+    const erro = erroCadastro(tipo, novo);
+    if (!db || erro) return { ok: false, erro: erro || 'Item não encontrado.' };
+    garantirGestaoCadastros(db);
+    const item = limparCadastro(tipo, novo);
+    const chaveAntiga = chaveCadastro(tipo, antigo);
+    const chaveNova = chaveCadastro(tipo, item);
+    db.cadastrosExcluidos[tipo] = db.cadastrosExcluidos[tipo]
+      .filter(c => c !== chaveNova);
+    if (chaveAntiga && chaveAntiga !== chaveNova &&
+        !db.cadastrosExcluidos[tipo].includes(chaveAntiga))
+      db.cadastrosExcluidos[tipo].push(chaveAntiga);
+    db.cadastrosEditados[tipo] = [item].concat(db.cadastrosEditados[tipo]
+      .filter(x => chaveCadastro(tipo, x) !== chaveAntiga &&
+                   chaveCadastro(tipo, x) !== chaveNova));
+    if (Array.isArray(db[tipo]))
+      db[tipo] = [item].concat(db[tipo]
+        .filter(x => chaveCadastro(tipo, x) !== chaveAntiga &&
+                     chaveCadastro(tipo, x) !== chaveNova));
+    return { ok: true, item, chaveAntiga, chaveNova };
+  }
+  /* Usou de novo (adicionou no report / salvou report com o item):
+     volta a ficar cadastrado nas listas. */
+  function reativarCadastro(db, tipo, item) {
+    if (!db || !TIPOS_CADASTRO.includes(tipo)) return false;
+    garantirGestaoCadastros(db);
+    const chave = chaveCadastro(tipo, item);
+    const antes = db.cadastrosExcluidos[tipo].length;
+    db.cadastrosExcluidos[tipo] = db.cadastrosExcluidos[tipo]
+      .filter(c => c !== chave);
+    return db.cadastrosExcluidos[tipo].length !== antes;
+  }
+  function reativarCadastrosDoTurno(db, turno) {
+    if (!db || !turno) return;
+    reativarCadastro(db, 'projetos', turno);
+    expandirPostos([turno]).forEach(p => {
+      if (txt(p.shiftLeader)) reativarCadastro(db, 'shiftLeaders', p.shiftLeader);
+      (p.materiasPrimas || []).forEach(m => reativarCadastro(db, 'materiasPrimas', m));
+      (p.inspetores || []).forEach(i => reativarCadastro(db, 'inspetores', i));
+      (p.instrumentos || []).forEach(i => reativarCadastro(db, 'instrumentos', i));
+    });
+  }
+
   /* v65: listas de dados salvos para o verificador ESCOLHER — nada entra
      sozinho no novo report. Reúne cadastros e reports antigos (inclusive
      o de ontem), mais recentes primeiro, sem duplicar. Em todos os temas
      vale o mesmo fluxo: escolher um cadastrado ou cadastrar um novo. */
   function opcoesDadosSalvos(dados) {
     const d = dados || {};
+    /* v86: item excluído em Cadastros não volta das listas (nem pelo
+       report antigo); item editado prevalece sobre a versão antiga. */
+    const excluidosCad = normalizarCadastrosExcluidos(d.cadastrosExcluidos);
+    const editadosCad = normalizarCadastrosEditados(d.cadastrosEditados);
+    const chavesEditadas = {};
+    TIPOS_CADASTRO.forEach(t => {
+      chavesEditadas[t] = new Set(editadosCad[t].map(x => chaveCadastro(t, x)));
+    });
+    const foraDasListas = (tipo, item, fonte) => {
+      const chave = chaveCadastro(tipo, item);
+      return excluidosCad[tipo].includes(chave) ||
+        (fonte !== 'editado' && chavesEditadas[tipo].has(chave));
+    };
     const ordenados = reportsPorRecencia(d.reports || [])
       .map(r => normalizarReportTurno(r));
     const postos = ordenados.flatMap(r => expandirPostos([r]));
     const rotuloProjeto = x => [x.projeto, x.cliente, x.dimensoes]
       .map(txt).filter(Boolean).join(' · ');
     const projetosMap = new Map();
-    const juntarProjeto = x0 => {
+    const juntarProjeto = (x0, fonte) => {
       const x = { projeto: txt(x0 && x0.projeto), cliente: txt(x0 && x0.cliente),
         dimensoes: txt(x0 && x0.dimensoes) };
       if (!x.projeto && !x.cliente && !x.dimensoes) return;
+      if (foraDasListas('projetos', x, fonte)) return;
       const chave = x.projeto ? 'p|' + chaveTexto(x.projeto)
         : 'c|' + chaveTexto(x.cliente) + '|' + chaveTexto(x.dimensoes);
       const atual = projetosMap.get(chave);
@@ -1134,19 +1300,23 @@
       else { if (!atual.cliente) atual.cliente = x.cliente;
         if (!atual.dimensoes) atual.dimensoes = x.dimensoes; }
     };
-    ordenados.forEach(juntarProjeto);
-    [...(d.projetos || [])].reverse().forEach(juntarProjeto);
+    editadosCad.projetos.forEach(x => juntarProjeto(x, 'editado'));
+    ordenados.forEach(x => juntarProjeto(x));
+    [...(d.projetos || [])].reverse().forEach(x => juntarProjeto(x));
     const projetos = [...projetosMap.values()]
       .map(x => Object.assign({}, x, { rotulo: rotuloProjeto(x) }));
 
     const shiftMap = new Map();
-    const juntarShift = nome => { const n = txt(nome);
-      if (n && !shiftMap.has(chaveTexto(n))) shiftMap.set(chaveTexto(n), n); };
+    const juntarShift = (nome, fonte) => { const n = txt(nome);
+      if (n && !foraDasListas('shiftLeaders', n, fonte) &&
+          !shiftMap.has(chaveTexto(n))) shiftMap.set(chaveTexto(n), n); };
+    editadosCad.shiftLeaders.forEach(n => juntarShift(n, 'editado'));
     postos.forEach(p => juntarShift(p.shiftLeader));
-    [...(d.shiftLeaders || [])].reverse().forEach(juntarShift);
+    [...(d.shiftLeaders || [])].reverse().forEach(n => juntarShift(n));
 
     const mpMap = new Map();
-    const juntarMP = m0 => {
+    const juntarMP = (m0, fonte) => {
+      if (foraDasListas('materiasPrimas', m0, fonte)) return;
       const m = normalizarMateriaPrima(cloneJson(m0) || {});
       m.tipo = txt(m.tipo); m.lote = txt(m.lote); m.fabricante = txt(m.fabricante);
       m.obs = txt(m.obs); m.escopo = m.escopo === 'posto' ? 'posto' : 'geral';
@@ -1161,35 +1331,38 @@
         .filter(Boolean).join(' · ');
       mpMap.set(chave, m);
     };
-    postos.forEach(p => (p.materiasPrimas || []).forEach(juntarMP));
-    [...(d.materiasPrimas || [])].reverse().forEach(juntarMP);
+    editadosCad.materiasPrimas.forEach(m => juntarMP(m, 'editado'));
+    postos.forEach(p => (p.materiasPrimas || []).forEach(m => juntarMP(m)));
+    [...(d.materiasPrimas || [])].reverse().forEach(m => juntarMP(m));
 
     const inspMap = new Map();
-    const juntarInsp = i0 => {
+    const juntarInsp = (i0, fonte) => {
       const i = { nome: txt(i0 && i0.nome), matricula: txt(i0 && i0.matricula) };
-      if (!i.nome) return;
+      if (!i.nome || foraDasListas('inspetores', i, fonte)) return;
       const chave = chaveTexto(i.nome) + '|' + chaveTexto(i.matricula);
       if (!inspMap.has(chave))
         inspMap.set(chave, Object.assign({}, i,
           { rotulo: i.nome + (i.matricula ? ' · matrícula ' + i.matricula : '') }));
     };
-    postos.forEach(p => (p.inspetores || []).forEach(juntarInsp));
-    [...(d.inspetores || [])].reverse().forEach(juntarInsp);
+    editadosCad.inspetores.forEach(i => juntarInsp(i, 'editado'));
+    postos.forEach(p => (p.inspetores || []).forEach(i => juntarInsp(i)));
+    [...(d.inspetores || [])].reverse().forEach(i => juntarInsp(i));
 
     const instMap = new Map();
-    const juntarInst = i0 => {
+    const juntarInst = (i0, fonte) => {
       const i = { nome: txt(i0 && i0.nome), codigo: txt(i0 && i0.codigo),
         calibracao: txt(i0 && i0.calibracao),
         situacao: txt(i0 && i0.situacao) || 'Conforme' };
-      if (!i.nome) return;
+      if (!i.nome || foraDasListas('instrumentos', i, fonte)) return;
       const chave = chaveTexto(i.nome) + '|' + chaveTexto(i.codigo);
       if (!instMap.has(chave))
         instMap.set(chave, Object.assign({}, i, { rotulo: [i.nome, i.codigo,
           i.calibracao ? 'calibração ' + dataBR(i.calibracao) : '', i.situacao]
           .filter(Boolean).join(' · ') }));
     };
-    postos.forEach(p => (p.instrumentos || []).forEach(juntarInst));
-    [...(d.instrumentos || [])].reverse().forEach(juntarInst);
+    editadosCad.instrumentos.forEach(i => juntarInst(i, 'editado'));
+    postos.forEach(p => (p.instrumentos || []).forEach(i => juntarInst(i)));
+    [...(d.instrumentos || [])].reverse().forEach(i => juntarInst(i));
 
     const recebProdutos = new Map(), recebFornecedores = new Map();
     postos.forEach(p => (p.recebimentos || []).forEach(r => {
@@ -2291,6 +2464,46 @@
     item.unidade = nova;
     return true;
   }
+
+  /* v86: editar/excluir item do checklist de um posto em Cadastros.
+     Vale p/ próximos lançamentos daquele posto; tubos/reports antigos
+     guardam a própria cópia do checklist e não são reescritos. Faixa de
+     aceitação e nº de medições do item são preservados ao editar. */
+  function postoDaEstrutura(estrutura, areaId, plantaId, postoId) {
+    const ar = (estrutura || []).find(a => a && a.id === areaId);
+    const pl = ar && (ar.plantas || []).find(x => x && x.id === plantaId);
+    const st = pl && (pl.postos || []).find(x => x && x.id === postoId);
+    return st ? { area: ar, planta: pl, posto: st } : null;
+  }
+  function editarItemChecklist(estrutura, areaId, plantaId, postoId, indice, novo) {
+    const destino = postoDaEstrutura(estrutura, areaId, plantaId, postoId);
+    if (!destino || !Array.isArray(destino.posto.itens))
+      return { ok: false, erro: 'Posto não encontrado.' };
+    const itens = destino.posto.itens;
+    const item = itens[indice];
+    if (!item) return { ok: false, erro: 'Item não encontrado.' };
+    const nome = nomeItemAtual(txt(novo && novo.nome));
+    if (!nome) return { ok: false, erro: 'Informe o nome da inspeção.' };
+    const duplicado = itens.some((it, i) => i !== indice &&
+      chaveItem(nomeItemAtual(it.nome)) === chaveItem(nome));
+    if (duplicado)
+      return { ok: false, erro: 'Já existe “' + nome + '” neste posto.' };
+    item.nome = nome;
+    item.unidade = txt(novo && novo.unidade);
+    if (ehEspessura12(nome)) item.medicoes = 12;
+    else if (item.medicoes && !qtdMedicoesItem(item)) delete item.medicoes;
+    if (ehDeltaT(nome) && item.faixaMin === undefined)
+      item.faixaMin = String(DELTA_T_MINIMO);
+    return { ok: true, item, posto: destino.posto };
+  }
+  function excluirItemChecklist(estrutura, areaId, plantaId, postoId, indice) {
+    const destino = postoDaEstrutura(estrutura, areaId, plantaId, postoId);
+    if (!destino || !Array.isArray(destino.posto.itens) ||
+        !destino.posto.itens[indice])
+      return { ok: false, erro: 'Item não encontrado.' };
+    const removido = destino.posto.itens.splice(indice, 1)[0];
+    return { ok: true, removido, posto: destino.posto };
+  }
   /* Mescla sem duplicar (ignora maiúsculas/acentos/espaços); existente prevalece. */
   /* opcoes.atualizarFaixa=false (pacote oficial): faixa do aparelho prevalece,
      pacote só preenche faixa vazia. Importação direta atualiza a faixa. */
@@ -3173,5 +3386,5 @@
   }
 
 
-  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, nomeSituacaoAtual, textoComSituacaoAtual, SITUACOES_EXIGEM_MOTIVO, situacaoExigeMotivo, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, atualizarMateriaPrimaEditada, numeroCompleto, SITUACOES_RESOLVEM_PENDENCIA, chaveNumeroTubo, historicoTubosPorNumero, tubosRepetidos, tubosPendentesAbertos, pendenciasResolvidasTubos, filtrarPendenciasResolvidas, avisoTuboRepetido, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, VINCULOS_FOTO_GERAIS, fotoVinculo, legendaFoto, normalizarFoto, vinculosFotoDisponiveis, fotoEhGeral, agruparFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
+  return { nomeItemAtual, ehEspessura12, qtdMedicoesItem, parseNumero, fmtNumero, resumoMedicoes, pontoOrvalhoC, ehPontoOrvalho, ehDeltaT, DELTA_T_MINIMO, deltaTC, itemTemperaturaTubo, temDeltaTAplicavel, faixaItem, temFaixa, textoFaixa, validarFaixa, alertaFaixaTexto, faixaFields, garantirDeltaT, aplicarCalculosChecklist, valorExibicao, valorComUnidade, valorMatriz, nomeInspecaoComUnidade, valorSemUnidade, valoresChecklistTexto, linhasValoresInspecoes, linhasMedicoesCalculadas, CAMPOS_GERAL, normalizarGeralTurno, compilarGeralTurno, geralTurnoDe, precisaConfirmarCompilacao, modeloGeralTurno, textoGeralTurno, CAMPOS_TURNO, ehReportTurno, comumDoTurno, montarReportTurno, normalizarReportTurno, expandirPostos, selecionarPostosSaida, modelosFlashTurno, duplicarPostoReport, dataLocalISO, partesDataHoraLocal, nomeArquivoBackup, lembreteBackup, statusCalibracao, avisosCalibracao, resolverUltimoContexto, filtrarReports, filtrarNCs, moverParaLixeira, restaurarDaLixeira, excluirDefinitivoDaLixeira, seedStructure, migrarEstrutura, TIPOS_POSTO, tipoPosto, ehParametros, rotuloPlanta, ROTULOS_PLANTA, previaSaida, previaTextoExato, ncFromReport, validateNC, ncText, normalizeNC, ncModel, summarizeNCs, proximoNumeroNC, ensureNumeroNC, ncQuantidade, ncTubosIncluidos, ncClassificacaoRotulo, ncStatusRotulo, NC_CLASSIFICACOES, NC_DISPOSICOES, NC_NIVEIS, NC_DIMENSOES, slug, SITUACOES, SITUACOES_OPCOES, nomeSituacaoAtual, textoComSituacaoAtual, SITUACOES_EXIGEM_MOTIVO, situacaoExigeMotivo, ehSituacaoPersonalizada, seloSituacaoTubo, corSituacaoTubo, sitMescladaMatriz, resolverSituacaoTubo, registrarSituacaoPersonalizada, situacoesPersonalizadasSugestoes, MP_REV06, SECOES, defaultSectionVisibility, resolveSectionVisibility, hiddenSections, sectionVisible, sectionState, sectionProgress, validateReport, summarize, reportText, csv, labelStatus, turnoLabel, registerProject, projectSuggestions, reportsPorRecencia, shiftLeaderSuggestions, ultimoPreenchimentoNovoReport, opcoesDadosSalvos, TIPOS_CADASTRO, chaveCadastro, limparCadastro, normalizarCadastrosExcluidos, normalizarCadastrosEditados, excluirCadastro, editarCadastro, reativarCadastro, reativarCadastrosDoTurno, editarItemChecklist, excluirItemChecklist, atualizarMateriaPrimaEditada, numeroCompleto, SITUACOES_RESOLVEM_PENDENCIA, chaveNumeroTubo, historicoTubosPorNumero, tubosRepetidos, tubosPendentesAbertos, pendenciasResolvidasTubos, filtrarPendenciasResolvidas, avisoTuboRepetido, SEM_NO_TURNO, BOTOES_SEM_NO_TURNO, DESCRICOES_CAMPOS, aplicarSemNoTurno, REGISTRO_UIM_OPCOES, normalizarRegistroUIM, registroUIMInfo, resumoFrase, tubosPorSituacao, emailSubject, consolidatedText, emailHtml, flashModel, dataBR, REV06, parseChecklistText, itensDeLinhasPlanilha, mergeChecklist, salvarUnidadeChecklistPosto, extrairSharedStrings, extrairLinhasPlanilha, registrarFotos, coletarIdsFotos, VINCULOS_FOTO_GERAIS, fotoVinculo, legendaFoto, normalizarFoto, vinculosFotoDisponiveis, fotoEhGeral, agruparFotos, extrairFotosParaPersistir, hidratarFotos, bytesDataUrl, estimarEspaco, PACOTE_ESTRUTURA_TIPO, pacoteEstrutura, validarPacoteEstrutura, analisarPacoteEstrutura, mesclarPacoteEstrutura, adicionarPlanta, renomearPlanta, infoRemocaoPlanta, removerPlanta, normalizarMateriaPrima, linhaTempoMateriaPrima, trocarLoteMateriaPrima, materiaPrimaSaida, materiasPrimasSaida, fmtDataHora, dataHoraValida };
 });
