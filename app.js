@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v86 · 02/01/2027';
+const APP_VERSION = 'v87 · 02/01/2027';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -95,7 +95,8 @@ function load() {
 let db = null, draft = null, turnoDraft = null, ncDraft = null, checklistAberto = false, checklistPreview = null,
     checklistDestino = null, checklistTexto = '', pacoteEstruturaPendente = null, faixaDestino = null,
     faixasSalvasMsg = '', tubosAbertos = new Set(), ultimoRascunhoSalvoEm = null,
-    mpSalvaSelecionada = null, cadastroEditando = null;
+    mpSalvaSelecionada = null, cadastroEditando = null,
+    selecionadoEditando = new Set();
 
 /* ---------- Fotos no IndexedDB (migração automática, sem perder dados) ----------
    Em memória tudo continua igual (src em data URL). Ao salvar, foto já
@@ -385,13 +386,13 @@ function nomePostoDraft(p) {
 }
 function trocarPostoTurno(i) {
   if (!turnoDraft || !turnoDraft.postos[i] || turnoDraft.postos[i] === draft) return;
-  sincronizarComuns(); checklistAberto = false;
+  sincronizarComuns(); checklistAberto = false; selecionadoEditando.clear();
   draft = turnoDraft.postos[i]; turnoDraft.ativo = i;
   refresh(); window.scrollTo(0, 0);
   toast('Posto ' + (i + 1) + ' de ' + turnoDraft.postos.length + ': ' + nomePostoDraft(draft) + '.');
 }
 function adicionarPostoTurno(duplicar) {
-  sincronizarComuns(); checklistAberto = false;
+  sincronizarComuns(); checklistAberto = false; selecionadoEditando.clear();
   let novo;
   if (duplicar) {
     novo = prepararPostoDraft(C.duplicarPostoReport(draft, uid()), C.comumDoTurno(turnoDraft));
@@ -1147,7 +1148,7 @@ function removerPlantaUI(areaId, plantaId) {
    recentes, digita um novo no campo e cadastra ao adicionar/salvar.
    Vale para todos os temas, plantas e postos, sem blocos separados. */
 function dadosSalvos() { return C.opcoesDadosSalvos(db || {}); }
-function campoRecentesHtml(attrs, valores) {
+function campoRecentesHtml(attrs, valores, opts) {
   const recentes = [...new Set((valores || []).filter(Boolean).map(v => String(v)))].slice(0, 6);
   const dis = /(^|\s)disabled(\s|$)/.test(attrs) ? ' disabled' : '';
   const chips = recentes.length
@@ -1157,7 +1158,8 @@ function campoRecentesHtml(attrs, valores) {
       '</span>'
     : '';
   return '<span class="campo-recentes">' + chips + '<input ' + attrs +
-    ' data-campo-recentes autocomplete="off"></span>';
+    ' data-campo-recentes' + (opts && opts.direto ? ' data-selecionar-direto' : '') +
+    ' autocomplete="off"></span>';
 }
 
 /* v77: preset pronto do motivo do tubo Não acompanhado — chip tocável
@@ -1211,8 +1213,11 @@ function bindChipsRecentes(raiz) {
         if (inp.disabled) return;
         inp.value = chip.dataset.recenteValor || '';
         marcarChipRecente(wrap);
+        /* v87: card de matéria-prima/inspetor/instrumento seleciona direto */
+        if (inp.hasAttribute('data-selecionar-direto')) inp.dataset.recenteDireto = '1';
         inp.dispatchEvent(new Event('input', { bubbles: true }));
         inp.dispatchEvent(new Event('change', { bubbles: true }));
+        delete inp.dataset.recenteDireto;
         marcarChipRecente(wrap);
         if (document.activeElement === inp) inp.blur();
       });
@@ -1231,6 +1236,30 @@ function opcoesCaixa(itens) {
   });
 }
 const normCaixa = v => String(v || '').trim().toLowerCase();
+/* v87: item já selecionado some dos cards de escolha (volta se tirar da
+   linha compacta) — conferência limpa, sem card repetido na tela. */
+function mpJaSelecionada(item) {
+  const m = C.normalizarMateriaPrima(item || {});
+  return ((draft && draft.materiasPrimas) || []).some(m0 => {
+    const d = C.normalizarMateriaPrima(m0);
+    return normCaixa(d.tipo) === normCaixa(m.tipo) && normCaixa(d.lote) === normCaixa(m.lote) &&
+      normCaixa(d.fabricante) === normCaixa(m.fabricante) && d.escopo === m.escopo;
+  });
+}
+function inspJaSelecionado(item) {
+  return ((draft && draft.inspetores) || []).some(i =>
+    normCaixa(i.nome) === normCaixa(item && item.nome) &&
+    normCaixa(i.matricula) === normCaixa(item && item.matricula));
+}
+function instJaSelecionado(item) {
+  return ((draft && draft.instrumentos) || []).some(i =>
+    normCaixa(i.nome) === normCaixa(item && item.nome) &&
+    normCaixa(i.codigo) === normCaixa(item && item.codigo));
+}
+function semValoresSelecionados(valores, selecionados) {
+  const fora = new Set((selecionados || []).filter(Boolean).map(normCaixa));
+  return (valores || []).filter(v => v && !fora.has(normCaixa(v)));
+}
 function renderMontar() {
   sincronizarParametros();
   const a = area(), p = planta(), s = posto(), vis = visAtual();
@@ -1284,32 +1313,50 @@ function renderMontar() {
   '<div id="mp-list">' + chipsMP() + '</div>' +
   '<div class="grid">' +
   '<label>Produto' +
-    campoRecentesHtml('id="mp-tipo" placeholder="Ou digite um novo"', opcoesCaixa(salvos.materiasPrimas).map(o => o.valor).concat(C.MP_REV06)) + '</label>' +
-  '<label>Lote' + campoRecentesHtml('id="mp-lote" placeholder="Ou digite um novo"', salvos.materiasPrimas.map(m => m.lote)) + '</label>' +
-  '<label>Fabricante' + campoRecentesHtml('id="mp-fab" placeholder="Ou digite um novo"', salvos.materiasPrimas.map(m => m.fabricante)) + '</label>' +
+    campoRecentesHtml('id="mp-tipo" placeholder="Ou digite um novo"',
+      opcoesCaixa(salvos.materiasPrimas).filter(o => !mpJaSelecionada(o.item)).map(o => o.valor)
+        .concat(C.MP_REV06.filter(t => !draft.materiasPrimas.some(m0 =>
+          normCaixa(C.normalizarMateriaPrima(m0).tipo) === normCaixa(t)))),
+      { direto: true }) + '</label>' +
+  '<label>Lote' + campoRecentesHtml('id="mp-lote" placeholder="Ou digite um novo"',
+    semValoresSelecionados(salvos.materiasPrimas.map(m => m.lote),
+      draft.materiasPrimas.map(m0 => C.normalizarMateriaPrima(m0).lote))) + '</label>' +
+  '<label>Fabricante' + campoRecentesHtml('id="mp-fab" placeholder="Ou digite um novo"',
+    semValoresSelecionados(salvos.materiasPrimas.map(m => m.fabricante),
+      draft.materiasPrimas.map(m0 => C.normalizarMateriaPrima(m0).fabricante))) + '</label>' +
   '<label>Data e hora<input type="datetime-local" id="mp-datahora"></label>' +
   '<label>Onde usa<select id="mp-escopo"><option value="geral">Geral</option><option value="posto">Só neste posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
   '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div>' +
-  '<p class="hint">Tocar num produto recente preenche lote, fabricante e data e hora. Se o lote trocar durante o turno, use “Trocar lote” no item adicionado.</p>') : '') +
+  '<p class="hint">Tocar num cadastrado já adiciona como linha compacta e o card some da lista; “editar” abre o bloco só se precisar corrigir ou trocar o lote.</p>') : '') +
 
   (vis.inspetores ? secaoCard('inspetores', num(), 'Inspetores do posto',
   '<div id="insp-list">' + chipsInsp() + '</div>' +
   '<div class="grid">' +
   '<label>Nome' +
-    campoRecentesHtml('id="insp-nome" placeholder="Ou digite um novo"', opcoesCaixa(salvos.inspetores).map(o => o.valor)) + '</label>' +
-  '<label>Matrícula' + campoRecentesHtml('id="insp-mat" placeholder="Ou digite um novo"', salvos.inspetores.map(i => i.matricula)) + '</label></div>' +
-  '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>') : '') +
+    campoRecentesHtml('id="insp-nome" placeholder="Ou digite um novo"',
+      opcoesCaixa(salvos.inspetores).filter(o => !inspJaSelecionado(o.item)).map(o => o.valor),
+      { direto: true }) + '</label>' +
+  '<label>Matrícula' + campoRecentesHtml('id="insp-mat" placeholder="Ou digite um novo"',
+    semValoresSelecionados(salvos.inspetores.map(i => i.matricula),
+      draft.inspetores.map(i => i.matricula))) + '</label></div>' +
+  '<div class="row"><button class="ghost" id="insp-add">+ Adicionar inspetor</button></div>' +
+  '<p class="hint">Tocar num cadastrado já adiciona como linha compacta e o card some da lista.</p>') : '') +
 
   (vis.instrumentos ? secaoCard('instrumentos', num(), 'Instrumentos do posto',
   '<div id="inst-list">' + chipsInst() + '</div>' +
   '<div class="grid">' +
   '<label>Nome' +
-    campoRecentesHtml('id="inst-nome" placeholder="Ou digite um novo"', opcoesCaixa(salvos.instrumentos).map(o => o.valor)) + '</label>' +
-  '<label>Código' + campoRecentesHtml('id="inst-cod" placeholder="Ou digite um novo"', salvos.instrumentos.map(i => i.codigo)) + '</label>' +
+    campoRecentesHtml('id="inst-nome" placeholder="Ou digite um novo"',
+      opcoesCaixa(salvos.instrumentos).filter(o => !instJaSelecionado(o.item)).map(o => o.valor),
+      { direto: true }) + '</label>' +
+  '<label>Código' + campoRecentesHtml('id="inst-cod" placeholder="Ou digite um novo"',
+    semValoresSelecionados(salvos.instrumentos.map(i => i.codigo),
+      draft.instrumentos.map(i => i.codigo))) + '</label>' +
   '<label>Validade da calibração<input type="date" id="inst-cal"></label>' +
   '<label>Situação<select id="inst-sit"><option>Conforme</option><option>Não Conforme</option></select></label></div>' +
-  '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div>') : '') +
+  '<div class="row"><button class="ghost" id="inst-add">+ Adicionar instrumento</button></div>' +
+  '<p class="hint">Tocar num cadastrado já adiciona como linha compacta e o card some da lista.</p>') : '') +
 
   (vis.tubos ? secaoCard('tubos', num(),
     (s && C.tipoPosto(s) === 'recebimento') ? 'Recebimentos de matéria-prima / insumos'
@@ -1433,15 +1480,27 @@ function campo(k, label) {
     '<textarea id="f-' + k + '">' + esc(draft[k]) + '</textarea>' +
     (preset ? '<button type="button" class="preset-sem" data-preset-sem="' + k + '" title="' + esc(preset) + '">' + esc(rotuloPreset) + '</button>' : '') + '</label>';
 }
+/* v87: selecionado vira linha compacta no topo (conferência clean);
+   o bloco completo de cadastro só abre no "editar" pequeno da linha. */
+function linhaSelecionadaHtml(rotulo, editarAttr, delAttr, i, aberto, blocoEdicao) {
+  return '<div class="selecionado-item"><div class="selecionado-linha">' +
+    '<span class="selecionado-rotulo">✓ ' + esc(rotulo) + '</span>' +
+    '<button type="button" class="selecionado-editar" ' + editarAttr + '="' + i +
+    '" aria-expanded="' + (aberto ? 'true' : 'false') + '">' + (aberto ? 'fechar' : 'editar') + '</button>' +
+    '<button type="button" class="selecionado-del" ' + delAttr + '="' + i +
+    '" aria-label="Tirar da seleção">×</button></div>' +
+    (aberto ? blocoEdicao : '') + '</div>';
+}
 function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.materiaPrimaSaida(m0, (posto() || {}).nome);
   const n = C.normalizarMateriaPrima(m0);
-  const campoMp = (campo, rotulo, valor, tipo) =>
-    '<label>' + rotulo + '<input data-mp-edit="' + campo + '" data-mp-idx="' + i + '"' +
+  const aberto = selecionadoEditando.has('mp:' + i);
+  const rotulo = [m.produto || 'Matéria-prima',
+    n.lote ? 'lote ' + n.lote : '', n.fabricante || '',
+    m.especificaPosto ? (m.posto || 'Só neste posto') : ''].filter(Boolean).join(' · ');
+  const campoMp = (campo, rotuloCampo, valor, tipo) =>
+    '<label>' + rotuloCampo + '<input data-mp-edit="' + campo + '" data-mp-idx="' + i + '"' +
     (tipo ? ' type="' + tipo + '"' : '') + ' value="' + esc(valor || '') + '"></label>';
-  return '<div class="mp-item"><div class="mp-head"><b>' + esc(m.produto || 'Matéria-prima') + '</b>' +
-    (m.especificaPosto ? '<span class="hint">' + esc(m.posto || 'Só neste posto') + '</span>' : '') +
-    '<button type="button" class="mp-del" data-delmp="' + i + '" aria-label="Remover matéria-prima">×</button></div>' +
-    '<div class="grid">' +
+  const bloco = '<div class="mp-item"><div class="grid">' +
     campoMp('tipo', 'Produto', n.tipo) +
     campoMp('lote', 'Lote atual', n.lote) +
     campoMp('fabricante', 'Fabricante', n.fabricante) +
@@ -1455,10 +1514,18 @@ function chipsMP() { return draft.materiasPrimas.map((m0, i) => { const m = C.ma
       ? '<p class="mp-tempo">' + m.trocas.map(t => esc(t)).join('<br>') + '</p>' : '') +
     '<div class="grid mp-troca"><label>Novo lote<input data-mp-novo-lote="' + i + '" placeholder="Lote que entra"></label>' +
     '<label>Data e hora da troca<input type="datetime-local" data-mp-troca-datahora="' + i + '"></label></div>' +
-    '<div class="row"><button type="button" class="ghost" data-trocar-lote="' + i + '">Trocar lote</button></div></div>'; }).join('') ||
+    '<div class="row"><button type="button" class="ghost" data-trocar-lote="' + i + '">Trocar lote</button></div></div>';
+  return linhaSelecionadaHtml(rotulo, 'data-editmp', 'data-delmp', i, aberto, bloco); }).join('') ||
   '<span class="hint">Nenhuma ainda.</span>'; }
-function chipsInsp() { return draft.inspetores.map((m, i) => '<span class="chip">' + esc(m.nome) +
-  (m.matricula ? ' (' + esc(m.matricula) + ')' : '') + '<button data-delinsp="' + i + '">×</button></span>').join('') || '<span class="hint">Nenhum ainda.</span>'; }
+function chipsInsp() { return draft.inspetores.map((m, i) => {
+  const aberto = selecionadoEditando.has('insp:' + i);
+  const rotulo = m.nome + (m.matricula ? ' · matrícula ' + m.matricula : '');
+  const bloco = '<div class="mp-item"><div class="grid">' +
+    '<label>Nome<input data-insp-edit="nome" data-insp-idx="' + i + '" value="' + esc(m.nome || '') + '"></label>' +
+    '<label>Matrícula<input data-insp-edit="matricula" data-insp-idx="' + i + '" value="' + esc(m.matricula || '') + '"></label>' +
+    '</div></div>';
+  return linhaSelecionadaHtml(rotulo, 'data-editinsp', 'data-delinsp', i, aberto, bloco);
+}).join('') || '<span class="hint">Nenhum ainda.</span>'; }
 function avisoCalibracaoHtml(instrumentos) {
   const avisos = C.avisosCalibracao(instrumentos || [], C.dataLocalISO());
   return avisos.length ? '<div class="err" role="alert"><b>Calibração:</b><br>' +
@@ -1468,9 +1535,20 @@ function chipsInst() { return (draft.instrumentos.map((m, i) => {
     const st = C.statusCalibracao(m, C.dataLocalISO());
     const selo = st.nivel === 'vencida' ? ' · ⚠ calibração vencida'
       : st.nivel === 'a_vencer' ? ' · ⚠ calibração vencendo' : '';
-    return '<span class="chip">' + esc(m.nome) +
-      (m.codigo ? ' ' + esc(m.codigo) : '') + ' — ' + esc(m.situacao) + selo +
-      '<button data-delinst="' + i + '">×</button></span>';
+    const aberto = selecionadoEditando.has('inst:' + i);
+    const rotulo = [m.nome, m.codigo || '',
+      m.calibracao ? 'calibração ' + C.dataBR(m.calibracao) : '',
+      m.situacao || ''].filter(Boolean).join(' · ') + selo;
+    const bloco = '<div class="mp-item"><div class="grid">' +
+      '<label>Nome<input data-inst-edit="nome" data-inst-idx="' + i + '" value="' + esc(m.nome || '') + '"></label>' +
+      '<label>Código<input data-inst-edit="codigo" data-inst-idx="' + i + '" value="' + esc(m.codigo || '') + '"></label>' +
+      '<label>Validade da calibração<input type="date" data-inst-edit="calibracao" data-inst-idx="' + i +
+      '" value="' + esc(m.calibracao || '') + '"></label>' +
+      '<label>Situação<select data-inst-edit="situacao" data-inst-idx="' + i + '">' +
+      '<option' + (m.situacao === 'Não Conforme' ? '' : ' selected') + '>Conforme</option>' +
+      '<option' + (m.situacao === 'Não Conforme' ? ' selected' : '') + '>Não Conforme</option></select></label>' +
+      '</div></div>';
+    return linhaSelecionadaHtml(rotulo, 'data-editinst', 'data-delinst', i, aberto, bloco);
   }).join('') || '<span class="hint">Nenhum ainda.</span>') +
   avisoCalibracaoHtml(draft.instrumentos); }
 /* Renderizador único de item de checklist (tubos e parâmetros, atuais e futuros):
@@ -1856,7 +1934,44 @@ function bindMontar() {
     if (achado.dimensoes) { draft.dimensoes = achado.dimensoes; const d = $('#f-dimensoes'); if (d) d.value = achado.dimensoes; }
     persistDraft();
   });
-  /* v70: tocar num chip recente preenche os campos ligados. */
+  /* v87: adicionar (pelo card direto ou pelo botão) entra como linha
+     compacta; o card do cadastrado some da lista de escolha. */
+  const adicionarMateriaPrima = nova => {
+    if (draft.materiasPrimas.some(m0 => { const m = C.normalizarMateriaPrima(m0);
+      return normCaixa(m.tipo) === normCaixa(nova.tipo) && m.lote === nova.lote &&
+        m.fabricante === nova.fabricante && m.escopo === nova.escopo; })) {
+      toast('Essa matéria-prima já está neste posto.'); return false; }
+    tocarSecao('materiaPrima'); draft.materiasPrimas.push(nova); mpSalvaSelecionada = null;
+    C.reativarCadastro(db, 'materiasPrimas', nova);
+    db.materiasPrimas = C.opcoesDadosSalvos(Object.assign({}, db,
+      { materiasPrimas: [nova].concat(db.materiasPrimas || []) })).materiasPrimas;
+    refresh(); toast('Matéria-prima adicionada.'); return true;
+  };
+  const adicionarInspetor = insp => {
+    if (draft.inspetores.some(i => normCaixa(i.nome) === normCaixa(insp.nome) &&
+        normCaixa(i.matricula) === normCaixa(insp.matricula))) {
+      toast('Esse inspetor já está neste posto.'); return false; }
+    tocarSecao('inspetores'); draft.inspetores.push(insp);
+    C.reativarCadastro(db, 'inspetores', insp);
+    db.inspetores = C.opcoesDadosSalvos(Object.assign({}, db,
+      { inspetores: [insp].concat(db.inspetores || []) })).inspetores
+      .map(({nome, matricula}) => ({ nome, matricula }));
+    refresh(); toast('Inspetor adicionado.'); return true;
+  };
+  const adicionarInstrumento = inst => {
+    if (draft.instrumentos.some(i => normCaixa(i.nome) === normCaixa(inst.nome) &&
+        normCaixa(i.codigo) === normCaixa(inst.codigo))) {
+      toast('Esse instrumento já está neste posto.'); return false; }
+    tocarSecao('instrumentos'); draft.instrumentos.push(inst);
+    C.reativarCadastro(db, 'instrumentos', inst);
+    db.instrumentos = C.opcoesDadosSalvos(Object.assign({}, db,
+      { instrumentos: [inst].concat(db.instrumentos || []) })).instrumentos
+      .map(({nome, codigo, calibracao, situacao}) => ({ nome, codigo, calibracao, situacao }));
+    const avisoInst = C.statusCalibracao(inst, C.dataLocalISO());
+    refresh(); if (avisoInst.texto) toast(avisoInst.texto); return true;
+  };
+  /* v70: tocar num chip recente preenche os campos ligados.
+     v87: nos três temas, tocar no card do cadastrado adiciona direto. */
   on('#mp-tipo', 'change', e => {
     const salvos = dadosSalvos();
     const achada = opcoesCaixa(salvos.materiasPrimas)
@@ -1865,6 +1980,13 @@ function bindMontar() {
         .find(o => normCaixa(o.item.tipo) === normCaixa(e.target.value));
     mpSalvaSelecionada = achada ? JSON.parse(JSON.stringify(achada.item)) : null;
     if (!achada) return;
+    if (e.target.dataset.recenteDireto &&
+        opcoesCaixa(salvos.materiasPrimas).some(o => o.valor === e.target.value)) {
+      const nova = C.normalizarMateriaPrima(JSON.parse(JSON.stringify(achada.item)));
+      delete nova.rotulo;
+      adicionarMateriaPrima(nova);
+      return;
+    }
     const m = achada.item;
     e.target.value = m.tipo;
     const lote = $('#mp-lote'), fab = $('#mp-fab'), dh = $('#mp-datahora'),
@@ -1881,6 +2003,11 @@ function bindMontar() {
       opcoesCaixa(dadosSalvos().inspetores)
         .find(o => normCaixa(o.item.nome) === normCaixa(e.target.value));
     if (!achado) return;
+    if (e.target.dataset.recenteDireto &&
+        opcoesCaixa(dadosSalvos().inspetores).some(o => o.valor === e.target.value)) {
+      adicionarInspetor({ nome: achado.item.nome, matricula: achado.item.matricula || '' });
+      return;
+    }
     e.target.value = achado.item.nome;
     const mat = $('#insp-mat'); if (mat) mat.value = achado.item.matricula || '';
   });
@@ -1890,6 +2017,13 @@ function bindMontar() {
       opcoesCaixa(dadosSalvos().instrumentos)
         .find(o => normCaixa(o.item.nome) === normCaixa(e.target.value));
     if (!achado) return;
+    if (e.target.dataset.recenteDireto &&
+        opcoesCaixa(dadosSalvos().instrumentos).some(o => o.valor === e.target.value)) {
+      adicionarInstrumento({ nome: achado.item.nome, codigo: achado.item.codigo || '',
+        calibracao: achado.item.calibracao || '',
+        situacao: achado.item.situacao || 'Conforme' });
+      return;
+    }
     e.target.value = achado.item.nome;
     const cod = $('#inst-cod'), cal = $('#inst-cal'), sit = $('#inst-sit');
     if (cod) cod.value = achado.item.codigo || '';
@@ -1908,6 +2042,32 @@ function bindMontar() {
          : 'Algo relevante sobre o registro';
      }
    }));
+  /* v87: "editar" pequeno da linha compacta abre/fecha o bloco completo */
+  document.querySelectorAll('[data-editmp],[data-editinsp],[data-editinst]')
+    .forEach(b => b.addEventListener('click', () => {
+      const chave = b.dataset.editmp !== undefined ? 'mp:' + b.dataset.editmp
+        : b.dataset.editinsp !== undefined ? 'insp:' + b.dataset.editinsp
+        : 'inst:' + b.dataset.editinst;
+      if (selecionadoEditando.has(chave)) selecionadoEditando.delete(chave);
+      else selecionadoEditando.add(chave);
+      refresh();
+    }));
+  document.querySelectorAll('[data-insp-edit]').forEach(inp =>
+    inp.addEventListener('input', () => {
+      const i = +inp.dataset.inspIdx;
+      if (!draft.inspetores[i]) return;
+      tocarSecao('inspetores');
+      draft.inspetores[i][inp.dataset.inspEdit] = inp.value;
+      persistDraft();
+    }));
+  document.querySelectorAll('[data-inst-edit]').forEach(inp =>
+    inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const i = +inp.dataset.instIdx;
+      if (!draft.instrumentos[i]) return;
+      tocarSecao('instrumentos');
+      draft.instrumentos[i][inp.dataset.instEdit] = inp.value;
+      if (inp.tagName === 'SELECT') refresh(); else persistDraft();
+    }));
   document.querySelectorAll('[data-mp-edit]').forEach(inp => inp.addEventListener(
     inp.tagName === 'SELECT' ? 'change' : 'input', () => {
       const i = +inp.dataset.mpIdx;
@@ -1933,15 +2093,7 @@ function bindMontar() {
     } else nova = C.normalizarMateriaPrima({ tipo, lote: $('#mp-lote').value.trim(),
       dataHoraInicio: $('#mp-datahora').value, fabricante: $('#mp-fab').value.trim(),
       escopo: $('#mp-escopo').value, obs: $('#mp-obs').value.trim() });
-    if (draft.materiasPrimas.some(m0 => { const m = C.normalizarMateriaPrima(m0);
-      return normCaixa(m.tipo) === normCaixa(nova.tipo) && m.lote === nova.lote &&
-        m.fabricante === nova.fabricante && m.escopo === nova.escopo; }))
-      return toast('Essa matéria-prima já está neste posto.');
-    tocarSecao('materiaPrima'); draft.materiasPrimas.push(nova); mpSalvaSelecionada = null;
-    C.reativarCadastro(db, 'materiasPrimas', nova);
-    db.materiasPrimas = C.opcoesDadosSalvos(Object.assign({}, db,
-      { materiasPrimas: [nova].concat(db.materiasPrimas || []) })).materiasPrimas;
-    refresh(); toast('Matéria-prima adicionada.'); });
+    adicionarMateriaPrima(nova); });
   document.querySelectorAll('[data-trocar-lote]').forEach(b => b.addEventListener('click', () => {
     const i = +b.dataset.trocarLote, atual = draft.materiasPrimas[i]; if (!atual) return;
     const loteNovo = (document.querySelector('[data-mp-novo-lote="' + i + '"]') || {}).value || '';
@@ -1952,22 +2104,10 @@ function bindMontar() {
     toast('Troca de lote registrada em ' + C.fmtDataHora(dataHora) + ' — rastreabilidade guardada.');
   }));
   on('#insp-add', 'click', () => { const nome = $('#insp-nome').value.trim(); if (!nome) return toast('Informe o nome do inspetor.');
-    const insp = { nome, matricula: $('#insp-mat').value.trim() };
-    if (draft.inspetores.some(i => normCaixa(i.nome) === normCaixa(insp.nome) &&
-        normCaixa(i.matricula) === normCaixa(insp.matricula)))
-      return toast('Esse inspetor já está neste posto.');
-    tocarSecao('inspetores'); draft.inspetores.push(insp);
-    C.reativarCadastro(db, 'inspetores', insp);
-    db.inspetores = C.opcoesDadosSalvos(Object.assign({}, db, { inspetores: [insp].concat(db.inspetores || []) })).inspetores.map(({nome, matricula}) => ({ nome, matricula })); refresh(); toast('Inspetor adicionado.'); });
+    adicionarInspetor({ nome, matricula: $('#insp-mat').value.trim() }); });
   on('#inst-add', 'click', () => { const nome = $('#inst-nome').value.trim(); if (!nome) return toast('Informe o instrumento.');
-    const inst = { nome, codigo: $('#inst-cod').value.trim(), calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value };
-    if (draft.instrumentos.some(i => normCaixa(i.nome) === normCaixa(inst.nome) &&
-        normCaixa(i.codigo) === normCaixa(inst.codigo)))
-      return toast('Esse instrumento já está neste posto.');
-    tocarSecao('instrumentos'); draft.instrumentos.push(inst);
-    C.reativarCadastro(db, 'instrumentos', inst); db.instrumentos = C.opcoesDadosSalvos(Object.assign({}, db, { instrumentos: [inst].concat(db.instrumentos || []) })).instrumentos.map(({nome, codigo, calibracao, situacao}) => ({ nome, codigo, calibracao, situacao }));
-    const avisoInst = C.statusCalibracao(inst, C.dataLocalISO());
-    refresh(); if (avisoInst.texto) toast(avisoInst.texto); });
+    adicionarInstrumento({ nome, codigo: $('#inst-cod').value.trim(),
+      calibracao: $('#inst-cal').value, situacao: $('#inst-sit').value }); });
   document.querySelectorAll('[data-param-val]').forEach(inp => inp.addEventListener('input', () => {
     const c = (draft.parametros || [])[+inp.dataset.paramVal]; if (!c) return;
     c.valor = inp.value; tocarSecao('tubos'); atualizarCalculosTela(true); atualizarEstadosSecoes();
@@ -2214,7 +2354,19 @@ function bindMontar() {
       const secMap = { delmp: 'materiaPrima', delinsp: 'inspetores', delinst: 'instrumentos', deltubo: 'tubos', delrec: 'tubos', delfoto: 'fotos' };
       for (const k in map) if (b.dataset[k] !== undefined) {
         if (secMap[k] === 'tubos' && tubosBloqueados()) return toast('Seção concluída — desfaça a conclusão para editar.');
-        tocarSecao(secMap[k]); draft[map[k]].splice(+b.dataset[k], 1); }
+        tocarSecao(secMap[k]);
+        const prefixo = { delmp: 'mp', delinsp: 'insp', delinst: 'inst' }[k];
+        if (prefixo) {
+          const idx = +b.dataset[k], novas = new Set();
+          selecionadoEditando.forEach(chave => {
+            const [pre, num] = chave.split(':');
+            if (pre !== prefixo) novas.add(chave);
+            else if (+num < idx) novas.add(chave);
+            else if (+num > idx) novas.add(pre + ':' + (+num - 1));
+          });
+          selecionadoEditando = novas;
+        }
+        draft[map[k]].splice(+b.dataset[k], 1); }
       refresh();
     }));
   document.querySelectorAll('[data-geral-campo],[data-geral-uim]').forEach(el =>
@@ -3734,6 +3886,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>02/01/2027 · v87</b> — Matéria-prima, inspetores e instrumentos mais fluidos: tocar no card do cadastrado já adiciona como linha compacta no topo e o card some da lista de escolha; o bloco completo de cadastro só abre no “editar” pequeno da linha (inclusive para trocar o lote), e o × tira da seleção e o card volta.</li>' +
     '<li><b>02/01/2027 · v86</b> — Cadastros com editar/excluir por item: instrumentos, inspetores, matérias-primas, projetos, Shift Leaders e itens do checklist de cada posto. Excluir pede confirmação, tira o item das listas/chips de escolha e não apaga nem altera reports antigos; editar corrige o cadastro sem o item antigo voltar como duplicado.</li>' +
     '<li><b>30/12/2026 · v85</b> — Cabeçalho azul escuro das tabelas do e-mail com letra branca reforçada para o Outlook (fundo azul, texto branco com contraste), em todas as tabelas do corpo do e-mail.</li>' +
     '<li><b>30/12/2026 · v84</b> — No desktop, o botão PDF baixa o arquivo direto, sem abrir a tela de compartilhar do Windows (que caía no Outlook sem permissão); o botão “Abrir PDF em outra aba” continua visível ao lado para conferir no navegador. No celular, o PDF continua compartilhando como antes.</li>' +

@@ -441,3 +441,12 @@ input,select,textarea{max-width:100%;min-width:0}
 button.cad-btn{min-height:48px;padding:10px 14px;flex:0 0 auto}
 .cad-edit{border:1.5px solid var(--teal);border-radius:12px;padding:12px;margin:10px 0;background:#eef6f6}
 .cad-edit h3{margin-top:0}
+
+/* v87: selecionado em linha compacta; bloco completo só no "editar" */
+#mp-list,#insp-list,#inst-list{flex-direction:column;flex-wrap:nowrap;gap:8px;margin-bottom:10px}
+.selecionado-item{width:100%;min-width:0;max-width:100%}
+.selecionado-linha{display:flex;align-items:center;gap:8px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;border:1.5px solid #9fc4c4;border-radius:999px;background:#eef6f6;padding:6px 8px 6px 16px}
+.selecionado-rotulo{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:700;color:var(--azul2);line-height:1.3}
+button.selecionado-editar{flex:0 0 auto;min-height:44px;padding:8px 12px;border:1.5px solid #8fa6ba;border-radius:999px;background:#fff;color:var(--azul2);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+button.selecionado-del{flex:0 0 auto;min-width:44px;min-height:44px;border:0;background:none;color:var(--magenta);font-size:18px;font-weight:700;cursor:pointer}
+.selecionado-item .mp-item{margin:8px 0 2px}
