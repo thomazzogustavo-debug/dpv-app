@@ -1314,26 +1314,95 @@
     postos.forEach(p => juntarShift(p.shiftLeader));
     [...(d.shiftLeaders || [])].reverse().forEach(n => juntarShift(n));
 
+    /* v88: lote substituído/trocado sai das sugestões de preenchimento —
+       só o lote atual de cada produto é oferecido nos cards/chips (e em
+       Cadastros). O lote antigo continua no histórico geral: reports
+       salvos e Consulta e Análise (summarize conta todos os lotes da
+       linha do tempo) não são tocados.
+       Como se sabe qual é o atual: a fonte mais recente define — item
+       editado em Cadastros, matéria-prima recém-cadastrada que ainda não
+       entrou em report salvo, e depois os reports do mais recente para o
+       mais antigo (lotes do mesmo turno valem juntos; troca registrada
+       na linha do tempo aposenta o lote anterior mesmo dentro do turno).
+       Matéria-prima específica de posto é julgada por posto: lote de
+       outro posto não aposenta o deste. Item excluído em Cadastros também
+       define o lote atual, para o substituído não renascer no lugar dele. */
     const mpMap = new Map();
-    const juntarMP = (m0, fonte) => {
-      if (foraDasListas('materiasPrimas', m0, fonte)) return;
+    const prepararMP = (m0, contexto) => {
       const m = normalizarMateriaPrima(cloneJson(m0) || {});
       m.tipo = txt(m.tipo); m.lote = txt(m.lote); m.fabricante = txt(m.fabricante);
       m.obs = txt(m.obs); m.escopo = m.escopo === 'posto' ? 'posto' : 'geral';
-      if (!m.tipo) return;
-      const chave = [m.tipo, m.lote, m.fabricante, m.dataHoraInicio,
-        m.horaInicio, m.escopo, m.obs,
-        JSON.stringify(m.historicoLotes || [])].map(chaveTexto).join('|');
-      if (mpMap.has(chave)) return;
-      m.rotulo = [m.tipo, m.lote ? 'lote ' + m.lote : '', m.fabricante,
-        m.dataHoraInicio ? fmtDataHora(m.dataHoraInicio) : m.horaInicio,
-        m.escopo === 'posto' ? 'só neste posto' : 'geral']
-        .filter(Boolean).join(' · ');
-      mpMap.set(chave, m);
+      if (!m.tipo) return null;
+      return { m, contexto: contexto || '',
+        grupo: chaveTexto(m.tipo) + '|' + m.escopo +
+          (m.escopo === 'posto' ? '|' + (contexto || '') : ''),
+        chave: [m.tipo, m.lote, m.fabricante, m.dataHoraInicio,
+          m.horaInicio, m.escopo, m.obs,
+          JSON.stringify(m.historicoLotes || [])].map(chaveTexto).join('|') };
     };
-    editadosCad.materiasPrimas.forEach(m => juntarMP(m, 'editado'));
-    postos.forEach(p => (p.materiasPrimas || []).forEach(m => juntarMP(m)));
-    [...(d.materiasPrimas || [])].reverse().forEach(m => juntarMP(m));
+    const lotesAtuaisMP = new Map(); /* grupo -> Set de lotes vigentes */
+    const juntarLoteMP = (lote, fonte) => {
+      const cands = (lote || []).map(x => prepararMP(x.m0, x.contexto))
+        .filter(Boolean);
+      /* Lotes aposentados por troca registrada neste lote de fontes. */
+      const aposentados = new Map();
+      cands.forEach(c => {
+        (c.m.historicoLotes || []).slice(0, -1).forEach(h => {
+          if (!txt(h.lote)) return;
+          if (!aposentados.has(c.grupo)) aposentados.set(c.grupo, new Set());
+          aposentados.get(c.grupo).add(chaveTexto(h.lote));
+        });
+      });
+      /* Grupo ainda sem lote vigente: este lote de fontes define. */
+      cands.forEach(c => {
+        if (!c.m.lote || lotesAtuaisMP.has(c.grupo)) return;
+        if (!lotesAtuaisMP.has(c.grupo)) lotesAtuaisMP.set(c.grupo, new Set());
+      });
+      cands.forEach(c => {
+        if (!c.m.lote) return;
+        const vigentes = lotesAtuaisMP.get(c.grupo);
+        if (!vigentes || vigentes.size) return;
+        cands.filter(x => x.grupo === c.grupo && x.m.lote &&
+          !(aposentados.get(c.grupo) || new Set()).has(chaveTexto(x.m.lote)))
+          .forEach(x => vigentes.add(chaveTexto(x.m.lote)));
+        /* Só havia lote aposentado neste turno (ex.: troca sem lote novo
+           legível): ele continua vigente para não sumir a sugestão. */
+        if (!vigentes.size) vigentes.add(chaveTexto(c.m.lote));
+      });
+      cands.forEach(c => {
+        const vigentes = lotesAtuaisMP.get(c.grupo);
+        if (c.m.lote && vigentes && !vigentes.has(chaveTexto(c.m.lote))) return;
+        if (foraDasListas('materiasPrimas', c.m, fonte)) return;
+        if (mpMap.has(c.chave)) return;
+        c.m.rotulo = [c.m.tipo, c.m.lote ? 'lote ' + c.m.lote : '',
+          c.m.fabricante,
+          c.m.dataHoraInicio ? fmtDataHora(c.m.dataHoraInicio) : c.m.horaInicio,
+          c.m.escopo === 'posto' ? 'só neste posto' : 'geral']
+          .filter(Boolean).join(' · ');
+        mpMap.set(c.chave, c.m);
+      });
+    };
+    const contextoPostoMP = p => [p.areaId || p.area, p.plantaId || p.planta,
+      p.postoId || p.posto].map(chaveTexto).join('|');
+    const lotesDosReports = ordenados.map(r => expandirPostos([r])
+      .flatMap(p => (p.materiasPrimas || [])
+        .map(m0 => ({ m0, contexto: contextoPostoMP(p) }))));
+    const chavesMPReports = new Set(lotesDosReports.flat()
+      .map(x => { const c = prepararMP(x.m0, x.contexto); return c && c.chave; })
+      .filter(Boolean));
+    const chavesMPEditadas = new Set(editadosCad.materiasPrimas
+      .map(m0 => { const c = prepararMP(m0); return c && c.chave; })
+      .filter(Boolean));
+    juntarLoteMP(editadosCad.materiasPrimas.map(m0 => ({ m0 })), 'editado');
+    /* Recém-cadastrada (ainda fora de report salvo): é o lote vigente,
+       mesmo que o report antigo ainda mostre o lote substituído. */
+    (d.materiasPrimas || []).forEach(m0 => {
+      const c = prepararMP(m0);
+      if (c && !chavesMPReports.has(c.chave) && !chavesMPEditadas.has(c.chave))
+        juntarLoteMP([{ m0 }]);
+    });
+    lotesDosReports.forEach(lote => juntarLoteMP(lote));
+    (d.materiasPrimas || []).forEach(m0 => juntarLoteMP([{ m0 }]));
 
     const inspMap = new Map();
     const juntarInsp = (i0, fonte) => {

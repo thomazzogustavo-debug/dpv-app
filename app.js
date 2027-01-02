@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v87 · 02/01/2027';
+const APP_VERSION = 'v88 · 02/01/2027';
 /* v45: classe do selo sem acento/espaço — toda situação tem cor própria legível. */
 const CLASSE_SITUACAO_TUBO = { 'Liberado': 's-liberado', 'Pendente': 's-pendente',
   'Reprovado': 's-reprovado', 'Sucateado': 's-sucateado',
@@ -1328,7 +1328,7 @@ function renderMontar() {
   '<label>Onde usa<select id="mp-escopo"><option value="geral">Geral</option><option value="posto">Só neste posto</option></select></label>' +
   '<label>Observação<input id="mp-obs"></label></div>' +
   '<div class="row"><button class="ghost" id="mp-add">+ Adicionar matéria-prima</button></div>' +
-  '<p class="hint">Tocar num cadastrado já adiciona como linha compacta e o card some da lista; “editar” abre o bloco só se precisar corrigir ou trocar o lote.</p>') : '') +
+  '<p class="hint">Tocar num cadastrado já adiciona como linha compacta e o card some da lista; “editar” abre o bloco só se precisar corrigir ou trocar o lote. Lote substituído/trocado sai das sugestões de preenchimento e continua no histórico da Consulta e Análise.</p>') : '') +
 
   (vis.inspetores ? secaoCard('inspetores', num(), 'Inspetores do posto',
   '<div id="insp-list">' + chipsInsp() + '</div>' +
@@ -3886,6 +3886,7 @@ function renderSobre() {
     '<li><b>28/12/2026 · v52</b> — Removidas as anotações/dados brutos e a descrição do posto p/ UIM de todas as telas e saídas; reports antigos continuam legíveis. Geral do turno com texto curto: preenchido automaticamente, só conferir.</li>' +
     '<li><b>28/12/2026 · v59</b> — Cartão do Histórico claro e curto: data brasileira e turno em destaque; posto, tubos, verificador e situação do UIM embaixo, sem texto de sincronização nem “(s)”.</li>' +
     '<li><b>28/12/2026 · v60</b> — Consulta e Análise nas cores do report/PDF: barras e cards por situação (Liberado verde, Pendente âmbar, Não acompanhado cinza-azulado, CP roxo e demais), parâmetros, UIM e não conformidades.</li>' +
+    '<li><b>02/01/2027 · v88</b> — Lote substituído/trocado sai das sugestões de preenchimento: nos cards/chips de matéria-prima só aparece o lote atual de cada produto. O lote antigo continua no histórico geral (reports salvos e Consulta e Análise, com a rastreabilidade completa).</li>' +
     '<li><b>02/01/2027 · v87</b> — Matéria-prima, inspetores e instrumentos mais fluidos: tocar no card do cadastrado já adiciona como linha compacta no topo e o card some da lista de escolha; o bloco completo de cadastro só abre no “editar” pequeno da linha (inclusive para trocar o lote), e o × tira da seleção e o card volta.</li>' +
     '<li><b>02/01/2027 · v86</b> — Cadastros com editar/excluir por item: instrumentos, inspetores, matérias-primas, projetos, Shift Leaders e itens do checklist de cada posto. Excluir pede confirmação, tira o item das listas/chips de escolha e não apaga nem altera reports antigos; editar corrige o cadastro sem o item antigo voltar como duplicado.</li>' +
     '<li><b>30/12/2026 · v85</b> — Cabeçalho azul escuro das tabelas do e-mail com letra branca reforçada para o Outlook (fundo azul, texto branco com contraste), em todas as tabelas do corpo do e-mail.</li>' +
